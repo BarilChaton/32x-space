@@ -1,17 +1,47 @@
 import * as THREE from 'three';
+import {
+  MeshRendererComponent,
+  TransformComponent,
+  VelocityComponent,
+} from '../engine/components.js';
+import { MovementSystem } from '../engine/movementSystem.js';
 
 export class CubeDemo {
-  constructor(scene) {
+  constructor(world, scene) {
+    this.world = world;
     this.scene = scene;
-    this.geometry = new THREE.BoxGeometry(2, 2, 2);
+    this.geometry = new THREE.BoxGeometry(1.3, 1.3, 1.3);
     this.material = new THREE.MeshStandardMaterial({
       color: 0x37cde7,
       flatShading: true,
       roughness: 1,
       metalness: 0,
     });
-    this.cube = new THREE.Mesh(this.geometry, this.material);
-    this.scene.add(this.cube);
+    this.entities = [];
+    this.rotationAxes = [
+      new THREE.Vector3(1, 0.6, 0.2).normalize(),
+      new THREE.Vector3(0.2, 1, 0.5).normalize(),
+      new THREE.Vector3(0.5, 0.2, 1).normalize(),
+      new THREE.Vector3(1, 0.3, 0.7).normalize(),
+      new THREE.Vector3(0.4, 1, 0.2).normalize(),
+    ];
+    this.world.addSystem(new MovementSystem());
+    for (let index = 0; index < this.rotationAxes.length; index += 1) {
+      const mesh = new THREE.Mesh(this.geometry, this.material);
+      const entityId = this.world.createEntity(`Demo Cube ${index + 1}`);
+      this.world.addComponent(
+        entityId,
+        new TransformComponent({
+          position: new THREE.Vector3((index - 2) * 1.7, 0, 0),
+        }),
+      );
+      this.world.addComponent(entityId, new MeshRendererComponent(mesh));
+      this.world.addComponent(
+        entityId,
+        new VelocityComponent(new THREE.Vector3((index - 2) * 0.08, 0, 0)),
+      );
+      this.entities.push(entityId);
+    }
 
     this.ambientLight = new THREE.HemisphereLight(0xc9f5ff, 0x172036, 0.5);
     this.keyLight = new THREE.DirectionalLight(0xffffff, 2);
@@ -20,13 +50,24 @@ export class CubeDemo {
   }
 
   update(delta) {
-    this.cube.rotation.x += delta * 0.55;
-    this.cube.rotation.y += delta * 0.8;
+    for (const entityId of this.world.query(
+      TransformComponent,
+      MeshRendererComponent,
+    )) {
+      const transform = this.world.getComponent(entityId, TransformComponent);
+      const axis = this.rotationAxes[this.entities.indexOf(entityId)];
+      if (axis) {
+        transform.rotation.multiply(
+          new THREE.Quaternion().setFromAxisAngle(axis, delta * 0.8),
+        );
+      }
+    }
   }
 
   dispose() {
-    this.scene.remove(this.cube, this.ambientLight, this.keyLight);
-    this.geometry.dispose();
-    this.material.dispose();
+    for (const entityId of this.entities) {
+      this.world.destroyEntity(entityId);
+    }
+    this.scene.remove(this.ambientLight, this.keyLight);
   }
 }

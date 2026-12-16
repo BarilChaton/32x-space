@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { DEFAULT_ENGINE_CONFIG } from './engineConfig.js';
 import { FpsCounter } from './fpsCounter.js';
 import { InputManager } from './inputManager.js';
+import { RenderSystem } from './renderSystem.js';
 import { RetroRenderer } from './retroRenderer.js';
+import { World } from './world.js';
 
 /**
  * Reusable Three.js runtime for fixed-step simulation and independent rendering.
@@ -28,6 +30,8 @@ export class Engine {
     };
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05070d);
+    this.world = new World();
+    this.renderSystem = this.world.addSystem(new RenderSystem(this.scene));
     this.camera = new THREE.PerspectiveCamera(
       this.config.camera.fieldOfView,
       window.innerWidth / window.innerHeight,
@@ -69,6 +73,7 @@ export class Engine {
       return;
     }
 
+    this.world.initialize();
     this.update = update;
     this.isRunning = true;
     this.frameRequest = requestAnimationFrame(this.frame);
@@ -113,6 +118,7 @@ export class Engine {
     this.accumulator += elapsed;
 
     while (this.accumulator >= this.config.fixedTimeStep) {
+      this.world.fixedUpdate(this.config.fixedTimeStep, this.input);
       this.update(this.config.fixedTimeStep, this.input);
       this.input.endStep();
       this.accumulator -= this.config.fixedTimeStep;
@@ -121,6 +127,7 @@ export class Engine {
       }
     }
 
+    this.world.update(elapsed, this.input);
     this.renderer.render(this.scene);
     this.fpsCounter.update(timestamp);
     this.frameRequest = requestAnimationFrame(this.frame);
@@ -135,6 +142,7 @@ export class Engine {
     this.stop();
     window.removeEventListener('resize', this.handleResize);
     this.input.dispose();
+    this.world.dispose();
     disposeSceneResources(this.scene);
     this.scene.clear();
     this.renderer.dispose();
@@ -147,7 +155,7 @@ function disposeSceneResources(scene) {
   const materials = new Set();
   const textures = new Set();
 
-  scene.traverse((object) => {
+  const collectResources = (object) => {
     if (object.geometry) {
       geometries.add(object.geometry);
     }
@@ -171,7 +179,8 @@ function disposeSceneResources(scene) {
         }
       }
     }
-  });
+  };
+  scene.traverse(collectResources);
 
   if (scene.background?.isTexture) {
     textures.add(scene.background);

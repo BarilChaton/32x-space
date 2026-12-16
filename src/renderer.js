@@ -14,7 +14,7 @@ if (!(fullscreenButton instanceof HTMLButtonElement)) {
 }
 
 const engine = new Engine({ canvas, fpsElement });
-const cubeDemo = new CubeDemo(engine.scene);
+const cubeDemo = new CubeDemo(engine.world, engine.scene);
 const toggleFullscreen = () => {
   engine.toggleFullscreen().catch((error) => {
     console.error('Unable to toggle fullscreen:', error);
