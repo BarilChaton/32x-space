@@ -3,6 +3,7 @@
   "productName": "32x-space",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "My Electron application description",
   "keywords": [],
   "license": "MIT",

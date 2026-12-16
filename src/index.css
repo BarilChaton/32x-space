@@ -83,7 +83,7 @@ body,
   letter-spacing: 0.12em;
 }
 
-#fullscreen-button {
+button {
   padding: 9px 12px;
   border: 1px solid #347184;
   background: rgb(5 12 20 / 78%);
@@ -95,12 +95,89 @@ body,
   pointer-events: auto;
 }
 
-#fullscreen-button:hover,
-#fullscreen-button:focus-visible {
+button:hover,
+button:focus-visible {
   border-color: #71f6dc;
   outline: none;
 }
 
 .hud-footer {
   margin: 0;
+}
+
+.procedural-demo {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 32px;
+  background: rgb(5 7 13 / 92%);
+}
+
+.procedural-demo[hidden] {
+  display: none;
+}
+
+.procedural-panel {
+  max-width: 760px;
+  margin: auto;
+}
+
+.procedural-header,
+#seed-form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.procedural-header h2 {
+  font-size: 20px;
+  letter-spacing: 0.16em;
+}
+
+.procedural-header p,
+.procedural-grid figcaption,
+#seed-form {
+  color: #87a9bb;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+
+#seed-form {
+  justify-content: flex-start;
+  margin: 24px 0;
+}
+
+#seed-input {
+  flex: 1;
+  min-width: 100px;
+  padding: 9px;
+  border: 1px solid #347184;
+  background: #080f1c;
+  color: #d3faff;
+  font: inherit;
+}
+
+.procedural-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+
+.procedural-grid figure {
+  margin: 0;
+}
+
+.procedural-grid canvas {
+  display: block;
+  width: 100%;
+  max-width: 300px;
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+  border: 1px solid #347184;
+}
+
+.procedural-grid figcaption {
+  margin-top: 8px;
 }

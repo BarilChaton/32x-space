@@ -19,12 +19,64 @@
             <output id="fps-counter" aria-label="Frames per second"
               >FPS --</output
             >
+            <button
+              id="procedural-button"
+              type="button"
+              aria-controls="procedural-demo"
+              aria-expanded="false"
+            >
+              PROCEDURAL DEMO
+            </button>
             <button id="fullscreen-button" type="button">FULLSCREEN</button>
           </div>
         </header>
         <p class="hud-footer">
           ENTITY COMPONENT SYSTEM <span>•</span> PRESS F FOR FULLSCREEN
         </p>
+      </section>
+      <section
+        id="procedural-demo"
+        class="procedural-demo"
+        aria-label="Procedural generation test"
+        hidden
+      >
+        <div class="procedural-panel">
+          <header class="procedural-header">
+            <div>
+              <h2>PROCEDURAL LAB</h2>
+              <p>DETERMINISTIC GENERATION / PHASE 03</p>
+            </div>
+            <button id="procedural-close" type="button">CLOSE</button>
+          </header>
+          <form id="seed-form">
+            <label for="seed-input">SEED</label>
+            <input
+              id="seed-input"
+              type="text"
+              value="32x-space"
+              maxlength="128"
+            />
+            <button type="submit">REGENERATE</button>
+          </form>
+          <div class="procedural-grid">
+            <figure>
+              <canvas id="points-preview" width="144" height="144"></canvas>
+              <figcaption>SEEDED POINTS</figcaption>
+            </figure>
+            <figure>
+              <canvas id="noise-preview" width="144" height="144"></canvas>
+              <figcaption>GRAYSCALE VALUE NOISE</figcaption>
+            </figure>
+            <figure>
+              <canvas id="terrain-preview" width="144" height="144"></canvas>
+              <figcaption>FRACTAL HEIGHTMAP</figcaption>
+            </figure>
+            <figure>
+              <canvas id="sphere-preview" width="144" height="144"></canvas>
+              <figcaption>3D NOISE ON A SPHERE</figcaption>
+            </figure>
+          </div>
+        </div>
       </section>
     </main>
     <script type="module" src="/src/renderer.js"></script>
