@@ -44,7 +44,7 @@ export class Engine {
       camera: this.camera,
       retro: this.config.retro,
     });
-    this.input = new InputManager(canvas);
+    this.input = new InputManager(canvas, config.input);
     this.fpsCounter = new FpsCounter(fpsElement, this.config.fpsUpdateInterval);
 
     this.isRunning = false;
@@ -118,6 +118,7 @@ export class Engine {
     this.accumulator += elapsed;
 
     while (this.accumulator >= this.config.fixedTimeStep) {
+      this.input.beginStep();
       this.world.fixedUpdate(this.config.fixedTimeStep, this.input);
       this.update(this.config.fixedTimeStep, this.input);
       this.input.endStep();

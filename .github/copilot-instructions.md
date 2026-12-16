@@ -56,6 +56,26 @@ of the Sega 32X era.
 - Optional dithering.
 - Modern, smooth gameplay with retro graphics.
 
+## Arcade flight and input
+
+- Flight is accessible, responsive and forward-directed, not Newtonian.
+- Advance flight through the existing ECS fixed timestep; rendering and camera
+  smoothing remain independent of the simulation rate.
+- Keep pilot commands device-independent. Map keyboard/mouse and standard
+  Xbox/PlayStation-style gamepads through reusable actions.
+- Support configurable deadzones, sensitivity, response curves and Y inversion;
+  ignore controller drift when selecting the active device.
+- Keep cockpit, chase and independent free-look cameras separate from ship
+  orientation. Future action bindings do not imply implementing their systems.
+- The player is an independent character entity, never the spaceship entity.
+  Model pilot seats, entering/exiting vehicles, and exclusive controller ownership
+  explicitly; transfer input contexts and camera targets with ownership.
+- Support first-person character and cockpit cameras without binding the
+  player, input manager, camera, or flight controller to one vehicle.
+- Preserve world pose across moving reference-frame transitions. Design for
+  seamless walking on planets, stations, settlements and large ship interiors,
+  including future planetary gravity, without assuming these systems exist yet.
+
 ## Coding conventions
 
 - One responsibility per class or module.

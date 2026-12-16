@@ -25,7 +25,7 @@ export class CubeDemo {
       new THREE.Vector3(1, 0.3, 0.7).normalize(),
       new THREE.Vector3(0.4, 1, 0.2).normalize(),
     ];
-    this.world.addSystem(new MovementSystem());
+    this.movementSystem = this.world.addSystem(new MovementSystem());
     for (let index = 0; index < this.rotationAxes.length; index += 1) {
       const mesh = new THREE.Mesh(this.geometry, this.material);
       const entityId = this.world.createEntity(`Demo Cube ${index + 1}`);
@@ -69,5 +69,6 @@ export class CubeDemo {
       this.world.destroyEntity(entityId);
     }
     this.scene.remove(this.ambientLight, this.keyLight);
+    this.world.removeSystem(this.movementSystem);
   }
 }

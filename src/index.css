@@ -105,6 +105,30 @@ button:focus-visible {
   margin: 0;
 }
 
+#flight-hud[hidden] {
+  display: none;
+}
+
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: #71f6dc;
+  font-size: 24px;
+}
+
+.flight-readout {
+  color: #87a9bb;
+  font-size: 12px;
+  line-height: 1.8;
+  letter-spacing: 0.12em;
+}
+
+.flight-readout span {
+  color: #71f6dc;
+}
+
 .procedural-demo {
   position: absolute;
   inset: 0;

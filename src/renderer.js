@@ -2,6 +2,7 @@ import './index.css';
 import { Engine } from './engine/engine.js';
 import { CubeDemo } from './game/cubeDemo.js';
 import { ProceduralDemo } from './game/proceduralDemo.js';
+import { FlightDemo } from './game/flightDemo.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
@@ -11,12 +12,27 @@ const proceduralClose = document.querySelector('#procedural-close');
 const proceduralPanel = document.querySelector('#procedural-demo');
 const seedForm = document.querySelector('#seed-form');
 const seedInput = document.querySelector('#seed-input');
+const demoButton = document.querySelector('#demo-button');
+const flightHud = document.querySelector('#flight-hud');
+const flightStatus = {
+  speed: document.querySelector('#speed'),
+  thrust: document.querySelector('#thrust'),
+  boost: document.querySelector('#boost'),
+  device: document.querySelector('#device'),
+};
 
 if (!(canvas instanceof HTMLCanvasElement)) {
   throw new Error('The game canvas was not found.');
 }
 if (!(fullscreenButton instanceof HTMLButtonElement)) {
   throw new Error('The fullscreen button was not found.');
+}
+if (
+  !(demoButton instanceof HTMLButtonElement) ||
+  !(flightHud instanceof HTMLElement) ||
+  Object.values(flightStatus).some((element) => !element)
+) {
+  throw new Error('Flight demo controls were not found.');
 }
 if (
   !(proceduralButton instanceof HTMLButtonElement) ||
@@ -29,7 +45,37 @@ if (
 }
 
 const engine = new Engine({ canvas, fpsElement });
-const cubeDemo = new CubeDemo(engine.world, engine.scene);
+let cubeDemo;
+let flightDemo = new FlightDemo(engine, flightStatus);
+const toggleDemo = () => {
+  if (flightDemo) {
+    flightDemo.dispose();
+    flightDemo = null;
+    cubeDemo = new CubeDemo(engine.world, engine.scene);
+    engine.camera.position.fromArray(engine.config.camera.initialPosition);
+    engine.camera.quaternion.identity();
+    flightHud.hidden = true;
+    demoButton.textContent = 'FLIGHT DEMO';
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  } else {
+    cubeDemo.dispose();
+    cubeDemo = null;
+    flightDemo = new FlightDemo(engine, flightStatus);
+    flightHud.hidden = false;
+    demoButton.textContent = 'CUBE DEMO';
+  }
+};
+const captureMouse = () => {
+  if (
+    flightDemo &&
+    proceduralPanel.hidden &&
+    document.pointerLockElement !== canvas
+  ) {
+    Promise.resolve(canvas.requestPointerLock()).catch((error) =>
+      console.error('Unable to capture mouse:', error),
+    );
+  }
+};
 let proceduralDemo;
 const openProcedural = () => {
   if (!proceduralDemo) {
@@ -37,11 +83,14 @@ const openProcedural = () => {
     proceduralDemo.regenerate(seedInput.value);
   }
   proceduralPanel.hidden = false;
+  if (flightDemo) flightDemo.enabled = false;
+  if (document.pointerLockElement === canvas) document.exitPointerLock();
   proceduralButton.setAttribute('aria-expanded', 'true');
   seedInput.focus();
 };
 const closeProcedural = () => {
   proceduralPanel.hidden = true;
+  if (flightDemo) flightDemo.enabled = true;
   proceduralButton.setAttribute('aria-expanded', 'false');
   proceduralButton.focus();
 };
@@ -66,18 +115,23 @@ const handleKeyDown = (event) => {
 };
 const dispose = () => {
   fullscreenButton.removeEventListener('click', toggleFullscreen);
+  demoButton.removeEventListener('click', toggleDemo);
+  canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
   proceduralClose.removeEventListener('click', closeProcedural);
   seedForm.removeEventListener('submit', regenerate);
   window.removeEventListener('keydown', handleKeyDown);
-  cubeDemo.dispose();
+  flightDemo?.dispose();
+  cubeDemo?.dispose();
   engine.dispose();
 };
 
 fullscreenButton.addEventListener('click', toggleFullscreen);
+demoButton.addEventListener('click', toggleDemo);
+canvas.addEventListener('click', captureMouse);
 proceduralButton.addEventListener('click', openProcedural);
 proceduralClose.addEventListener('click', closeProcedural);
 seedForm.addEventListener('submit', regenerate);
 window.addEventListener('keydown', handleKeyDown);
 window.addEventListener('pagehide', dispose, { once: true });
-engine.start({ update: (delta) => cubeDemo.update(delta) });
+engine.start({ update: (delta) => cubeDemo?.update(delta) });

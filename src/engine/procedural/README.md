@@ -68,4 +68,4 @@ endpoints. Invalid arguments throw rather than silently producing fallback data.
 
 Open **PROCEDURAL DEMO** in the application and enter a seed to regenerate its
 point distribution, grayscale noise, fractal heightmap and noise-mapped sphere.
-Closing it returns to the running ECS cube demo.
+Closing it returns to the currently selected flight or ECS cube demo.
