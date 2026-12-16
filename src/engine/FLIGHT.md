@@ -34,8 +34,9 @@ settings UI or persistence is implemented.
 
 The demo creates separate player-character and spaceship entities. The player
 starts in the ship's pilot seat; entering and exiting are currently engine APIs,
-not player-facing interactions. No walking, gravity, collision, exit animation,
-or interior generation is implemented.
+not player-facing interactions. The flight demo does not implement player-facing walking, exit animation, or
+interior generation. A separate character test course is available as
+described below.
 
 Register named maps with `InputManager.registerContext(name, bindings)` and
 select them with `activateContext(name)`. Switching maps discards pending action
@@ -61,16 +62,16 @@ pose, preserving the world pose when none is specified. `detach(entity)`
 preserves the current world pose. Nested frames are resolved parent-first at
 fixed update, after the systems moving their parents; frame cycles are rejected.
 Frames currently support translation and quaternion rotation, not inherited
-scale, velocities, gravity, astronomical precision, or collision. Systems that
+scale, astronomical precision, or full rigid-body dynamics. Systems that
 move attached entities must update their local frame pose. Destroying a parent
 detaches its direct children while preserving their world poses.
 
 The demo resolves the controlled flight component and camera target from the
 player's current ownership every step rather than storing a permanent ship
 target. `FlightCamera` accepts the current seat pose for cockpit view;
-`FirstPersonCamera` follows an independent character transform. A future
-character controller can consume the character context and update its local
-frame without changing the flight system.
+`FirstPersonCamera` follows an independent character transform. The separate
+character controller consumes its own context and updates its local frame
+without changing the flight system.
 
 `SpaceshipFlightComponent` holds device-independent controls and configurable
 `maxSpeed`, `boostSpeed`, `acceleration`, `deceleration`, `braking`,
@@ -79,3 +80,50 @@ frame without changing the flight system.
 movement in the existing fixed update. `FlightCamera` follows an ECS transform
 with exponentially smoothed position and orientation and never changes the
 ship's transform.
+
+## Character test course
+
+Select **CHARACTER DEMO** and click the canvas to capture the mouse. WASD
+moves, Space jumps, Shift sprints, Ctrl crouches, and Escape releases the
+mouse. E is reserved for interaction; it does not enter or exit vehicles.
+On a standard gamepad, the left stick moves, right stick looks, south jumps,
+left-stick click sprints, east crouches, and west is reserved for interaction.
+The FPS counter is shared with the other demos. The course includes stairs,
+a ramp, a narrow low-ceiling passage, and a moving platform.
+
+Create physics with `await PhysicsSystem.create()`, then register it with the
+ECS world. `createBox(entity, halfExtents, transform)` creates a collider;
+`removeCollider(entity)` removes it. Colliders are also removed when their
+entity or transform is removed, and disposal frees the Rapier world.
+Register the frame system before physics, and physics before `CharacterSystem`,
+so moving frames and colliders are resolved before character movement. Each
+system runs within the existing fixed timestep. Spaceship flight remains
+independent of this collision world.
+
+Add a `CharacterComponent`, `TransformComponent`, `PlayerControllerComponent`
+and `ControlTargetComponent` to an independent character. Register
+`CHARACTER_BINDINGS` as the character input context and use
+`ControllerOwnership.claimCharacter()`. The controller accepts configuration
+for capsule dimensions, speeds, acceleration, jump, slope and step settings,
+look sensitivity, and gravity. Gravity is a Three.js `Vector3` in the
+character's parent-frame coordinates; its length is acceleration. Character
+positions are capsule centers. `FirstPersonCamera.update(transform, delta,
+character)` uses the collision-resolved pose and supports optional head bob,
+field of view and crouch smoothing.
+
+Frame motion is rigid translation and rotation; scale, inherited momentum,
+and large-coordinate precision remain future work. Frame translation is swept
+against external colliders; rotation follows a subdivided arc with capsule
+overlap checks. `maxFrameRotationStep` controls the angular subdivision
+(default five degrees). Colliders in the same frame are excluded during frame
+transport; relative movement and walking still collide with them. A moving
+support inside that frame contributes only its additional local motion.
+
+The rotational checks are discrete, not continuous angular collision detection.
+Fast-moving or rotating obstacles, frame geometry pressing the character into
+another object, and initial overlaps are not solved as full rigid-body or
+crushing interactions. Reference-frame rotations use the shortest quaternion
+arc, so rotations over 180 degrees per fixed step are ambiguous. Rendering
+samples the latest fixed-step poses without interpolation, which can produce
+visible stepping at render rates above the simulation rate. Interaction,
+procedural interiors and terrain are not implemented.

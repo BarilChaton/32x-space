@@ -1,0 +1,202 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { TransformComponent } from './components.js';
+
+/**
+ * Collision world owned by the ECS. Call create() before registering the system;
+ * Rapier's WebAssembly initialization is asynchronous.
+ */
+export class PhysicsSystem {
+  static async create() {
+    await RAPIER.init();
+    return new PhysicsSystem();
+  }
+
+  constructor() {
+    this.physics = new RAPIER.World({ x: 0, y: 0, z: 0 });
+    this.colliders = new Map();
+    this.colliderOwners = new Map();
+    this.controllers = new Map();
+  }
+
+  initialize(world) {
+    this.world = world;
+  }
+
+  /** Adds one world-space box collider associated with an ECS entity. */
+  createBox(entity, halfExtents, transform) {
+    this.assertAvailable(entity);
+    const collider = this.physics.createCollider(
+      RAPIER.ColliderDesc.cuboid(halfExtents.x, halfExtents.y, halfExtents.z)
+        .setTranslation(
+          transform.position.x,
+          transform.position.y,
+          transform.position.z,
+        )
+        .setRotation(transform.rotation),
+    );
+    this.colliders.set(entity, collider);
+    this.colliderOwners.set(collider.handle, entity);
+    return collider;
+  }
+
+  /** Adds a Y-aligned capsule and a Rapier kinematic character controller. */
+  createCharacter(
+    entity,
+    {
+      radius,
+      halfHeight,
+      offset,
+      stepHeight,
+      stepWidth,
+      slopeAngle,
+      snapDistance,
+    },
+  ) {
+    this.assertAvailable(entity);
+    const collider = this.physics.createCollider(
+      RAPIER.ColliderDesc.capsule(halfHeight, radius),
+    );
+    const controller = this.physics.createCharacterController(offset);
+    controller.enableAutostep(stepHeight, stepWidth, false);
+    controller.setMaxSlopeClimbAngle(slopeAngle);
+    controller.setMinSlopeSlideAngle(slopeAngle);
+    controller.enableSnapToGround(snapDistance);
+    this.colliders.set(entity, collider);
+    this.colliderOwners.set(collider.handle, entity);
+    this.controllers.set(entity, controller);
+  }
+
+  assertAvailable(entity) {
+    if (!this.physics) throw new Error('Physics system is disposed.');
+    if (this.colliders.has(entity))
+      throw new Error('Entity already has a collider.');
+  }
+
+  /** Updates a collider's world pose. */
+  setPose(entity, position, rotation) {
+    const collider = this.requireCollider(entity);
+    collider.setTranslation(position);
+    collider.setRotation(rotation);
+  }
+
+  /** Resolves a requested translation and returns collision and ground results. */
+  moveCharacter(entity, movement, up, excludedEntities = new Set()) {
+    const collider = this.requireCollider(entity);
+    const controller = this.controllers.get(entity);
+    if (!controller) throw new Error('Entity has no character controller.');
+    controller.setUp(up);
+    controller.computeColliderMovement(
+      collider,
+      movement,
+      undefined,
+      undefined,
+      (candidate) =>
+        !excludedEntities.has(this.colliderOwners.get(candidate.handle)),
+    );
+    let support = null;
+    for (let i = 0; i < controller.numComputedCollisions(); i++) {
+      const collision = controller.computedCollision(i);
+      if (
+        collision?.collider &&
+        collision.normal1.x * up.x +
+          collision.normal1.y * up.y +
+          collision.normal1.z * up.z >
+          0.5
+      ) {
+        support = this.colliderOwners.get(collision.collider.handle) ?? null;
+        break;
+      }
+    }
+    return {
+      movement: controller.computedMovement(),
+      grounded: controller.computedGrounded(),
+      collisions: controller.numComputedCollisions(),
+      support,
+    };
+  }
+
+  /** Tests whether a capsule can occupy the given world pose, excluding itself. */
+  capsuleClear(
+    entity,
+    position,
+    rotation,
+    halfHeight,
+    radius,
+    excludedEntities = new Set(),
+  ) {
+    let clear = true;
+    this.physics.intersectionsWithShape(
+      position,
+      rotation,
+      new RAPIER.Capsule(halfHeight, radius),
+      () => {
+        clear = false;
+        return false;
+      },
+      undefined,
+      undefined,
+      this.requireCollider(entity),
+      undefined,
+      (candidate) =>
+        !excludedEntities.has(this.colliderOwners.get(candidate.handle)),
+    );
+    return clear;
+  }
+
+  /** Changes an existing capsule's straight half-height. */
+  resizeCapsule(entity, halfHeight) {
+    this.requireCollider(entity).setHalfHeight(halfHeight);
+  }
+
+  requireCollider(entity) {
+    const collider = this.colliders.get(entity);
+    if (!collider) throw new Error('Entity has no collider.');
+    return collider;
+  }
+
+  fixedUpdate(delta) {
+    for (const [entity, collider] of this.colliders) {
+      if (this.controllers.has(entity)) continue;
+      const transform = this.world.getComponent(entity, TransformComponent);
+      if (transform) {
+        collider.setTranslation(transform.position);
+        collider.setRotation(transform.rotation);
+      }
+    }
+    this.physics.timestep = delta;
+    this.physics.step();
+  }
+
+  /** Removes the collider and any associated character controller. */
+  removeCollider(entity) {
+    const controller = this.controllers.get(entity);
+    if (controller) {
+      this.physics.removeCharacterController(controller);
+      this.controllers.delete(entity);
+    }
+    const collider = this.colliders.get(entity);
+    if (collider) {
+      this.colliderOwners.delete(collider.handle);
+      this.physics.removeCollider(collider, true);
+      this.colliders.delete(entity);
+    }
+  }
+
+  onEntityDestroyed(entity) {
+    this.removeCollider(entity);
+  }
+
+  onComponentRemoved(entity, type) {
+    if (type === TransformComponent) this.removeCollider(entity);
+  }
+
+  dispose() {
+    if (!this.physics) return;
+    this.physics.free();
+    this.physics = null;
+    this.colliders.clear();
+    this.colliderOwners.clear();
+    this.controllers.clear();
+    this.world = null;
+  }
+}

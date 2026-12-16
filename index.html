@@ -20,6 +20,7 @@
               >FPS --</output
             >
             <button id="demo-button" type="button">CUBE DEMO</button>
+            <button id="character-button" type="button">CHARACTER DEMO</button>
             <button
               id="procedural-button"
               type="button"
@@ -29,6 +30,14 @@
               PROCEDURAL DEMO
             </button>
             <button id="fullscreen-button" type="button">FULLSCREEN</button>
+          </div>
+          <div id="character-hud" hidden>
+            <div class="crosshair" aria-hidden="true">+</div>
+            <div class="flight-readout">
+              SPEED <span id="character-speed">0</span><br />
+              GROUNDED <span id="character-grounded">NO</span><br />
+              FRAME <span id="character-frame">WORLD</span>
+            </div>
           </div>
         </header>
         <div id="flight-hud">
@@ -40,11 +49,16 @@
             INPUT <span id="device">KEYBOARD/MOUSE</span>
           </div>
         </div>
-        <p class="hud-footer">
+        <p id="flight-help" class="hud-footer">
           CLICK TO CAPTURE MOUSE <span>•</span> W/S THRUST/BRAKE
           <span>•</span> A/D ROLL <span>•</span> SHIFT BOOST <span>•</span> ALT
           LOOK <span>•</span> V CAMERA <span>•</span> ESC RELEASE
           <span>•</span> F FULLSCREEN
+        </p>
+        <p id="character-help" class="hud-footer" hidden>
+          CLICK TO CAPTURE MOUSE <span>•</span> WASD MOVE <span>•</span> SPACE
+          JUMP <span>•</span> SHIFT SPRINT <span>•</span> CTRL CROUCH
+          <span>•</span> ESC RELEASE <span>•</span> F FULLSCREEN
         </p>
       </section>
       <section

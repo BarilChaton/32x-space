@@ -37,6 +37,7 @@
     "vite": "^8.4.4"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.19.3",
     "electron-squirrel-startup": "^1.0.1",
     "three": "^0.187.0"
   }

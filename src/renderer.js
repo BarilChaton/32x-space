@@ -3,6 +3,8 @@ import { Engine } from './engine/engine.js';
 import { CubeDemo } from './game/cubeDemo.js';
 import { ProceduralDemo } from './game/proceduralDemo.js';
 import { FlightDemo } from './game/flightDemo.js';
+import { CharacterDemo } from './game/characterDemo.js';
+import { PhysicsSystem } from './engine/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
@@ -13,6 +15,15 @@ const proceduralPanel = document.querySelector('#procedural-demo');
 const seedForm = document.querySelector('#seed-form');
 const seedInput = document.querySelector('#seed-input');
 const demoButton = document.querySelector('#demo-button');
+const characterButton = document.querySelector('#character-button');
+const characterHud = document.querySelector('#character-hud');
+const flightHelp = document.querySelector('#flight-help');
+const characterHelp = document.querySelector('#character-help');
+const characterStatus = {
+  speed: document.querySelector('#character-speed'),
+  grounded: document.querySelector('#character-grounded'),
+  frame: document.querySelector('#character-frame'),
+};
 const flightHud = document.querySelector('#flight-hud');
 const flightStatus = {
   speed: document.querySelector('#speed'),
@@ -29,6 +40,11 @@ if (!(fullscreenButton instanceof HTMLButtonElement)) {
 }
 if (
   !(demoButton instanceof HTMLButtonElement) ||
+  !(characterButton instanceof HTMLButtonElement) ||
+  !(characterHud instanceof HTMLElement) ||
+  !(flightHelp instanceof HTMLElement) ||
+  !(characterHelp instanceof HTMLElement) ||
+  Object.values(characterStatus).some((element) => !element) ||
   !(flightHud instanceof HTMLElement) ||
   Object.values(flightStatus).some((element) => !element)
 ) {
@@ -47,27 +63,80 @@ if (
 const engine = new Engine({ canvas, fpsElement });
 let cubeDemo;
 let flightDemo = new FlightDemo(engine, flightStatus);
+let characterDemo;
+let disposed = false;
 const toggleDemo = () => {
-  if (flightDemo) {
-    flightDemo.dispose();
+  if (flightDemo || characterDemo) {
+    flightDemo?.dispose();
+    characterDemo?.dispose();
     flightDemo = null;
+    characterDemo = null;
     cubeDemo = new CubeDemo(engine.world, engine.scene);
     engine.camera.position.fromArray(engine.config.camera.initialPosition);
     engine.camera.quaternion.identity();
     flightHud.hidden = true;
+    characterHud.hidden = true;
+    characterHelp.hidden = true;
+    flightHelp.hidden = false;
+    characterButton.textContent = 'CHARACTER DEMO';
     demoButton.textContent = 'FLIGHT DEMO';
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   } else {
     cubeDemo.dispose();
     cubeDemo = null;
     flightDemo = new FlightDemo(engine, flightStatus);
+    flightDemo.enabled = proceduralPanel.hidden;
     flightHud.hidden = false;
     demoButton.textContent = 'CUBE DEMO';
   }
 };
+const toggleCharacter = async () => {
+  if (characterDemo) {
+    characterDemo.dispose();
+    characterDemo = null;
+    flightDemo = new FlightDemo(engine, flightStatus);
+    flightDemo.enabled = proceduralPanel.hidden;
+    characterHud.hidden = true;
+    flightHud.hidden = false;
+    characterHelp.hidden = true;
+    flightHelp.hidden = false;
+    characterButton.textContent = 'CHARACTER DEMO';
+    demoButton.textContent = 'CUBE DEMO';
+    return;
+  }
+  characterButton.disabled = true;
+  demoButton.disabled = true;
+  let physics;
+  try {
+    physics = await PhysicsSystem.create();
+  } catch (error) {
+    console.error('Unable to start the character demo:', error);
+    characterButton.textContent = 'CHARACTER DEMO ERROR';
+    return;
+  } finally {
+    characterButton.disabled = false;
+    demoButton.disabled = false;
+  }
+  if (disposed) {
+    physics.dispose();
+    return;
+  }
+  flightDemo?.dispose();
+  cubeDemo?.dispose();
+  flightDemo = null;
+  cubeDemo = null;
+  characterDemo = new CharacterDemo(engine, characterStatus, physics);
+  characterDemo.characterSystem.enabled = proceduralPanel.hidden;
+  flightHud.hidden = true;
+  characterHud.hidden = false;
+  characterHelp.hidden = false;
+  flightHelp.hidden = true;
+  demoButton.textContent = 'CUBE DEMO';
+  characterButton.textContent = 'FLIGHT DEMO';
+};
 const captureMouse = () => {
   if (
-    flightDemo &&
+    (flightDemo || characterDemo) &&
     proceduralPanel.hidden &&
     document.pointerLockElement !== canvas
   ) {
@@ -84,6 +153,7 @@ const openProcedural = () => {
   }
   proceduralPanel.hidden = false;
   if (flightDemo) flightDemo.enabled = false;
+  if (characterDemo) characterDemo.characterSystem.enabled = false;
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   proceduralButton.setAttribute('aria-expanded', 'true');
   seedInput.focus();
@@ -91,6 +161,7 @@ const openProcedural = () => {
 const closeProcedural = () => {
   proceduralPanel.hidden = true;
   if (flightDemo) flightDemo.enabled = true;
+  if (characterDemo) characterDemo.characterSystem.enabled = true;
   proceduralButton.setAttribute('aria-expanded', 'false');
   proceduralButton.focus();
 };
@@ -114,20 +185,24 @@ const handleKeyDown = (event) => {
   }
 };
 const dispose = () => {
+  disposed = true;
   fullscreenButton.removeEventListener('click', toggleFullscreen);
   demoButton.removeEventListener('click', toggleDemo);
+  characterButton.removeEventListener('click', toggleCharacter);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
   proceduralClose.removeEventListener('click', closeProcedural);
   seedForm.removeEventListener('submit', regenerate);
   window.removeEventListener('keydown', handleKeyDown);
   flightDemo?.dispose();
+  characterDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
 };
 
 fullscreenButton.addEventListener('click', toggleFullscreen);
 demoButton.addEventListener('click', toggleDemo);
+characterButton.addEventListener('click', toggleCharacter);
 canvas.addEventListener('click', captureMouse);
 proceduralButton.addEventListener('click', openProcedural);
 proceduralClose.addEventListener('click', closeProcedural);
