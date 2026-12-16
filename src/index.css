@@ -1,0 +1,106 @@
+:root {
+  color-scheme: dark;
+  font-family: Consolas, 'Courier New', monospace;
+  color: #d3faff;
+  background: #05070d;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#game {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+#game {
+  position: relative;
+  background: radial-gradient(
+    ellipse at center,
+    #101c2c 0%,
+    #080d17 48%,
+    #05070d 100%
+  );
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.hud {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 28px 34px;
+  pointer-events: none;
+  text-shadow: 0 2px 8px #05070d;
+}
+
+.hud-header,
+.hud-controls {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.hud-header h1 {
+  margin: 0;
+  color: #f0fcff;
+  font-size: 20px;
+  letter-spacing: 0.22em;
+}
+
+.hud-header p,
+.hud-footer {
+  margin: 9px 0 0;
+  color: #87a9bb;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+}
+
+.hud-header p span,
+.hud-footer span {
+  color: #40d8ee;
+}
+
+.hud-controls {
+  align-items: center;
+  color: #71f6dc;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+}
+
+#fullscreen-button {
+  padding: 9px 12px;
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 78%);
+  color: #d3faff;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+#fullscreen-button:hover,
+#fullscreen-button:focus-visible {
+  border-color: #71f6dc;
+  outline: none;
+}
+
+.hud-footer {
+  margin: 0;
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="32X Space engine rendering foundation" />
+    <title>32X Space</title>
+  </head>
+  <body>
+    <main id="game" aria-label="32X Space rendering test">
+      <canvas id="game-canvas" aria-label="Rotating flat-shaded cube"></canvas>
+      <section class="hud" aria-label="Engine status">
+        <header class="hud-header">
+          <div>
+            <h1>32X SPACE</h1>
+            <p>ENGINE FOUNDATION <span>/</span> PHASE 01</p>
+          </div>
+          <div class="hud-controls">
+            <output id="fps-counter" aria-label="Frames per second"
+              >FPS --</output
+            >
+            <button id="fullscreen-button" type="button">FULLSCREEN</button>
+          </div>
+        </header>
+        <p class="hud-footer">
+          RENDER PIPELINE TEST <span>•</span> PRESS F FOR FULLSCREEN
+        </p>
+      </section>
+    </main>
+    <script type="module" src="/src/renderer.js"></script>
+  </body>
+</html>
