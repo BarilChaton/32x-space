@@ -91,3 +91,30 @@ of the Sega 32X era.
 - Keep Electron context isolation enabled.
 - Implement features incrementally.
 - Test each system before adding new systems.
+
+## Repository architecture
+
+- `src/engine/` contains reusable engine code, organized by responsibility:
+  `core`, `ecs`, `rendering`, `input`, `cameras`, `physics`, `controllers`,
+  `interactions`, `coordinates`, `assets`, `streaming`, `environments`,
+  `persistence`, `procedural`, and `debug`.
+- Keep deterministic math and generation in `src/engine/procedural/`; this
+  package must remain independent of Three.js, Electron, ECS, and game code.
+- Put technical demonstrations and their demo-only helpers in `src/demos/`.
+  Demonstrations may compose engine systems but engine modules must never
+  import demonstrations or game modules.
+- Put future game rules, content, and gameplay-specific systems in `src/game/`.
+- Store engine technical guides in `docs/engine/`, game design documentation in
+  `docs/game/`, and repository architecture in `docs/ARCHITECTURE.md`.
+- Keep Electron entry points (`src/main.js`, `src/preload.js`) and the renderer
+  composition root (`src/renderer.js`) at their existing paths so Forge and
+  Vite continue to use the configured entries.
+- Keep each module's worker entry beside its worker factory. Resolve module
+  workers with `new URL('./workerName.js', import.meta.url)` so bundlers retain
+  the worker relationship.
+- Import modules directly from their responsibility folder; do not add
+  pass-through barrel files. Preserve existing APIs and behavior when moving
+  files, and update source, tests, worker paths, and documentation references.
+- Systems should use existing ECS lifecycle hooks and fixed-step updates,
+  explicitly own and release runtime resources, and add persistence codecs
+  only for intentional persistent data.

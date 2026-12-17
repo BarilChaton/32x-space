@@ -2,20 +2,20 @@ import * as THREE from 'three';
 import {
   MeshRendererComponent,
   TransformComponent,
-} from '../engine/components.js';
-import { FlightCamera } from '../engine/flightCamera.js';
-import { FirstPersonCamera } from '../engine/firstPersonCamera.js';
+} from '../engine/ecs/components.js';
+import { FlightCamera } from '../engine/cameras/flightCamera.js';
+import { FirstPersonCamera } from '../engine/cameras/firstPersonCamera.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PilotSeatComponent,
   PlayerControllerComponent,
-} from '../engine/controllerOwnership.js';
-import { ReferenceFrameSystem } from '../engine/referenceFrameSystem.js';
+} from '../engine/controllers/controllerOwnership.js';
+import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem.js';
 import {
   FlightSystem,
   SpaceshipFlightComponent,
-} from '../engine/flightSystem.js';
+} from '../engine/controllers/flightSystem.js';
 import { SeededRandom } from '../engine/procedural/index.js';
 
 const key = (code) => ({ type: 'key', code });

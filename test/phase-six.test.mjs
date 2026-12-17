@@ -4,29 +4,29 @@ import * as THREE from 'three';
 import {
   MeshRendererComponent,
   TransformComponent,
-} from '../src/engine/components.js';
+} from '../src/engine/ecs/components.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PilotSeatComponent,
   PlayerControllerComponent,
-} from '../src/engine/controllerOwnership.js';
+} from '../src/engine/controllers/controllerOwnership.js';
 import {
   FlightSystem,
   SpaceshipFlightComponent,
   SpaceshipStateComponent,
   VehicleCollisionComponent,
-} from '../src/engine/flightSystem.js';
-import { InputManager } from '../src/engine/inputManager.js';
+} from '../src/engine/controllers/flightSystem.js';
+import { InputManager } from '../src/engine/input/inputManager.js';
 import {
   InteractionComponent,
   InteractionSystem,
-} from '../src/engine/interactionSystem.js';
-import { PhysicsSystem } from '../src/engine/physicsSystem.js';
-import { ReferenceFrameSystem } from '../src/engine/referenceFrameSystem.js';
-import { RenderSystem } from '../src/engine/renderSystem.js';
-import { World } from '../src/engine/world.js';
-import { IntegratedDemo } from '../src/game/integratedDemo.js';
+} from '../src/engine/interactions/interactionSystem.js';
+import { PhysicsSystem } from '../src/engine/physics/physicsSystem.js';
+import { ReferenceFrameSystem } from '../src/engine/coordinates/referenceFrameSystem.js';
+import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
+import { World } from '../src/engine/ecs/world.js';
+import { IntegratedDemo } from '../src/demos/integratedDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 function setupInput() {

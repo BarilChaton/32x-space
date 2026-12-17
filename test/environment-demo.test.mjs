@@ -2,21 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
-import { World } from '../src/engine/world.js';
-import { AstronomicalCoordinateSystem } from '../src/engine/astronomicalCoordinates.js';
-import { ResourceManager } from '../src/engine/resourceManager.js';
-import { RenderSystem } from '../src/engine/renderSystem.js';
-import { createDefaultSerializationRegistry } from '../src/engine/serializationRegistry.js';
-import { SaveManager } from '../src/engine/saveManager.js';
-import { InputManager } from '../src/engine/inputManager.js';
-import { PhysicsSystem } from '../src/engine/physicsSystem.js';
+import { World } from '../src/engine/ecs/world.js';
+import { AstronomicalCoordinateSystem } from '../src/engine/coordinates/astronomicalCoordinates.js';
+import { ResourceManager } from '../src/engine/assets/resourceManager.js';
+import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
+import { createDefaultSerializationRegistry } from '../src/engine/persistence/serializationRegistry.js';
+import { SaveManager } from '../src/engine/persistence/saveManager.js';
+import { InputManager } from '../src/engine/input/inputManager.js';
+import { PhysicsSystem } from '../src/engine/physics/physicsSystem.js';
 import { generateTerrain } from '../src/engine/procedural/terrain.js';
-import { PlayerControllerComponent } from '../src/engine/controllerOwnership.js';
+import { PlayerControllerComponent } from '../src/engine/controllers/controllerOwnership.js';
 import {
   SpaceshipFlightComponent,
   SpaceshipStateComponent,
-} from '../src/engine/flightSystem.js';
-import { EnvironmentDemo } from '../src/game/environmentDemo.js';
+} from '../src/engine/controllers/flightSystem.js';
+import { EnvironmentDemo } from '../src/demos/environmentDemo.js';
 
 test('environment demo flies, lands, walks and returns with the same entities', async () => {
   const previousWindow = globalThis.window;

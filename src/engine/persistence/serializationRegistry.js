@@ -4,24 +4,24 @@ import {
   PersistentEntityComponent,
   TransformComponent,
   VelocityComponent,
-} from './components.js';
+} from '../ecs/components.js';
 import {
   AstronomicalCoordinateSystem,
   AstronomicalPositionComponent,
   SegmentedPosition,
-} from './astronomicalCoordinates.js';
-import { CharacterComponent } from './characterSystem.js';
+} from '../coordinates/astronomicalCoordinates.js';
+import { CharacterComponent } from '../controllers/characterSystem.js';
 import {
   ControlTargetComponent,
   PilotSeatComponent,
   PlayerControllerComponent,
-} from './controllerOwnership.js';
+} from '../controllers/controllerOwnership.js';
 import {
   SpaceshipFlightComponent,
   SpaceshipStateComponent,
   VehicleCollisionComponent,
-} from './flightSystem.js';
-import { ReferenceFrameComponent } from './referenceFrameSystem.js';
+} from '../controllers/flightSystem.js';
+import { ReferenceFrameComponent } from '../coordinates/referenceFrameSystem.js';
 
 /** Explicit codecs for persistent ECS components; runtime IDs are never saved. */
 export class SerializationRegistry {

@@ -1,5 +1,5 @@
-import { TransformComponent } from './components.js';
-import { ReferenceFrameComponent } from './referenceFrameSystem.js';
+import { TransformComponent } from '../ecs/components.js';
+import { ReferenceFrameComponent } from '../coordinates/referenceFrameSystem.js';
 
 export const ENVIRONMENT_STATES = Object.freeze({
   UNLOADED: 'Unloaded',

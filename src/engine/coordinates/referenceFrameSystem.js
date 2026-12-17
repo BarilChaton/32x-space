@@ -1,4 +1,4 @@
-import { TransformComponent } from './components.js';
+import { TransformComponent } from '../ecs/components.js';
 
 /** Rigid local pose relative to another entity's world-space transform. */
 export class ReferenceFrameComponent {

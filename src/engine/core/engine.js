@@ -1,20 +1,20 @@
 import * as THREE from 'three';
 import { DEFAULT_ENGINE_CONFIG } from './engineConfig.js';
-import { FpsCounter } from './fpsCounter.js';
-import { InputManager } from './inputManager.js';
-import { RenderSystem } from './renderSystem.js';
-import { RetroRenderer } from './retroRenderer.js';
-import { World } from './world.js';
-import { ResourceManager } from './resourceManager.js';
-import { AssetManager } from './assetManager.js';
-import { ProceduralAssetRegistry } from './proceduralAssetRegistry.js';
-import { WorkerPool } from './workerPool.js';
-import { EnvironmentManager } from './environmentManager.js';
-import { TransitionManager } from './transitionManager.js';
-import { AstronomicalCoordinateSystem } from './astronomicalCoordinates.js';
-import { createDefaultSerializationRegistry } from './serializationRegistry.js';
-import { SaveManager } from './saveManager.js';
-import { FloatingOriginSystem } from './floatingOriginSystem.js';
+import { FpsCounter } from '../debug/fpsCounter.js';
+import { InputManager } from '../input/inputManager.js';
+import { RenderSystem } from '../rendering/renderSystem.js';
+import { RetroRenderer } from '../rendering/retroRenderer.js';
+import { World } from '../ecs/world.js';
+import { ResourceManager } from '../assets/resourceManager.js';
+import { AssetManager } from '../assets/assetManager.js';
+import { ProceduralAssetRegistry } from '../assets/proceduralAssetRegistry.js';
+import { WorkerPool } from '../streaming/workerPool.js';
+import { EnvironmentManager } from '../environments/environmentManager.js';
+import { TransitionManager } from '../environments/transitionManager.js';
+import { AstronomicalCoordinateSystem } from '../coordinates/astronomicalCoordinates.js';
+import { createDefaultSerializationRegistry } from '../persistence/serializationRegistry.js';
+import { SaveManager } from '../persistence/saveManager.js';
+import { FloatingOriginSystem } from '../coordinates/floatingOriginSystem.js';
 
 /**
  * Reusable Three.js runtime for fixed-step simulation and independent rendering.

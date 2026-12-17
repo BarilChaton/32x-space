@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TransformComponent } from './components.js';
+import { TransformComponent } from '../ecs/components.js';
 
 /** A character's current control target and its on-foot input context. */
 export class PlayerControllerComponent {

@@ -3,31 +3,31 @@ import {
   PersistentEntityComponent,
   MeshRendererComponent,
   TransformComponent,
-} from '../engine/components.js';
+} from '../engine/ecs/components.js';
 import {
   CHARACTER_BINDINGS,
   CharacterComponent,
   CharacterSystem,
-} from '../engine/characterSystem.js';
+} from '../engine/controllers/characterSystem.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PilotSeatComponent,
   PlayerControllerComponent,
-} from '../engine/controllerOwnership.js';
-import { FirstPersonCamera } from '../engine/firstPersonCamera.js';
-import { FlightCamera } from '../engine/flightCamera.js';
+} from '../engine/controllers/controllerOwnership.js';
+import { FirstPersonCamera } from '../engine/cameras/firstPersonCamera.js';
+import { FlightCamera } from '../engine/cameras/flightCamera.js';
 import {
   FlightSystem,
   SpaceshipFlightComponent,
   SpaceshipStateComponent,
   VehicleCollisionComponent,
-} from '../engine/flightSystem.js';
+} from '../engine/controllers/flightSystem.js';
 import {
   InteractionComponent,
   InteractionSystem,
-} from '../engine/interactionSystem.js';
-import { ReferenceFrameSystem } from '../engine/referenceFrameSystem.js';
+} from '../engine/interactions/interactionSystem.js';
+import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem.js';
 import { SeededRandom } from '../engine/procedural/index.js';
 
 const key = (code) => ({ type: 'key', code });

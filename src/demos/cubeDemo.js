@@ -3,8 +3,8 @@ import {
   MeshRendererComponent,
   TransformComponent,
   VelocityComponent,
-} from '../engine/components.js';
-import { MovementSystem } from '../engine/movementSystem.js';
+} from '../engine/ecs/components.js';
+import { MovementSystem } from '../engine/ecs/movementSystem.js';
 
 export class CubeDemo {
   constructor(world, scene) {

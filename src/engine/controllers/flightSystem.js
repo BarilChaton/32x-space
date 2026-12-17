@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TransformComponent } from './components.js';
+import { TransformComponent } from '../ecs/components.js';
 
 /** Basic vehicle lifecycle states used by the flight and landing loop. */
 export class SpaceshipStateComponent {

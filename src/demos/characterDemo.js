@@ -1,20 +1,20 @@
 import * as THREE from 'three';
-import { TransformComponent } from '../engine/components.js';
+import { TransformComponent } from '../engine/ecs/components.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PlayerControllerComponent,
-} from '../engine/controllerOwnership.js';
+} from '../engine/controllers/controllerOwnership.js';
 import {
   ReferenceFrameSystem,
   ReferenceFrameComponent,
-} from '../engine/referenceFrameSystem.js';
+} from '../engine/coordinates/referenceFrameSystem.js';
 import {
   CHARACTER_BINDINGS,
   CharacterComponent,
   CharacterSystem,
-} from '../engine/characterSystem.js';
-import { FirstPersonCamera } from '../engine/firstPersonCamera.js';
+} from '../engine/controllers/characterSystem.js';
+import { FirstPersonCamera } from '../engine/cameras/firstPersonCamera.js';
 
 /** Separate handcrafted collision course for the character controller. */
 export class CharacterDemo {

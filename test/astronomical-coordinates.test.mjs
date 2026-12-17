@@ -9,24 +9,24 @@ import {
   fromMetres,
   SegmentedPosition,
   toMetres,
-} from '../src/engine/astronomicalCoordinates.js';
+} from '../src/engine/coordinates/astronomicalCoordinates.js';
 import {
   TransformComponent,
   VelocityComponent,
-} from '../src/engine/components.js';
-import { FloatingOriginSystem } from '../src/engine/floatingOriginSystem.js';
-import { ChunkManager } from '../src/engine/chunkManager.js';
-import { InputManager } from '../src/engine/inputManager.js';
-import { PhysicsSystem } from '../src/engine/physicsSystem.js';
+} from '../src/engine/ecs/components.js';
+import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
+import { ChunkManager } from '../src/engine/streaming/chunkManager.js';
+import { InputManager } from '../src/engine/input/inputManager.js';
+import { PhysicsSystem } from '../src/engine/physics/physicsSystem.js';
 import {
   ReferenceFrameComponent,
   ReferenceFrameSystem,
-} from '../src/engine/referenceFrameSystem.js';
-import { RenderSystem } from '../src/engine/renderSystem.js';
-import { World } from '../src/engine/world.js';
-import { WorldStreamer } from '../src/engine/worldStreamer.js';
+} from '../src/engine/coordinates/referenceFrameSystem.js';
+import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
+import { World } from '../src/engine/ecs/world.js';
+import { WorldStreamer } from '../src/engine/streaming/worldStreamer.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
-import { AstronomicalDemo } from '../src/game/astronomicalDemo.js';
+import { AstronomicalDemo } from '../src/demos/astronomicalDemo.js';
 
 test('distance conversions cover metres, kilometres, AU and light-years', () => {
   assert.equal(toMetres(1, DISTANCE_UNITS.KILOMETRES), 1_000);

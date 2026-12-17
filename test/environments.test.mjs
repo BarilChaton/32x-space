@@ -1,27 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { World } from '../src/engine/world.js';
-import { ResourceManager } from '../src/engine/resourceManager.js';
+import { World } from '../src/engine/ecs/world.js';
+import { ResourceManager } from '../src/engine/assets/resourceManager.js';
 import {
   TransformComponent,
   VelocityComponent,
-} from '../src/engine/components.js';
+} from '../src/engine/ecs/components.js';
 import {
   ReferenceFrameComponent,
   ReferenceFrameSystem,
-} from '../src/engine/referenceFrameSystem.js';
+} from '../src/engine/coordinates/referenceFrameSystem.js';
 import {
   EnvironmentManager,
   ENVIRONMENT_STATES,
-} from '../src/engine/environmentManager.js';
-import { TransitionManager } from '../src/engine/transitionManager.js';
+} from '../src/engine/environments/environmentManager.js';
+import { TransitionManager } from '../src/engine/environments/transitionManager.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PilotSeatComponent,
   PlayerControllerComponent,
-} from '../src/engine/controllerOwnership.js';
+} from '../src/engine/controllers/controllerOwnership.js';
 
 function setup() {
   const world = new World();

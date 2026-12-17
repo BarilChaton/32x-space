@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import {
   MeshRendererComponent,
   TransformComponent,
-} from '../engine/components.js';
-import { ChunkManager, CHUNK_STATES } from '../engine/chunkManager.js';
-import { WorldStreamer } from '../engine/worldStreamer.js';
-import { InstancedMeshManager } from '../engine/instancedMeshManager.js';
+} from '../engine/ecs/components.js';
+import {
+  ChunkManager,
+  CHUNK_STATES,
+} from '../engine/streaming/chunkManager.js';
+import { WorldStreamer } from '../engine/streaming/worldStreamer.js';
+import { InstancedMeshManager } from '../engine/rendering/instancedMeshManager.js';
 
 const SIZE = 32;
 const LOAD_DISTANCE = 72;

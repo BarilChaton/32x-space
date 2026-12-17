@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { InputManager } from '../src/engine/inputManager.js';
-import { ProceduralAssetRegistry } from '../src/engine/proceduralAssetRegistry.js';
-import { RenderSystem } from '../src/engine/renderSystem.js';
-import { ChunkManager, CHUNK_STATES } from '../src/engine/chunkManager.js';
-import { LODManager } from '../src/engine/lodManager.js';
-import { World } from '../src/engine/world.js';
-import { WorkerPool } from '../src/engine/workerPool.js';
-import { WorldStreamer } from '../src/engine/worldStreamer.js';
+import { InputManager } from '../src/engine/input/inputManager.js';
+import { ProceduralAssetRegistry } from '../src/engine/assets/proceduralAssetRegistry.js';
+import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
+import {
+  ChunkManager,
+  CHUNK_STATES,
+} from '../src/engine/streaming/chunkManager.js';
+import { LODManager } from '../src/engine/streaming/lodManager.js';
+import { World } from '../src/engine/ecs/world.js';
+import { WorkerPool } from '../src/engine/streaming/workerPool.js';
+import { WorldStreamer } from '../src/engine/streaming/worldStreamer.js';
 import { generateTerrain } from '../src/engine/procedural/terrain.js';
-import { ResourceManager } from '../src/engine/resourceManager.js';
-import { StreamingDemo } from '../src/game/streamingDemo.js';
+import { ResourceManager } from '../src/engine/assets/resourceManager.js';
+import { StreamingDemo } from '../src/demos/streamingDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 class FakeWorker {

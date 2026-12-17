@@ -2,27 +2,27 @@ import * as THREE from 'three';
 import {
   EnvironmentManager,
   ENVIRONMENT_STATES,
-} from '../engine/environmentManager.js';
-import { TransitionManager } from '../engine/transitionManager.js';
-import { TransformComponent } from '../engine/components.js';
-import { CHUNK_STATES } from '../engine/chunkManager.js';
-import { CharacterComponent } from '../engine/characterSystem.js';
-import { ReferenceFrameComponent } from '../engine/referenceFrameSystem.js';
+} from '../engine/environments/environmentManager.js';
+import { TransitionManager } from '../engine/environments/transitionManager.js';
+import { TransformComponent } from '../engine/ecs/components.js';
+import { CHUNK_STATES } from '../engine/streaming/chunkManager.js';
+import { CharacterComponent } from '../engine/controllers/characterSystem.js';
+import { ReferenceFrameComponent } from '../engine/coordinates/referenceFrameSystem.js';
 import {
   PilotSeatComponent,
   PlayerControllerComponent,
-} from '../engine/controllerOwnership.js';
+} from '../engine/controllers/controllerOwnership.js';
 import {
   SpaceshipFlightComponent,
   SpaceshipStateComponent,
   VehicleCollisionComponent,
-} from '../engine/flightSystem.js';
-import { collectThreeResources } from '../engine/resourceManager.js';
-import { createUniverseManifest } from '../engine/saveManager.js';
+} from '../engine/controllers/flightSystem.js';
+import { collectThreeResources } from '../engine/assets/resourceManager.js';
+import { createUniverseManifest } from '../engine/persistence/saveManager.js';
 import {
   createProceduralObjectId,
   WorldDeltaStore,
-} from '../engine/worldPersistence.js';
+} from '../engine/persistence/worldPersistence.js';
 import { IntegratedDemo } from './integratedDemo.js';
 import { EnvironmentTerrain } from './environmentTerrain.js';
 

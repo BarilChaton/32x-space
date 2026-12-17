@@ -1,4 +1,4 @@
-import { generateTerrain } from './procedural/terrain.js';
+import { generateTerrain } from '../procedural/terrain.js';
 
 const activeTasks = new Map();
 

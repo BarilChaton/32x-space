@@ -1,6 +1,12 @@
-import { MeshRendererComponent, TransformComponent } from './components.js';
-import { ReferenceFrameComponent } from './referenceFrameSystem.js';
-import { collectThreeResources, ResourceManager } from './resourceManager.js';
+import {
+  MeshRendererComponent,
+  TransformComponent,
+} from '../ecs/components.js';
+import { ReferenceFrameComponent } from '../coordinates/referenceFrameSystem.js';
+import {
+  collectThreeResources,
+  ResourceManager,
+} from '../assets/resourceManager.js';
 
 /** Keeps ECS transforms and their Three.js objects synchronized. */
 export class RenderSystem {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { collectThreeResources } from './resourceManager.js';
+import { collectThreeResources } from '../assets/resourceManager.js';
 
 /** Manages stable instance IDs and batched transforms/colors for one InstancedMesh. */
 export class InstancedMeshManager {

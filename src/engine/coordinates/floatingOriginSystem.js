@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TransformComponent } from './components.js';
+import { TransformComponent } from '../ecs/components.js';
 import { ReferenceFrameComponent } from './referenceFrameSystem.js';
 
 /** Re-bases local transforms while keeping authoritative universe positions intact. */

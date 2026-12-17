@@ -9,40 +9,40 @@ import {
   PersistentEntityComponent,
   TransformComponent,
   VelocityComponent,
-} from '../src/engine/components.js';
+} from '../src/engine/ecs/components.js';
 import {
   AstronomicalCoordinateSystem,
   AstronomicalPositionComponent,
   SegmentedPosition,
-} from '../src/engine/astronomicalCoordinates.js';
-import { CharacterComponent } from '../src/engine/characterSystem.js';
+} from '../src/engine/coordinates/astronomicalCoordinates.js';
+import { CharacterComponent } from '../src/engine/controllers/characterSystem.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PilotSeatComponent,
   PlayerControllerComponent,
-} from '../src/engine/controllerOwnership.js';
+} from '../src/engine/controllers/controllerOwnership.js';
 import {
   SpaceshipFlightComponent,
   SpaceshipStateComponent,
   VehicleCollisionComponent,
-} from '../src/engine/flightSystem.js';
+} from '../src/engine/controllers/flightSystem.js';
 import {
   ReferenceFrameComponent,
   ReferenceFrameSystem,
-} from '../src/engine/referenceFrameSystem.js';
-import { createDefaultSerializationRegistry } from '../src/engine/serializationRegistry.js';
+} from '../src/engine/coordinates/referenceFrameSystem.js';
+import { createDefaultSerializationRegistry } from '../src/engine/persistence/serializationRegistry.js';
 import {
   createUniverseManifest,
   SAVE_SCHEMA_ID,
   SaveManager,
-} from '../src/engine/saveManager.js';
+} from '../src/engine/persistence/saveManager.js';
 import {
   createProceduralObjectId,
   WorldDeltaStore,
-} from '../src/engine/worldPersistence.js';
-import { FloatingOriginSystem } from '../src/engine/floatingOriginSystem.js';
-import { World } from '../src/engine/world.js';
+} from '../src/engine/persistence/worldPersistence.js';
+import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
+import { World } from '../src/engine/ecs/world.js';
 import { generateTerrain } from '../src/engine/procedural/terrain.js';
 import { createSaveStorage } from '../src/main/saveStorage.js';
 

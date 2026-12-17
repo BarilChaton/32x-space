@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { AssetManager } from '../src/engine/assetManager.js';
-import { Engine } from '../src/engine/engine.js';
+import { AssetManager } from '../src/engine/assets/assetManager.js';
+import { Engine } from '../src/engine/core/engine.js';
 import {
   MeshRendererComponent,
   TransformComponent,
-} from '../src/engine/components.js';
-import { InstancedMeshManager } from '../src/engine/instancedMeshManager.js';
-import { ProceduralAssetRegistry } from '../src/engine/proceduralAssetRegistry.js';
-import { RenderSystem } from '../src/engine/renderSystem.js';
-import { ResourceManager } from '../src/engine/resourceManager.js';
-import { World } from '../src/engine/world.js';
-import { ResourceDemo } from '../src/game/resourceDemo.js';
+} from '../src/engine/ecs/components.js';
+import { InstancedMeshManager } from '../src/engine/rendering/instancedMeshManager.js';
+import { ProceduralAssetRegistry } from '../src/engine/assets/proceduralAssetRegistry.js';
+import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
+import { ResourceManager } from '../src/engine/assets/resourceManager.js';
+import { World } from '../src/engine/ecs/world.js';
+import { ResourceDemo } from '../src/demos/resourceDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 test('resource references are owner-specific and dispose after the final release', () => {

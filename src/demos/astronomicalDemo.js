@@ -5,21 +5,21 @@ import {
   DISTANCE_UNITS,
   fromMetres,
   SegmentedPosition,
-} from '../engine/astronomicalCoordinates.js';
+} from '../engine/coordinates/astronomicalCoordinates.js';
 import {
   CHARACTER_BINDINGS,
   CharacterComponent,
   CharacterSystem,
-} from '../engine/characterSystem.js';
+} from '../engine/controllers/characterSystem.js';
 import {
   MeshRendererComponent,
   TransformComponent,
-} from '../engine/components.js';
-import { FloatingOriginSystem } from '../engine/floatingOriginSystem.js';
-import { PhysicsSystem } from '../engine/physicsSystem.js';
-import { PlayerControllerComponent } from '../engine/controllerOwnership.js';
-import { SpaceshipFlightComponent } from '../engine/flightSystem.js';
-import { ReferenceFrameComponent } from '../engine/referenceFrameSystem.js';
+} from '../engine/ecs/components.js';
+import { FloatingOriginSystem } from '../engine/coordinates/floatingOriginSystem.js';
+import { PhysicsSystem } from '../engine/physics/physicsSystem.js';
+import { PlayerControllerComponent } from '../engine/controllers/controllerOwnership.js';
+import { SpaceshipFlightComponent } from '../engine/controllers/flightSystem.js';
+import { ReferenceFrameComponent } from '../engine/coordinates/referenceFrameSystem.js';
 import { FlightDemo } from './flightDemo.js';
 
 const TRAVEL_SCALES = Object.freeze({

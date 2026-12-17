@@ -1,15 +1,15 @@
 import './index.css';
-import { Engine } from './engine/engine.js';
-import { CubeDemo } from './game/cubeDemo.js';
-import { ProceduralDemo } from './game/proceduralDemo.js';
-import { FlightDemo } from './game/flightDemo.js';
-import { CharacterDemo } from './game/characterDemo.js';
-import { IntegratedDemo } from './game/integratedDemo.js';
-import { ResourceDemo } from './game/resourceDemo.js';
-import { StreamingDemo } from './game/streamingDemo.js';
-import { EnvironmentDemo } from './game/environmentDemo.js';
-import { AstronomicalDemo } from './game/astronomicalDemo.js';
-import { PhysicsSystem } from './engine/physicsSystem.js';
+import { Engine } from './engine/core/engine.js';
+import { CubeDemo } from './demos/cubeDemo.js';
+import { ProceduralDemo } from './demos/proceduralDemo.js';
+import { FlightDemo } from './demos/flightDemo.js';
+import { CharacterDemo } from './demos/characterDemo.js';
+import { IntegratedDemo } from './demos/integratedDemo.js';
+import { ResourceDemo } from './demos/resourceDemo.js';
+import { StreamingDemo } from './demos/streamingDemo.js';
+import { EnvironmentDemo } from './demos/environmentDemo.js';
+import { AstronomicalDemo } from './demos/astronomicalDemo.js';
+import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');

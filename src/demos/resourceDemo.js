@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import {
   MeshRendererComponent,
   TransformComponent,
-} from '../engine/components.js';
-import { InstancedMeshManager } from '../engine/instancedMeshManager.js';
+} from '../engine/ecs/components.js';
+import { InstancedMeshManager } from '../engine/rendering/instancedMeshManager.js';
 import { SeededRandom } from '../engine/procedural/index.js';
-import { ReferenceFrameSystem } from '../engine/referenceFrameSystem.js';
+import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem.js';
 
 const GENERATOR_ID = 'demo.low-poly-variant';
 const PALETTE = [0x45c8d8, 0x78f3cd, 0x5d89e8, 0xc28ce8, 0xf2bd69];

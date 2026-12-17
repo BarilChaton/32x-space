@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { TransformComponent } from './components.js';
+import { TransformComponent } from '../ecs/components.js';
 
 /**
  * Collision world owned by the ECS. Call create() before registering the system;

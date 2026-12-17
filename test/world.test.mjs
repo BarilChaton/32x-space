@@ -5,10 +5,10 @@ import {
   MeshRendererComponent,
   TransformComponent,
   VelocityComponent,
-} from '../src/engine/components.js';
-import { MovementSystem } from '../src/engine/movementSystem.js';
-import { RenderSystem } from '../src/engine/renderSystem.js';
-import { World } from '../src/engine/world.js';
+} from '../src/engine/ecs/components.js';
+import { MovementSystem } from '../src/engine/ecs/movementSystem.js';
+import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
+import { World } from '../src/engine/ecs/world.js';
 
 test('creates unique named and unnamed entities', () => {
   const world = new World();

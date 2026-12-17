@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { MeshRendererComponent, TransformComponent } from './components.js';
+import {
+  MeshRendererComponent,
+  TransformComponent,
+} from '../ecs/components.js';
 
 /** Reusable camera-ray or proximity interaction target. */
 export class InteractionComponent {

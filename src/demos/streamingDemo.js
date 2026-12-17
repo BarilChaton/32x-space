@@ -2,24 +2,27 @@ import * as THREE from 'three';
 import {
   MeshRendererComponent,
   TransformComponent,
-} from '../engine/components.js';
+} from '../engine/ecs/components.js';
 import {
   CHARACTER_BINDINGS,
   CharacterComponent,
   CharacterSystem,
-} from '../engine/characterSystem.js';
-import { ChunkManager, CHUNK_STATES } from '../engine/chunkManager.js';
-import { FirstPersonCamera } from '../engine/firstPersonCamera.js';
-import { InstancedMeshManager } from '../engine/instancedMeshManager.js';
-import { LODManager } from '../engine/lodManager.js';
+} from '../engine/controllers/characterSystem.js';
+import {
+  ChunkManager,
+  CHUNK_STATES,
+} from '../engine/streaming/chunkManager.js';
+import { FirstPersonCamera } from '../engine/cameras/firstPersonCamera.js';
+import { InstancedMeshManager } from '../engine/rendering/instancedMeshManager.js';
+import { LODManager } from '../engine/streaming/lodManager.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PlayerControllerComponent,
-} from '../engine/controllerOwnership.js';
-import { PhysicsSystem } from '../engine/physicsSystem.js';
-import { ReferenceFrameSystem } from '../engine/referenceFrameSystem.js';
-import { WorldStreamer } from '../engine/worldStreamer.js';
+} from '../engine/controllers/controllerOwnership.js';
+import { PhysicsSystem } from '../engine/physics/physicsSystem.js';
+import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem.js';
+import { WorldStreamer } from '../engine/streaming/worldStreamer.js';
 
 const CHUNK_SIZE = 24;
 const INITIAL_SEGMENTS = 12;

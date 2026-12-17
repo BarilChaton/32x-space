@@ -1,28 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { World } from '../src/engine/world.js';
-import { TransformComponent } from '../src/engine/components.js';
+import { World } from '../src/engine/ecs/world.js';
+import { TransformComponent } from '../src/engine/ecs/components.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PilotSeatComponent,
   PlayerControllerComponent,
-} from '../src/engine/controllerOwnership.js';
+} from '../src/engine/controllers/controllerOwnership.js';
 import {
   CharacterComponent,
   CharacterSystem,
-} from '../src/engine/characterSystem.js';
-import { PhysicsSystem } from '../src/engine/physicsSystem.js';
+} from '../src/engine/controllers/characterSystem.js';
+import { PhysicsSystem } from '../src/engine/physics/physicsSystem.js';
 import {
   ReferenceFrameComponent,
   ReferenceFrameSystem,
-} from '../src/engine/referenceFrameSystem.js';
-import { CHARACTER_BINDINGS } from '../src/engine/characterSystem.js';
-import { InputManager } from '../src/engine/inputManager.js';
-import { CharacterDemo } from '../src/game/characterDemo.js';
-import { FirstPersonCamera } from '../src/engine/firstPersonCamera.js';
-import { FLIGHT_BINDINGS } from '../src/game/flightDemo.js';
+} from '../src/engine/coordinates/referenceFrameSystem.js';
+import { CHARACTER_BINDINGS } from '../src/engine/controllers/characterSystem.js';
+import { InputManager } from '../src/engine/input/inputManager.js';
+import { CharacterDemo } from '../src/demos/characterDemo.js';
+import { FirstPersonCamera } from '../src/engine/cameras/firstPersonCamera.js';
+import { FLIGHT_BINDINGS } from '../src/demos/flightDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 async function setup() {

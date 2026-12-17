@@ -1,28 +1,31 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { TransformComponent } from '../src/engine/components.js';
+import { TransformComponent } from '../src/engine/ecs/components.js';
 import {
   ControlTargetComponent,
   ControllerOwnership,
   PilotSeatComponent,
   PlayerControllerComponent,
-} from '../src/engine/controllerOwnership.js';
-import { FirstPersonCamera } from '../src/engine/firstPersonCamera.js';
-import { FlightCamera } from '../src/engine/flightCamera.js';
+} from '../src/engine/controllers/controllerOwnership.js';
+import { FirstPersonCamera } from '../src/engine/cameras/firstPersonCamera.js';
+import { FlightCamera } from '../src/engine/cameras/flightCamera.js';
 import {
   FlightSystem,
   SpaceshipFlightComponent,
-} from '../src/engine/flightSystem.js';
-import { GamepadManager, shapeAxis } from '../src/engine/gamepadManager.js';
-import { InputManager } from '../src/engine/inputManager.js';
-import { World } from '../src/engine/world.js';
-import { RenderSystem } from '../src/engine/renderSystem.js';
+} from '../src/engine/controllers/flightSystem.js';
+import {
+  GamepadManager,
+  shapeAxis,
+} from '../src/engine/input/gamepadManager.js';
+import { InputManager } from '../src/engine/input/inputManager.js';
+import { World } from '../src/engine/ecs/world.js';
+import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
 import {
   ReferenceFrameComponent,
   ReferenceFrameSystem,
-} from '../src/engine/referenceFrameSystem.js';
-import { FlightDemo } from '../src/game/flightDemo.js';
+} from '../src/engine/coordinates/referenceFrameSystem.js';
+import { FlightDemo } from '../src/demos/flightDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 function pad(axes = [0, 0, 0, 0], buttons = []) {
