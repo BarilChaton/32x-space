@@ -73,6 +73,7 @@ export class SpaceshipFlightComponent {
     this.steering = new THREE.Vector3();
     this.bank = 0;
     this.landingRequested = false;
+    this.externalMovement = false;
   }
 }
 
@@ -116,28 +117,30 @@ export class FlightSystem {
         state.state = SpaceshipStateComponent.LANDING;
       }
       flight.landingRequested = false;
-      const target =
-        state?.state === SpaceshipStateComponent.LANDING
-          ? 0
-          : thrust * (controls.boost ? config.boostSpeed : config.maxSpeed);
-      const rate =
-        state?.state === SpaceshipStateComponent.LANDING
-          ? config.braking
-          : brake > 0
-            ? config.braking * brake
-            : target > flight.speed
-              ? config.acceleration
-              : config.deceleration;
-      flight.speed = THREE.MathUtils.lerp(
-        flight.speed,
-        brake > 0 ? 0 : target,
-        1 - Math.exp((-rate * delta) / Math.max(1, config.maxSpeed)),
-      );
+      if (!flight.externalMovement) {
+        const target =
+          state?.state === SpaceshipStateComponent.LANDING
+            ? 0
+            : thrust * (controls.boost ? config.boostSpeed : config.maxSpeed);
+        const rate =
+          state?.state === SpaceshipStateComponent.LANDING
+            ? config.braking
+            : brake > 0
+              ? config.braking * brake
+              : target > flight.speed
+                ? config.acceleration
+                : config.deceleration;
+        flight.speed = THREE.MathUtils.lerp(
+          flight.speed,
+          brake > 0 ? 0 : target,
+          1 - Math.exp((-rate * delta) / Math.max(1, config.maxSpeed)),
+        );
+      }
       const shape = (value) => {
         const limited = clamp(
           value,
-          -config.steeringLimit,
-          config.steeringLimit,
+          -(flight.steeringLimitOverride ?? config.steeringLimit),
+          flight.steeringLimitOverride ?? config.steeringLimit,
         );
         return Math.sign(limited) * Math.abs(limited) ** config.steeringCurve;
       };
@@ -172,6 +175,10 @@ export class FlightSystem {
           new THREE.Quaternion().setFromAxisAngle(rollAxis, flight.bank),
         )
         .normalize();
+      if (flight.externalMovement) {
+        this.physics?.setPose(id, transform.position, transform.rotation);
+        continue;
+      }
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
         transform.rotation,
       );

@@ -3,7 +3,14 @@ import { calculateStarDirection } from './starTargetingSystem.js';
 
 /** Presents navigation state without advancing simulation or generating content. */
 export class NavigationHud {
-  constructor({ container, universe, navigation, coordinates, jumpRangeLy }) {
+  constructor({
+    container,
+    universe,
+    navigation,
+    coordinates,
+    jumpRangeLy,
+    getTravelStatus = () => null,
+  }) {
     if (!container || !universe || !navigation || !coordinates) {
       throw new TypeError('NavigationHud requires navigation display data.');
     }
@@ -11,6 +18,7 @@ export class NavigationHud {
     this.navigation = navigation;
     this.coordinates = coordinates;
     this.jumpRangeLy = jumpRangeLy;
+    this.getTravelStatus = getTravelStatus;
     this.root = document.createElement('section');
     this.root.className = 'navigation-hud';
     this.root.innerHTML = `
@@ -20,11 +28,15 @@ export class NavigationHud {
         <span class="navigation-hud__marker navigation-hud__marker--destination" data-marker="destination"></span>
       </div>
       <output class="navigation-hud__readout" aria-live="polite"></output>
+      <output class="navigation-hud__travel" aria-live="polite"></output>
+      <output class="navigation-hud__debug" aria-live="polite"></output>
       <output class="navigation-hud__device"></output>
-      <output class="navigation-hud__hint">ENTER CONFIRM / X CLEAR / M SECTOR MAP / F6 DEBUG RELOCATE</output>
+      <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / Q CANCEL / M SECTOR MAP</output>
     `;
     this.readout = this.root.querySelector('.navigation-hud__readout');
     this.device = this.root.querySelector('.navigation-hud__device');
+    this.travelReadout = this.root.querySelector('.navigation-hud__travel');
+    this.debugReadout = this.root.querySelector('.navigation-hud__debug');
     this.candidateMarker = this.root.querySelector('[data-marker="candidate"]');
     this.destinationMarker = this.root.querySelector(
       '[data-marker="destination"]',
@@ -68,8 +80,48 @@ export class NavigationHud {
       ? `${candidate ? 'CANDIDATE' : 'DESTINATION'} ${target.name} / ${distance.toFixed(2)} LY\n${classification} / ${stars.length} STAR${stars.length === 1 ? '' : 'S'}\n${discovered} / ${range}\n${candidate ? `ALIGNMENT ${candidateAngle}` : 'NO CANDIDATE'}${destinationReadout}`
       : 'NO DESTINATION SELECTED\nAIM AT A STAR TO INSPECT';
     this.device.textContent = `INPUT ${activeDevice.toUpperCase()}`;
+    this.updateTravelReadout();
     this.positionMarker(this.candidateMarker, candidate, camera);
     this.positionMarker(this.destinationMarker, destination, camera);
+  }
+
+  updateTravelReadout() {
+    const travel = this.getTravelStatus();
+    if (!travel) {
+      this.travelReadout.hidden = true;
+      return;
+    }
+    this.travelReadout.hidden = false;
+    const speed = Number.isFinite(travel.velocity)
+      ? `${formatNumber(travel.velocity)} ${travel.velocityUnit ?? 'M/S'}`
+      : '--';
+    const destination = travel.destinationName ?? 'NONE';
+    const distance = Number.isFinite(travel.distanceMetres)
+      ? formatDistance(travel.distanceMetres)
+      : Number.isFinite(travel.destinationDistanceLy)
+        ? `${travel.destinationDistanceLy.toFixed(2)} LY`
+        : '--';
+    const eta = Number.isFinite(travel.etaSeconds)
+      ? formatDuration(travel.etaSeconds)
+      : '--';
+    const lines = [
+      `PROPULSION ${travel.state?.toUpperCase() ?? 'UNKNOWN'}`,
+      `VELOCITY ${speed}`,
+      `DESTINATION ${destination} / ${distance}`,
+      `ARRIVAL ${eta} / PROGRESS ${Math.round((travel.progress ?? 0) * 100)}%`,
+      `JUMP RANGE ${Number.isFinite(travel.jumpRangeLy) ? travel.jumpRangeLy.toFixed(1) : '--'} LY`,
+    ];
+    if (travel.cooldownRemaining > 0) {
+      lines.push(`COOLDOWN ${travel.cooldownRemaining.toFixed(1)} S`);
+    }
+    if (travel.warning) lines.push(`WARNING ${travel.warning}`);
+    this.travelReadout.textContent = lines.join('\n');
+    this.debugReadout.textContent = [
+      `SYSTEM ${travel.currentSystemName ?? this.navigation.currentSystem.name}`,
+      `POSITION ${travel.authoritativePosition ?? '--'}`,
+      `ACTIVE ENVIRONMENTS ${travel.activeEnvironments ?? '--'}`,
+      `RESOURCES ${travel.resourceUsage ?? '--'} / FPS ${travel.fps ?? '--'}`,
+    ].join('\n');
   }
 
   positionMarker(marker, system, camera) {
@@ -99,6 +151,33 @@ export class NavigationHud {
   dispose() {
     this.root.remove();
   }
+}
+
+function formatDistance(metres) {
+  const absolute = Math.abs(metres);
+  if (absolute >= 9.4607304725808e15) {
+    return `${(metres / 9.4607304725808e15).toFixed(2)} LY`;
+  }
+  if (absolute >= 149_597_870_700) {
+    return `${(metres / 149_597_870_700).toFixed(2)} AU`;
+  }
+  if (absolute >= 1_000_000) {
+    return `${(metres / 1_000).toFixed(0)} KM`;
+  }
+  if (absolute >= 1_000) {
+    return `${(metres / 1_000).toFixed(1)} KM`;
+  }
+  return `${metres.toFixed(0)} M`;
+}
+
+function formatNumber(value) {
+  return value >= 1_000_000 ? value.toExponential(2) : value.toFixed(1);
+}
+
+function formatDuration(seconds) {
+  if (seconds < 60) return `${seconds.toFixed(1)} S`;
+  if (seconds < 3_600) return `${(seconds / 60).toFixed(1)} MIN`;
+  return `${(seconds / 3_600).toFixed(1)} HR`;
 }
 
 /** Projects the same world direction into the active viewport and camera FOV. */

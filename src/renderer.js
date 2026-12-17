@@ -707,7 +707,7 @@ const captureMouse = () => {
 };
 let proceduralDemo;
 let sectorDemo;
-const toggleNavigation = () => {
+const toggleNavigation = async () => {
   const otherButtons = [
     demoButton,
     characterButton,
@@ -726,7 +726,7 @@ const toggleNavigation = () => {
     flightHud.hidden = false;
     flightHelp.hidden = false;
     navigationHelp.hidden = true;
-    navigationButton.textContent = 'SECTOR NAV DEMO';
+    navigationButton.textContent = 'INTERSTELLAR TRAVEL DEMO';
     for (const button of otherButtons) button.disabled = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     return;
@@ -748,17 +748,17 @@ const toggleNavigation = () => {
   flightDemo = null;
   navigationButton.disabled = true;
   try {
-    navigationDemo = new SectorNavigationDemo(engine);
+    navigationDemo = await SectorNavigationDemo.create(engine);
     flightHud.hidden = true;
     flightHelp.hidden = true;
     navigationHelp.hidden = false;
-    navigationButton.textContent = 'EXIT NAV DEMO';
+    navigationButton.textContent = 'EXIT TRAVEL DEMO';
     for (const button of otherButtons) button.disabled = true;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   } catch (error) {
-    console.error('Unable to start the sector navigation demo:', error);
+    console.error('Unable to start the interstellar travel demo:', error);
     flightDemo = new FlightDemo(engine, flightStatus);
-    navigationButton.textContent = 'SECTOR NAV DEMO ERROR';
+    navigationButton.textContent = 'TRAVEL DEMO ERROR';
   } finally {
     navigationButton.disabled = false;
   }

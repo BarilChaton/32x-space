@@ -36,13 +36,16 @@ export const FLIGHT_BINDINGS = {
   freeLook: [key('AltLeft'), key('AltRight')],
   camera: [key('KeyV')],
   releaseMouse: [key('Escape')],
+  cruiseDrive: [key('KeyC'), button(8)],
+  jumpDrive: [key('KeyJ'), button(9)],
+  cancelDrive: [key('KeyQ'), button(10)],
   cruise: [],
   landing: [],
   interact: [key('KeyE'), button(2)],
   fire: [],
   scan: [],
   confirmTarget: [key('Enter'), button(0)],
-  clearTarget: [key('Backspace'), key('KeyX'), button(1)],
+  clearTarget: [key('Backspace'), key('KeyX')],
   sectorMap: [key('KeyM'), button(3)],
   debugNextSystem: [key('F6')],
 };
@@ -58,6 +61,7 @@ export class FlightDemo {
       mouseLookSensitivity = 0.003,
       invertMouseY = false,
       includeTemporaryStarfield = true,
+      flightConfig = {},
     } = {},
   ) {
     if (!['virtual', 'direct'].includes(mouseMode))
@@ -90,7 +94,10 @@ export class FlightDemo {
     this.world.addComponent(this.player, new ControlTargetComponent());
     this.entity = this.world.createEntity('Flight demo ship');
     this.world.addComponent(this.entity, new TransformComponent());
-    this.world.addComponent(this.entity, new SpaceshipFlightComponent());
+    this.world.addComponent(
+      this.entity,
+      new SpaceshipFlightComponent(flightConfig),
+    );
     this.world.addComponent(this.entity, new ControlTargetComponent());
     this.world.addComponent(
       this.entity,

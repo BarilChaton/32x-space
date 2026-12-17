@@ -29,6 +29,7 @@ src/
     config/         Game-specific tuning and probability configuration
     universe/       Universe, sector, star-system and solar-system data generation
     navigation/     Star targeting, destination state, navigation HUD and sector map
+    travel/         Game-owned cruise and interstellar propulsion systems
   main.js           Electron main-process entry point
   main/             Main-process-only helpers, including save storage
   preload.js        Restricted Electron context bridge
@@ -74,6 +75,10 @@ content rather than engine samples.
   sector. It may use the astronomical coordinate system and reusable rendering
   APIs; `engine/rendering/` must receive game-specific direction data through
   callbacks rather than importing game modules.
+- `game/travel/` owns game-specific propulsion state and travel systems. Cruise
+  motion updates authoritative segmented coordinates; interstellar jumps
+  compose environment and transition managers while preserving the engine,
+  world, player, and ship.
 - `debug/` contains reusable diagnostics. `demos/` assembles these systems into
   the scenes selected by the existing application interface.
 - `src/main.js` and `src/preload.js` remain the Electron entry points referenced
@@ -175,6 +180,13 @@ astronomical coordinates, and retro renderer; it does not add planetary
 collision or surface simulation. See
 [docs/game/SOLAR_SYSTEMS.md](./game/SOLAR_SYSTEMS.md) for generation, targeting,
 and visualization contracts.
+
+Phase 15's `SectorNavigationDemo` composes local celestial targeting, continuous
+cruise travel, stable-ID interstellar jumps, and asynchronously prepared solar
+system environments. `src/game/travel/` remains independent of demo meshes and
+model geometry; the demo supplies environment, arrival, and presentation
+adapters. See [docs/game/TRAVEL.md](./game/TRAVEL.md) for propulsion states,
+input, safety, transition, persistence, and visual-effect contracts.
 
 The Forge and Vite entry configuration remains in the repository root. Do not
 move or rename entry files without updating their configured paths and testing

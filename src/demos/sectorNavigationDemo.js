@@ -1,5 +1,25 @@
 import * as THREE from 'three';
-import { TransformComponent } from '../engine/ecs/components.js';
+import {
+  PersistentEntityComponent,
+  TransformComponent,
+} from '../engine/ecs/components.js';
+import {
+  AstronomicalPositionComponent,
+  DISTANCE_UNITS,
+  SegmentedPosition,
+} from '../engine/coordinates/astronomicalCoordinates.js';
+import { FloatingOriginSystem } from '../engine/coordinates/floatingOriginSystem.js';
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../game/travel/propulsionState.js';
+import { CruiseDriveSystem } from '../game/travel/cruiseDriveSystem.js';
+import { JumpDriveSystem } from '../game/travel/jumpDriveSystem.js';
+import { AstronomicalFlightSyncSystem } from '../game/travel/astronomicalFlightSyncSystem.js';
+import { SpaceshipFlightComponent } from '../engine/controllers/flightSystem.js';
+import { LocalCelestialTargetingSystem } from '../game/navigation/localCelestialTargetingSystem.js';
+import { InterstellarSystemEnvironment } from './interstellarSystemEnvironment.js';
+import { RetroTravelEffects } from './retroTravelEffects.js';
 import { NavigableStarfield } from '../engine/rendering/navigableStarfield.js';
 import { UniverseGenerator } from '../game/universe/universeGenerator.js';
 import { FlightDemo } from './flightDemo.js';
@@ -45,15 +65,36 @@ const MAP_BINDINGS = {
   mapClose: [key('Escape'), button(1)],
 };
 
-/** Full generated-sector flight sample; interstellar travel is intentionally not implemented. */
+const METRES_PER_AU = 149_597_870_700;
+const DISPLAY_UNITS_PER_AU = 12;
+let demoInstance = 0;
+
+/** Integrated procedural solar-system, cruise, and interstellar travel demo. */
 export class SectorNavigationDemo {
+  static async create(engine, options) {
+    const demo = new SectorNavigationDemo(engine, options);
+    try {
+      await demo.initialize();
+      return demo;
+    } catch (error) {
+      demo.dispose();
+      throw error;
+    }
+  }
+
   constructor(
     engine,
-    { seed = createUniverseSeed(), toleranceDegrees = 2 } = {},
+    {
+      seed = createUniverseSeed(),
+      toleranceDegrees = 2,
+      travelEffectIntensity = 1,
+      reducedFlashing = false,
+    } = {},
   ) {
     this.engine = engine;
     this.world = engine.world;
-    this.universe = new UniverseGenerator().generate(seed);
+    this.generator = new UniverseGenerator();
+    this.universe = this.generator.generate(seed);
     this.navigation = new NavigationState(this.universe);
     this.jumpRangeLy = this.universe.config.baselineJumpRangeLy;
     this.flight = new FlightDemo(
@@ -66,8 +107,64 @@ export class SectorNavigationDemo {
       },
       {
         includeTemporaryStarfield: false,
+        flightConfig: {
+          maxSpeed: 0.03,
+          boostSpeed: 0.06,
+          acceleration: 0.03,
+          deceleration: 0.025,
+          braking: 0.06,
+        },
       },
     );
+    this.travelRootId = `travel:${this.universe.universeId}:${++demoInstance}`;
+    this.initialStellarFrame = engine.coordinates.frames.get('stellar');
+    this.previousStellarFrame = {
+      position: this.initialStellarFrame.position.clone(),
+      rotation: this.initialStellarFrame.rotation.clone(),
+    };
+    this.previousEnvironmentFrames = engine.environments.frames;
+    engine.environments.frames = this.flight.frames;
+    this.previousFloatingOrigin = engine.floatingOrigin;
+    this.floatingOrigin = this.world.addSystem(
+      new FloatingOriginSystem(this.world, {
+        threshold: 1_000,
+        gridSize: 1_000,
+        frames: this.flight.frames,
+        renderSystem: engine.renderSystem,
+        getObserverPosition: () =>
+          this.world.getComponent(this.flight.entity, TransformComponent)
+            ?.position,
+      }),
+    );
+    this.floatingOrigin.registerCamera(engine.camera);
+    engine.setFloatingOrigin(this.floatingOrigin);
+    this.systemEnvironments = new Map();
+    this.environmentIds = new Map();
+    this.simulationRate = 86_400;
+    this.metresPerLocalUnit = METRES_PER_AU / DISPLAY_UNITS_PER_AU;
+    const shipPosition = new THREE.Vector3(0, 0, DISPLAY_UNITS_PER_AU * 0.5);
+    this.world.getComponent(this.flight.entity, TransformComponent).teleport({
+      position: shipPosition,
+    });
+    this.world.addComponent(
+      this.flight.player,
+      new PersistentEntityComponent(`${this.universe.universeId}:player`),
+    );
+    this.world.addComponent(
+      this.flight.entity,
+      new PersistentEntityComponent(`${this.universe.universeId}:spaceship`),
+    );
+    this.world.addComponent(
+      this.flight.entity,
+      new AstronomicalPositionComponent(
+        SegmentedPosition.from([0, 0, 0.5], DISTANCE_UNITS.ASTRONOMICAL_UNITS, {
+          segmentSize: engine.coordinates.segmentSize,
+        }),
+        'stellar',
+      ),
+    );
+    this.world.addComponent(this.flight.entity, new PropulsionStateComponent());
+    this.registerPropulsionCodec();
     this.starfield = new NavigableStarfield({
       scene: engine.scene,
       universe: this.universe,
@@ -89,14 +186,345 @@ export class SectorNavigationDemo {
       navigation: this.navigation,
       coordinates: engine.coordinates,
       jumpRangeLy: this.jumpRangeLy,
+      getTravelStatus: () => this.getTravelStatus(),
     });
+    this.effects = new RetroTravelEffects(engine.scene, {
+      intensity: travelEffectIntensity,
+      reducedFlashing,
+    });
+    this.astronomicalSync = this.world.addSystem(
+      new AstronomicalFlightSyncSystem({
+        entity: this.flight.entity,
+        coordinates: engine.coordinates,
+        floatingOrigin: this.floatingOrigin,
+        metresPerLocalUnit: this.metresPerLocalUnit,
+      }),
+    );
     engine.input.registerContext('demo.sector-map', MAP_BINDINGS);
     this.map = null;
     this.mapOpen = false;
     this.system = this.world.addSystem({
       fixedUpdate: (delta, input) => this.fixedUpdate(delta, input),
-      update: (_delta, input) => this.update(input),
+      update: (delta, input) => this.update(delta, input),
     });
+    this.cruise = this.world.addSystem(
+      new CruiseDriveSystem({
+        coordinates: engine.coordinates,
+        getDestination: (id) => this.getCruiseDestination(id),
+        getControlledEntity: () => this.flight.entity,
+        config: {
+          acceleration: 500_000_000,
+          deceleration: 500_000_000,
+          maximumSpeed: 5_000_000_000,
+          minimumEngagementDistance: METRES_PER_AU * 0.02,
+          arrivalSafetyDistance: METRES_PER_AU * 0.03,
+          steeringDegreesPerSecond: 8,
+          metresPerLocalUnit: this.metresPerLocalUnit,
+        },
+      }),
+    );
+    this.jump = this.world.addSystem(
+      new JumpDriveSystem({
+        navigation: this.navigation,
+        transitions: engine.transitions,
+        config: {
+          jumpRangeLy: this.jumpRangeLy,
+          minimumSafeDepartureDistanceMetres: METRES_PER_AU * 0.02,
+        },
+        getControlledEntity: () => this.flight.entity,
+        getDepartureDistanceMetres: () => this.getDepartureDistanceMetres(),
+        prepareDestination: (system, { signal }) =>
+          this.prepareDestination(system, signal),
+        sourceEnvironmentForSystem: (systemId) =>
+          this.environmentIds.get(systemId),
+        entitiesForTransfer: () => [this.flight.player, this.flight.entity],
+        getArrival: ({ destination }) => this.getArrival(destination),
+        applyArrival: ({ entity, arrival }) =>
+          this.applyArrival(entity, arrival),
+        onCommit: ({ destination }) => this.commitSystemEntry(destination),
+        releaseSource: (systemId) => this.releaseSourceEnvironment(systemId),
+        cleanupDestination: (_systemId, environmentId) =>
+          this.cleanupDestinationEnvironment(environmentId),
+        onError: (error) => {
+          this.travelError = error;
+          console.error('Interstellar travel failed:', error);
+        },
+      }),
+    );
+  }
+
+  async initialize() {
+    const root = this.engine.environments.register(this.travelRootId);
+    await this.engine.environments.prepare(root.id);
+    await this.engine.environments.activate(root.id);
+    const current = this.navigation.currentSystem;
+    this.engine.coordinates.setFramePose('stellar', {
+      position: current.positionLy,
+      unit: DISTANCE_UNITS.LIGHT_YEARS,
+    });
+    const currentEnvironment = await this.prepareSystemEnvironment(
+      current,
+      true,
+    );
+    await this.engine.environments.activate(currentEnvironment);
+    this.currentEnvironmentId = currentEnvironment;
+    this.currentPresentation = this.systemEnvironments.get(current.id);
+    this.currentPresentation.presentation.setVisible(true);
+    this.astronomicalSync.synchronize(
+      SegmentedPosition.from([0, 0, 0.5], DISTANCE_UNITS.ASTRONOMICAL_UNITS, {
+        segmentSize: this.engine.coordinates.segmentSize,
+      }),
+    );
+    this.updateLocalTargeting();
+  }
+
+  registerPropulsionCodec() {
+    if (this.engine.serialization.types.has(PropulsionStateComponent)) return;
+    this.engine.serialization.register(
+      'propulsion-state',
+      PropulsionStateComponent,
+      {
+        serialize: (component) => component.serialize(),
+        deserialize: (data) => {
+          const component = new PropulsionStateComponent();
+          if (!component.restoreGameState({ propulsion: data })) {
+            throw new TypeError('Saved propulsion state is invalid.');
+          }
+          return component;
+        },
+      },
+    );
+  }
+
+  async prepareSystemEnvironment(system, ownEntities = false, signal) {
+    const environmentId = this.getEnvironmentId(system.id);
+    this.environmentIds.set(system.id, environmentId);
+    if (!this.engine.environments.environments.has(environmentId)) {
+      this.engine.environments.register(environmentId, {
+        parent: this.travelRootId,
+        prepare: (scope, preparationSignal) => {
+          scope.assertCurrent();
+          if (preparationSignal.aborted) {
+            throw new DOMException(
+              'System preparation was cancelled.',
+              'AbortError',
+            );
+          }
+          const solarSystem = this.generator.generateSolarSystem(
+            this.universe,
+            system.id,
+          );
+          const presentation = new InterstellarSystemEnvironment({
+            scene: this.engine.scene,
+            solarSystem,
+            coordinates: this.engine.coordinates,
+            floatingOrigin: this.floatingOrigin,
+          });
+          presentation.setVisible(false);
+          const record = {
+            system,
+            solarSystem,
+            presentation,
+            elapsed: 0,
+            localTargeting: null,
+          };
+          record.localTargeting = new LocalCelestialTargetingSystem(
+            solarSystem,
+            {
+              positionForBody: (body, time) =>
+                presentation.renderPosition(body.id, time),
+            },
+          );
+          this.systemEnvironments.set(system.id, record);
+          scope.defer(() => {
+            presentation.dispose();
+            if (this.systemEnvironments.get(system.id) === record) {
+              this.systemEnvironments.delete(system.id);
+            }
+          });
+          if (ownEntities) {
+            scope.ownEntity(this.flight.player, { persistent: true });
+            scope.ownEntity(this.flight.entity, { persistent: true });
+          }
+          scope.addSystem({
+            fixedUpdate: (delta) => {
+              record.elapsed += delta * this.simulationRate;
+            },
+            update: () => presentation.update(record.elapsed),
+          });
+        },
+        activate: () => {
+          const record = this.systemEnvironments.get(system.id);
+          if (!record) {
+            throw new Error(
+              `System ${system.id} was activated before preparation.`,
+            );
+          }
+          record.presentation.setVisible(true);
+        },
+      });
+    }
+    await this.engine.environments.prepare(environmentId, { signal });
+    return environmentId;
+  }
+
+  getEnvironmentId(systemId) {
+    return `${this.travelRootId}:${systemId}`;
+  }
+
+  async prepareDestination(system, signal) {
+    return this.prepareSystemEnvironment(system, false, signal);
+  }
+
+  getDepartureDistanceMetres() {
+    const position = this.world.getComponent(
+      this.flight.entity,
+      AstronomicalPositionComponent,
+    ).position;
+    return position.distanceTo(
+      new SegmentedPosition([0, 0, 0], {
+        segmentSize: this.engine.coordinates.segmentSize,
+      }),
+    );
+  }
+
+  getArrival(system) {
+    const record = this.systemEnvironments.get(system.id);
+    if (!record)
+      throw new Error(`Arrival system ${system.id} is not prepared.`);
+    const position = record.presentation.safeArrivalPosition(record.elapsed);
+    const towardStar = position.clone().negate().normalize();
+    const rotation = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, -1),
+      towardStar,
+    );
+    const astronomicalPosition = SegmentedPosition.from(
+      position.toArray().map((value) => value / DISPLAY_UNITS_PER_AU),
+      DISTANCE_UNITS.ASTRONOMICAL_UNITS,
+      { segmentSize: this.engine.coordinates.segmentSize },
+    );
+    return { position, rotation, astronomicalPosition };
+  }
+
+  applyArrival(entity, arrival) {
+    const transform = this.world.getComponent(entity, TransformComponent);
+    transform.teleport({
+      position: arrival.position.clone().sub(this.floatingOrigin.origin),
+      rotation: arrival.rotation,
+    });
+    this.world
+      .getComponent(entity, AstronomicalPositionComponent)
+      .position.copy(arrival.astronomicalPosition);
+    this.world.getComponent(entity, SpaceshipFlightComponent).speed = 0;
+    this.astronomicalSync.synchronize(arrival.astronomicalPosition);
+    this.engine.renderSystem.resetInterpolation(entity);
+    this.flight.camera.initialized = false;
+  }
+
+  commitSystemEntry(system) {
+    this.engine.coordinates.setFramePose('stellar', {
+      position: system.positionLy,
+      unit: DISTANCE_UNITS.LIGHT_YEARS,
+    });
+    this.syncCurrentSystem();
+  }
+
+  releaseSourceEnvironment(systemId) {
+    const sourceId = this.environmentIds.get(systemId);
+    if (
+      sourceId &&
+      sourceId !== this.currentEnvironmentId &&
+      this.engine.environments.get(sourceId).state !== 'Unloaded'
+    ) {
+      this.engine.environments.unload(sourceId);
+    }
+  }
+
+  cleanupDestinationEnvironment(environmentId) {
+    if (!environmentId || environmentId === this.currentEnvironmentId) return;
+    const record = this.engine.environments.get(environmentId);
+    if (record.state !== 'Unloaded') {
+      this.engine.environments.unload(environmentId);
+    }
+  }
+
+  getCruiseDestination(id) {
+    return this.currentPresentation?.presentation.destination(
+      id,
+      this.currentPresentation.elapsed,
+    );
+  }
+
+  updateLocalTargeting() {
+    if (!this.currentPresentation) return null;
+    const transform = this.world.getComponent(
+      this.flight.entity,
+      TransformComponent,
+    );
+    this.localCandidate = this.currentPresentation.localTargeting.update(
+      transform.position,
+      transform.rotation,
+      this.currentPresentation.elapsed,
+    );
+    return this.localCandidate;
+  }
+
+  getTravelStatus() {
+    const propulsion = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    const flight = this.world.getComponent(
+      this.flight.entity,
+      SpaceshipFlightComponent,
+    );
+    const destination = this.cruise?.getDestination
+      ? this.getCruiseDestination(propulsion.destinationId)
+      : null;
+    const authoritative = this.world
+      .getComponent(this.flight.entity, AstronomicalPositionComponent)
+      .position.toVector3();
+    const environmentStats = this.engine.environments.getStats();
+    const activeCount = environmentStats.environments.filter(
+      (environment) =>
+        environment.state === 'Active' || environment.state === 'Suspended',
+    ).length;
+    const resources = environmentStats.resources;
+    return {
+      state: propulsion.state,
+      velocity:
+        propulsion.state === PROPULSION_STATES.CONVENTIONAL
+          ? flight.speed * this.metresPerLocalUnit
+          : flight.speed,
+      destinationName:
+        propulsion.destinationName ??
+        this.navigation.destination?.name ??
+        destination?.name ??
+        null,
+      distanceMetres: destination
+        ? this.world
+            .getComponent(this.flight.entity, AstronomicalPositionComponent)
+            .position.distanceTo(destination.position)
+        : null,
+      etaSeconds: isCruiseState(propulsion.state)
+        ? this.cruise.getEstimatedArrivalSeconds(this.flight.entity)
+        : this.navigation.destination
+          ? null
+          : null,
+      progress: propulsion.progress,
+      jumpRangeLy: propulsion.jumpRangeLy || this.jumpRangeLy,
+      cooldownRemaining: propulsion.cooldownRemaining,
+      warning: propulsion.warning ?? this.travelError?.message ?? null,
+      destinationDistanceLy: this.navigation.destination
+        ? this.navigation.distanceTo(this.navigation.destination.id)
+        : null,
+      localDestination: destination,
+      currentSystemName: this.navigation.currentSystem.name,
+      authoritativePosition: `${(authoritative.x / METRES_PER_AU).toFixed(3)}, ${(authoritative.y / METRES_PER_AU).toFixed(3)}, ${(authoritative.z / METRES_PER_AU).toFixed(3)} AU`,
+      activeEnvironments: activeCount,
+      resourceUsage: `${resources.resources} OBJECTS / ${resources.references} REFS`,
+      fps: this.engine.fpsCounter.fps ?? '--',
+    };
   }
 
   fixedUpdate(delta, input) {
@@ -123,9 +551,17 @@ export class SectorNavigationDemo {
       TransformComponent,
     );
     this.targeting.update(transform.rotation);
+    const propulsion = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    const localCandidate = this.updateLocalTargeting();
+    if (propulsion.state === PROPULSION_STATES.CONVENTIONAL && localCandidate) {
+      this.cruise.setDestination(this.flight.entity, localCandidate.id);
+    }
   }
 
-  update(input) {
+  update(delta, input) {
     this.syncCurrentSystem();
     const cameraPosition = this.engine.camera.getWorldPosition(
       new THREE.Vector3(),
@@ -142,6 +578,11 @@ export class SectorNavigationDemo {
       this.targeting,
       shipTransform.rotation,
     );
+    const drive = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    this.effects.update(delta, drive, this.engine.camera);
   }
 
   openMap() {
@@ -170,18 +611,27 @@ export class SectorNavigationDemo {
 
   /** Debug-only relocation for verifying the generated directions from another system. */
   debugSetCurrentSystem(systemId) {
-    const system = this.navigation.setCurrentSystem(systemId);
-    const transform = this.world.getComponent(
-      this.flight.entity,
-      TransformComponent,
-    );
-    transform.teleport({
-      position: new THREE.Vector3(),
-      rotation: transform.rotation,
+    return this.debugRelocate(systemId);
+  }
+
+  async debugRelocate(systemId) {
+    const system = this.navigation.systemsById.get(systemId);
+    if (!system) throw new RangeError(`Unknown star system: ${systemId}`);
+    if (this.jump.pending) return false;
+    const sourceSystemId = this.navigation.currentSystemId;
+    const sourceId = this.currentEnvironmentId;
+    const destinationId = await this.prepareSystemEnvironment(system);
+    await this.engine.transitions.transition({
+      source: sourceId,
+      destination: destinationId,
+      entities: [this.flight.player, this.flight.entity],
     });
-    this.engine.renderSystem.resetInterpolation(this.flight.entity);
-    this.flight.camera.initialized = false;
-    this.syncCurrentSystem();
+    const arrival = this.getArrival(system);
+    this.applyArrival(this.flight.entity, arrival);
+    this.navigation.setCurrentSystem(system.id);
+    this.navigation.clearDestination();
+    this.commitSystemEntry(system);
+    this.releaseSourceEnvironment(sourceSystemId);
     return system;
   }
 
@@ -192,6 +642,13 @@ export class SectorNavigationDemo {
     this.targeting.refresh();
     this.navigation.setCandidate(null);
     this.starfield.setCurrentSystem(systemId);
+    const presentation = this.systemEnvironments.get(systemId);
+    if (presentation) {
+      presentation.presentation.setVisible(true);
+      this.currentPresentation = presentation;
+      this.currentEnvironmentId = this.environmentIds.get(systemId);
+      this.localCandidate = null;
+    }
   }
 
   debugNextSystem() {
@@ -200,16 +657,112 @@ export class SectorNavigationDemo {
     );
     const next =
       this.universe.systems[(index + 1) % this.universe.systems.length];
-    return this.debugSetCurrentSystem(next.id);
+    this.debugSetCurrentSystem(next.id).catch((error) => {
+      this.travelError = error;
+      console.error('Debug system relocation failed:', error);
+    });
   }
 
   dispose() {
     this.closeMap();
     this.world.removeSystem(this.system);
+    this.world.removeSystem(this.jump);
+    this.world.removeSystem(this.cruise);
+    this.world.removeSystem(this.astronomicalSync);
+    this.world.removeSystem(this.floatingOrigin);
     this.engine.input.unregisterContext('demo.sector-map');
     this.hud.dispose();
     this.starfield.dispose();
+    this.effects.dispose();
     this.flight.dispose();
+    const root = this.engine.environments.environments.get(this.travelRootId);
+    if (root && root.state !== 'Unloaded') {
+      this.engine.environments.unload(this.travelRootId, { children: true });
+    }
+    this.engine.environments.frames = this.previousEnvironmentFrames;
+    this.engine.floatingOrigin = this.previousFloatingOrigin;
+    if (this.engine.saveManager) {
+      this.engine.saveManager.floatingOrigin = this.previousFloatingOrigin;
+    }
+    this.engine.coordinates.setFramePose('stellar', {
+      position: this.previousStellarFrame.position.toVector3(),
+      unit: DISTANCE_UNITS.METRES,
+      rotation: this.previousStellarFrame.rotation,
+    });
+  }
+
+  saveGameState(existing = {}) {
+    let gameState = this.navigation.toGameState(existing);
+    gameState = {
+      ...gameState,
+      travel: {
+        version: 1,
+        solarTimeSeconds: this.currentPresentation?.elapsed ?? 0,
+      },
+    };
+    return this.world
+      .getComponent(this.flight.entity, PropulsionStateComponent)
+      .toGameState(gameState);
+  }
+
+  async restoreGameState(gameState) {
+    if (this.jump.pending) {
+      return false;
+    }
+    const restoredNavigation = new NavigationState(this.universe);
+    if (!restoredNavigation.restoreGameState(gameState)) return false;
+    if (
+      gameState?.propulsion &&
+      !new PropulsionStateComponent().restoreGameState(gameState)
+    ) {
+      return false;
+    }
+    this.cruise.recover(this.flight.entity);
+    const destination = restoredNavigation.currentSystem;
+    if (destination.id !== this.navigation.currentSystemId) {
+      const sourceSystemId = this.navigation.currentSystemId;
+      const sourceId = this.currentEnvironmentId;
+      const destinationId = await this.prepareSystemEnvironment(destination);
+      await this.engine.transitions.transition({
+        source: sourceId,
+        destination: destinationId,
+        entities: [this.flight.player, this.flight.entity],
+      });
+      this.applyArrival(this.flight.entity, this.getArrival(destination));
+      this.navigation.restoreGameState(gameState);
+      this.commitSystemEntry(destination);
+      this.releaseSourceEnvironment(sourceSystemId);
+    } else {
+      this.navigation.restoreGameState(gameState);
+      const time = gameState?.travel?.solarTimeSeconds;
+      if (Number.isFinite(time) && time >= 0) {
+        this.currentPresentation.elapsed = time;
+        this.currentPresentation.presentation.update(time);
+      }
+    }
+    const propulsion = gameState?.propulsion;
+    if (propulsion) {
+      const drive = this.world.getComponent(
+        this.flight.entity,
+        PropulsionStateComponent,
+      );
+      drive.restoreGameState(gameState);
+      if (
+        drive.destinationId &&
+        !this.navigation.systemsById.has(drive.destinationId) &&
+        !this.currentPresentation.solarSystem.stars
+          .concat(
+            this.currentPresentation.solarSystem.planets,
+            this.currentPresentation.solarSystem.moons,
+          )
+          .some((body) => body.id === drive.destinationId)
+      ) {
+        drive.destinationId = null;
+        drive.destinationName = null;
+        drive.warning = 'SAVED DESTINATION NO LONGER EXISTS';
+      }
+    }
+    return true;
   }
 }
 
@@ -218,4 +771,8 @@ function createUniverseSeed() {
   const values = new Uint32Array(4);
   globalThis.crypto.getRandomValues(values);
   return Array.from(values, (value) => value.toString(16)).join('-');
+}
+
+function isCruiseState(state) {
+  return state.startsWith('Cruise');
 }

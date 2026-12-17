@@ -140,6 +140,7 @@ and transient resources are never part of this snapshot.
 
 All properties are procedural approximations, not observational predictions.
 This phase does not implement N-body gravity, planetary surfaces, terrain
-streaming, atmospheric entry, landing, interplanetary cruise, ecosystems,
-stations, civilizations or interstellar jumps. The arcade flight preview is a
-technical visualization and does not imply collision or travel mechanics.
+streaming, atmospheric entry, landing, ecosystems, stations or civilizations.
+Interplanetary cruise and interstellar jumps are composed separately by the
+Phase 15 travel demo; they do not add planetary collision or landing mechanics.
+See [TRAVEL.md](./TRAVEL.md) for those mechanics and their limitations.

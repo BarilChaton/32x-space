@@ -410,7 +410,7 @@ export function createDefaultSerializationRegistry() {
     .register('spaceship-flight', SpaceshipFlightComponent, {
       serialize: (component) => ({
         config: { ...component.config },
-        speed: component.speed,
+        speed: component.externalMovement ? 0 : component.speed,
         steering: vector(component.steering),
         bank: component.bank,
       }),

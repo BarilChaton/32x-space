@@ -1,9 +1,10 @@
-# Phase 13: sector navigation
+# Sector navigation
 
-The **SECTOR NAV DEMO** composes the existing generated universe, arcade flight,
-astronomical coordinate system, and input manager. It does not implement a
-stellar jump or change universe generation. A fresh seed is generated when the
-demo is started; the first generated system is the player's starting system.
+The **INTERSTELLAR TRAVEL DEMO** composes the generated universe, arcade flight,
+astronomical coordinate system, and input manager. Navigation owns stable
+candidate and destination IDs; Phase 15 travel consumes those IDs without
+adding predefined routes. A fresh seed is generated when the demo is started;
+the first generated system is the player's starting system.
 
 ## Architecture
 
@@ -61,8 +62,8 @@ be selected.
 `isWithinJumpRange()`, `serialize()`, `toGameState()`, and
 `restoreGameState()`. The current system is discovered on entry. Confirming a
 candidate or selecting a map marker changes the same destination ID. The
-baseline jump range is the generated universe configuration; it is displayed
-but does not create jump lanes or perform travel.
+baseline jump range is the generated universe configuration and is enforced
+by the jump drive; it does not create predefined jump lanes.
 
 Use the existing `SaveManager` `gameState` field to persist navigation without
 adding render or ECS data:
@@ -85,9 +86,11 @@ save/load flow.
 
 ## Flight HUD and controls
 
-Direct flight controls remain unchanged: WASD thrust/brake and roll, mouse
-steering, Shift boost, Alt free-look, and V camera mode. Targeting uses the
-ship's orientation even when free-look is active.
+Direct flight controls remain: W/S thrust/brake, A/D roll, mouse steering,
+Shift boost, Alt free-look, and V camera mode. Targeting uses the ship's
+orientation even when free-look is active. C or standard gamepad button 8
+engages/disengages local cruise; J or button 9 charges a jump; Q or button 10
+cancels charging or begins cruise deceleration.
 
 - Aim the central reticle at a generated star to acquire a candidate.
 - Enter or gamepad south confirms; X/Backspace or gamepad east clears the
@@ -95,8 +98,8 @@ ship's orientation even when free-look is active.
 - The HUD identifies the candidate and confirmed destination, projects their
   markers into view, and places an arrow at the screen edge for offscreen
   destinations. It shows distance, stellar classifications, multiplicity,
-  discovery and jump-range status, and active input device. Names are not shown
-  for every star.
+  discovery and jump-range status, active input device, propulsion state,
+  velocity, travel progress, ETA, cooldown and warnings.
 - F6 moves the demo to the next generated system to verify the changing
   directions. This debug relocation is not a jump mechanic.
 - M or gamepad north opens the map.
@@ -106,7 +109,8 @@ Target tolerance and hysteresis are constructor options on
 and `getAngle(systemId, rotation)`. `calculateStarDirection()` is also exported
 for rendering integrations.
 
-`NavigationHud({ container, universe, navigation, coordinates, jumpRangeLy })`
+`NavigationHud({ container, universe, navigation, coordinates, jumpRangeLy,
+getTravelStatus })`
 exposes `update(activeDevice, camera, targeting, shipRotation)` and
 `dispose()`. Its exported `projectNavigationMarker(direction, camera, width,
 height)` keeps markers aligned with the camera's active projection and returns
@@ -148,8 +152,8 @@ and materials are explicitly disposed.
 
 ## Known limitations
 
-- Interstellar jumps, persistence UI, scanning-based discovery, and automatic
-  changes to the current system are not implemented.
+- Persistence UI and scanning-based discovery are not implemented. Applications
+  must call the travel save/restore helpers as part of their existing save flow.
 - Discovered systems currently include the starting/current system; map filters
   are ready for future discovery gameplay.
 - The map is a depth-projected 3D view rather than a volumetric scene, and its
@@ -166,8 +170,8 @@ The Phase 14 Solar System Generation Demo uses
 `src/game/navigation/localCelestialTargetingSystem.js`. It selects the nearest
 local star, planet or moon within the angular acquisition tolerance by comparing
 the ship's world forward vector with each body's current local direction.
-Candidate hysteresis prevents flicker. The solar-system demo reports local
+Candidate hysteresis prevents flicker. The travel demo engages cruise directly
+from the current local target; no local navigation menu is required. Local
+targets use body IDs and are separate from interstellar system IDs. The solar-system demo reports local
 classification, distance, radius, temperature, atmosphere and surface gravity
-where those properties apply. These local targets are independent of
-`NavigationState` and distant star-system destinations; no local navigation menu
-is added to the sector navigation demo.
+where those properties apply.

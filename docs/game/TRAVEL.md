@@ -1,0 +1,232 @@
+# Phase 15: interplanetary and interstellar travel
+
+The **INTERSTELLAR TRAVEL DEMO** combines the generated 250-system sector,
+local solar-system generation, arcade flight, authoritative astronomical
+coordinates, and existing environment transitions. The player can fly
+conventionally, aim at a local star/planet/moon and engage cruise, or confirm a
+distant generated star and jump directly from the cockpit. The optional sector
+map is not required for either travel system.
+
+## Architecture and ownership
+
+- `src/game/travel/propulsionState.js` defines the shared
+  `PropulsionStateComponent` and explicit propulsion states. It is game-owned;
+  engine controllers and persistence do not import game modules.
+- `CruiseDriveSystem` advances local travel in the ECS fixed-step loop. It is
+  independent of ship geometry and accepts a provider for stable-ID moving
+  celestial destinations.
+- `JumpDriveSystem` validates stable generated system IDs and coordinates
+  asynchronous environment preparation, transition commitment, arrival,
+  failure recovery, and future resource hooks through injected adapters.
+- `AstronomicalFlightSyncSystem` bridges conventional local flight to
+  `AstronomicalPositionComponent`. It accounts for floating-origin shifts and
+  deliberately skips translation already written authoritatively by cruise.
+- The integrated demo installs a `FloatingOriginSystem` with a 1,000-display-
+  unit threshold and registers the camera and local-system presentation groups
+  as rebasing participants.
+- `SectorNavigationDemo` composes those systems with `NavigationState`,
+  `LocalCelestialTargetingSystem`, `UniverseGenerator`,
+  `EnvironmentManager`, `TransitionManager`, and `NavigableStarfield`.
+- `InterstellarSystemEnvironment` is a demo-owned low-poly visualization. Each
+  generated solar system is prepared in its own environment scope. Its render
+  meshes and shader/particle resources are not persistent game state.
+- `RetroTravelEffects` is an original deterministic shader-based pixel-streak
+  effect attached to the camera. It supports `intensity` from 0 to 1 and
+  `reducedFlashing: true`; pass `travelEffectIntensity` and `reducedFlashing`
+  when constructing `SectorNavigationDemo` to adjust it.
+
+The existing player and spaceship entities remain persistent-owned by the
+source environment and are transferred together. Their ECS identity,
+components, pilot seat, controller ownership, and world are not recreated.
+Engine lifecycle and render composition stay under the existing entry points.
+
+## Propulsion states
+
+`PROPULSION_STATES` exports the following user-visible modes:
+
+```text
+Conventional flight
+Cruise charging -> Cruise acceleration -> Cruise travel
+                  -> Cruise deceleration -> Cooldown
+Jump charging -> Jump transit -> Jump arrival -> Cooldown
+```
+
+Only one propulsion mode can control translation at a time. Cruise marks
+`SpaceshipFlightComponent.externalMovement` while it owns movement; conventional
+flight retains steering and continues to run at the fixed simulation timestep.
+Jump validation refuses a second drive while a cruise, jump, arrival, or other
+incompatible state is active. Charging can be cancelled; cancelling an active
+cruise begins controlled deceleration. Jump cancellation is accepted until the
+environment transition begins.
+
+`PropulsionStateComponent` exposes state, progress, destination ID/name,
+warning, cruise speed, travelled metres, jump range, and cooldown time to HUD,
+effects, and other systems. Render and audio consumers can observe that
+component without owning propulsion rules.
+
+## Interplanetary cruise
+
+Cruise changes the ship's segmented astronomical position and local transform
+continuously; it never places the ship directly at its destination. The target
+provider is queried every fixed step, so current orbit positions are followed
+throughout travel. Destination-free travel can be engaged toward a supplied
+`THREE.Vector3` direction through the system API.
+Destination coordinates are converted into the ship's astronomical reference
+frame before distance, arrival-safety, and ETA calculations.
+
+The drive accelerates to its configured maximum, estimates braking distance
+from current speed, and automatically enters deceleration before the safety
+boundary. Each fixed-step movement is swept against the destination's current
+safety sphere and clamped at its edge, including a small outward recovery if a
+moving body has entered that sphere. This prevents a large fixed-step distance
+from tunnelling through the selected body. Steering remains available but is
+limited to the configured cruise steering rate.
+
+Core `CruiseDriveSystem` tuning defaults are charging 1.5 seconds,
+acceleration 25,000 m/s², deceleration 40,000 m/s², maximum speed 250,000 m/s,
+minimum engagement distance 50,000 m, arrival safety distance 20,000 m, and
+cooldown 3 seconds. The integrated demo overrides these values with
+gameplay-scaled travel speeds. `metresPerLocalUnit` must match the renderer's
+local display scale; it is not a physical-world configuration.
+
+Cruise APIs:
+
+- `new CruiseDriveSystem({ coordinates, getDestination, getControlledEntity,
+config })`
+- `setDestination(entity, stableBodyId)`
+- `engage(entity, { destinationId, direction })`
+- `disengage(entity, warning)`
+- `getEstimatedArrivalSeconds(entity)`
+
+ETA is an approximate acceleration/cruise/braking estimate based on the
+current target pose. Arbitrary directions do not have a destination ETA.
+
+## Interstellar jumps
+
+Direct cockpit star targeting updates the same stable `NavigationState`
+destination used by the optional sector map. Confirm the target with Enter or
+standard gamepad south, then engage the drive. The map only provides another
+way to choose a destination. Any generated system within jump range is
+reachable; no lanes or predefined routes are imposed.
+
+`JumpDriveSystem.validate()` checks a selected non-current system, propulsion
+availability, configured jump range, minimum departure distance, and the
+`canAfford` hook. The default departure-distance adapter returns zero, so
+applications must supply a real safe-distance query to allow jumps. `canAfford`
+and `consumeResources` are extension points only; this phase does not implement
+fuel or energy inventory.
+
+After charging, destination solar data and render resources are generated
+deterministically on demand. The current environment remains active while the
+destination is prepared and during the original shader-based transit effect.
+Only after preparation succeeds does `TransitionManager` activate the
+destination and transfer the existing player and ship. The demo calculates an
+arrival position outside current stellar and planetary safety spheres, points
+the ship consistently toward the system's barycentre, applies the new
+authoritative local position, and commits the new current-system ID. That commit
+also refreshes starfield directions. The old source environment and its
+resources are released after a successful commit.
+
+Preparation or transition failure leaves the source system and navigation
+commit intact, reports a propulsion warning, and releases prepared destination
+resources. A selected destination may be retried. Cancellation is supported
+while charging or preparing and is refused once the transition has begun.
+Default charging/transit/arrival/cooldown durations are 4, 5, 1.5, and 6
+seconds; all are configurable.
+
+Jump APIs:
+
+- `new JumpDriveSystem({ navigation, transitions, prepareDestination,
+sourceEnvironmentForSystem, entitiesForTransfer, getDepartureDistanceMetres,
+getArrival, applyArrival, canAfford, consumeResources, releaseSource,
+cleanupDestination, onCommit, onError, config })`
+- `validate(entity, destinationId)`
+- `engage(entity, destinationId)`
+- `cancel(entity)`
+
+Environment preparation and transition are asynchronous, but the engine and
+ECS world continue running. There is no application reload or conventional
+loading screen.
+
+## Input and HUD
+
+In the travel demo, keyboard and standard gamepad bindings are:
+
+| Action                                  | Keyboard | Gamepad                |
+| --------------------------------------- | -------- | ---------------------- |
+| Confirm star destination                | Enter    | South / button 0       |
+| Engage or disengage cruise              | C        | Select/Back / button 8 |
+| Engage jump drive                       | J        | Start/Menu / button 9  |
+| Cancel jump charge or decelerate cruise | Q        | button 10              |
+| Open optional sector map                | M        | North / button 3       |
+
+Bindings are registered in the existing action-based `InputManager`; device
+polling and drift handling remain in the engine. The sector-map input context
+is separate, so map actions do not activate flight or propulsion actions.
+
+The navigation overlay reports propulsion mode, velocity, local or interstellar
+destination and distance, approximate arrival time, progress/charging,
+jump-range status, cooldown, and warnings. It also shows system, authoritative
+position, active environments, resource counts, and FPS. Distances use metres,
+kilometres, AU, and light-years as appropriate. The generated marker and
+propulsion readouts are synchronized from navigation and propulsion state.
+
+## Persistence and interruption recovery
+
+Use the existing save `gameState`; no engine serializer imports game code:
+
+```js
+const gameState = demo.saveGameState(existingGameState);
+await engine.saveManager.update(saveId, { gameState });
+// Regenerate the same universe and load its committed environment first.
+await demo.restoreGameState(result.save.gameState);
+```
+
+Navigation uses stable system IDs, and the propulsion snapshot records only
+versioned state, stable destination IDs/names, cruise speed, and travelled
+distance. The existing ECS codecs persist the stable player/ship identities,
+spaceship configuration, transforms, and segmented astronomical coordinates.
+The generic spaceship-flight codec stores zero speed while cruise owns
+translation, preventing a saved transit speed from being replayed as
+conventional flight.
+
+Saving during temporary propulsion is allowed. Cruise and jump are not resumed
+from a save: loading maps those transient modes back to conventional flight,
+zeros cruise speed/progress/cooldown, retains a valid selected destination, and
+sets an interruption warning. Unknown saved destinations are cleared. A jump save therefore returns to the last
+committed current system; an uncommitted destination never overwrites
+navigation state. The demo restores the generated environment matching the
+committed navigation ID before applying the rest of the navigation snapshot.
+
+`saveGameState(existing)` and `restoreGameState(gameState)` are demo helpers;
+applications remain responsible for invoking them alongside the existing
+`SaveManager` world/coordinate save flow. There is no save-slot UI in the travel
+demo.
+
+## Visual effects and resource ownership
+
+Cruise charging/travel and jump charging/transit/arrival use deterministic
+procedural pixel streaks with distinct cyan and violet modes. Arrival feedback
+is adjustable and reduced-flashing mode suppresses the pulsing modulation.
+All shader materials, geometries, celestial meshes, and environment-owned
+systems are released when their environment or demo is unloaded. The existing
+retro renderer and low-resolution nearest-neighbor pipeline are unchanged.
+
+## Demonstration and limitations
+
+The integrated demo starts in one of the deterministically generated 250
+systems, renders its local celestial bodies, supports conventional flight and
+direct local/interstellar targeting, and can repeat jumps between reachable
+systems. F6 remains a debug relocation shortcut, not a required route or travel
+action. The optional sector map remains available with M.
+
+This phase does not add detailed planetary terrain, collisions with celestial
+bodies outside the cruise safety boundary, atmospheric entry, landing,
+stations, fuel economy, combat, factions, or missions. Cruise evaluates moving
+targets at fixed-step intervals rather than predicting future orbital
+trajectories. The demo ship remains temporary low-poly geometry. NPC entities
+can use the propulsion systems with their own adapters and input owners, but the
+integrated demo exposes only the player's controller. Physical keyboard,
+mouse, and gamepad hardware must still be checked in the packaged application;
+automated coverage exercises the action and gamepad abstraction, not a physical
+device.
