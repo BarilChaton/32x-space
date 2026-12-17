@@ -64,6 +64,45 @@ export class ControllerOwnership {
     this.input.activateContext(controller.characterContext);
   }
 
+  /** Reconnects exclusive runtime input ownership from restored component data. */
+  restoreOwnership(character) {
+    const controller = this.require(character, PlayerControllerComponent);
+    const ownTarget = this.require(character, ControlTargetComponent);
+    this.require(character, TransformComponent);
+    if (this.character !== null && this.character !== character) {
+      throw new Error('Another character already owns this controller.');
+    }
+    if (controller.target === character && controller.seat === null) {
+      if (ownTarget.owner !== character) {
+        throw new Error(
+          'Restored on-foot controller ownership is inconsistent.',
+        );
+      }
+      this.requireContext(controller.characterContext);
+      this.character = character;
+      this.input.activateContext(controller.characterContext);
+      return controller.target;
+    }
+    if (controller.target === null || controller.seat !== controller.target) {
+      throw new Error('Restored pilot controller target is inconsistent.');
+    }
+    const vehicle = controller.seat;
+    const seat = this.require(vehicle, PilotSeatComponent);
+    const vehicleTarget = this.require(vehicle, ControlTargetComponent);
+    this.require(vehicle, TransformComponent);
+    if (
+      seat.occupant !== character ||
+      vehicleTarget.owner !== character ||
+      ownTarget.owner !== null
+    ) {
+      throw new Error('Restored pilot-seat ownership is inconsistent.');
+    }
+    this.requireContext(seat.context);
+    this.character = character;
+    this.input.activateContext(seat.context);
+    return vehicle;
+  }
+
   /** Seats a character and transfers control to an unoccupied vehicle. */
   enterVehicle(character, vehicle) {
     const controller = this.require(character, PlayerControllerComponent);

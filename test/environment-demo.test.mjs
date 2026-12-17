@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 import { World } from '../src/engine/world.js';
+import { AstronomicalCoordinateSystem } from '../src/engine/astronomicalCoordinates.js';
 import { ResourceManager } from '../src/engine/resourceManager.js';
 import { RenderSystem } from '../src/engine/renderSystem.js';
+import { createDefaultSerializationRegistry } from '../src/engine/serializationRegistry.js';
+import { SaveManager } from '../src/engine/saveManager.js';
 import { InputManager } from '../src/engine/inputManager.js';
 import { PhysicsSystem } from '../src/engine/physicsSystem.js';
 import { generateTerrain } from '../src/engine/procedural/terrain.js';
@@ -37,12 +40,37 @@ test('environment demo flies, lands, walks and returns with the same entities', 
   const scene = new THREE.Scene();
   const resources = new ResourceManager();
   const renderSystem = world.addSystem(new RenderSystem(scene, resources));
+  const saves = new Map();
+  const storage = {
+    async list() {
+      return [...saves.keys()];
+    },
+    async read(id) {
+      if (!saves.has(id)) throw new Error(`Missing save: ${id}`);
+      return structuredClone(saves.get(id));
+    },
+    async write(id, document) {
+      saves.set(id, structuredClone(document));
+    },
+    async backup(id) {
+      return this.read(id);
+    },
+  };
   const engine = {
     world,
     scene,
     input,
     resourceManager: resources,
     renderSystem,
+    coordinates: new AstronomicalCoordinateSystem(),
+    serialization: createDefaultSerializationRegistry(),
+    simulationPaused: false,
+    pauseSimulation() {
+      this.simulationPaused = true;
+    },
+    resumeSimulation() {
+      this.simulationPaused = false;
+    },
     camera: new THREE.PerspectiveCamera(70, 1, 0.1, 1000),
     fpsCounter: { fps: 60 },
     workerPool: {
@@ -60,6 +88,12 @@ test('environment demo flies, lands, walks and returns with the same entities', 
       setPriority() {},
     },
   };
+  engine.saveManager = new SaveManager({
+    storage,
+    serializationRegistry: engine.serialization,
+    world,
+    coordinates: engine.coordinates,
+  });
   const physics = await PhysicsSystem.create();
   const debug = { textContent: '' };
   const demo = new EnvironmentDemo(
@@ -133,6 +167,26 @@ test('environment demo flies, lands, walks and returns with the same entities', 
     const player = demo.base.player;
     const ship = demo.base.shipEntity;
     await step(10);
+    const savedShipPosition = demo.base.shipTransform.position.clone();
+    const persistentEntityCount = world.entities.size;
+    demo.modifyTestBeacon();
+    await demo.saveSelectedSlot();
+    demo.base.shipTransform.position.set(800, 900, 1000);
+    await demo.restoreEnvironment('local space');
+    assert.equal(demo.current, 'local space');
+    demo.modifyTestBeacon();
+    await demo.loadSelectedSlot();
+    assert.ok(
+      demo.base.shipTransform.position.distanceTo(savedShipPosition) < 1e-8,
+    );
+    assert.equal(demo.current, 'hangar');
+    assert.equal(demo.testBeaconEdits, 1);
+    assert.equal(world.entities.size, persistentEntityCount);
+    assert.equal(engine.simulationPaused, false);
+    await demo.restoreEnvironment('local space');
+    assert.equal(demo.current, 'local space');
+    await demo.restoreEnvironment('hangar');
+    assert.equal(demo.current, 'hangar');
     key('keydown', 'KeyW');
     await step(132);
     key('keyup', 'KeyW');
@@ -258,6 +312,7 @@ test('environment demo flies, lands, walks and returns with the same entities', 
     assert.equal(resources.getStats().resources, 0);
   } finally {
     if (!demo.disposed) demo.dispose();
+    engine.saveManager.dispose();
     if (!world.isDisposed) world.dispose();
     input.dispose();
     resources.dispose();

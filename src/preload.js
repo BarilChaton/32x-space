@@ -1,3 +1,10 @@
-// oxlint-disable eslint-plugin-unicorn/no-empty-file
-// See the Electron documentation for details on how to use preload scripts:
-// https://www.electronjs.org/docs/latest/tutorial/process-model#preload-scripts
+import { contextBridge, ipcRenderer } from 'electron';
+
+contextBridge.exposeInMainWorld('saveSlots', {
+  list: () => ipcRenderer.invoke('saves:list'),
+  read: (id) => ipcRenderer.invoke('saves:read', id),
+  readBackup: (id) => ipcRenderer.invoke('saves:read-backup', id),
+  write: (id, document) => ipcRenderer.invoke('saves:write', id, document),
+  backup: (id) => ipcRenderer.invoke('saves:backup', id),
+  remove: (id) => ipcRenderer.invoke('saves:remove', id),
+});

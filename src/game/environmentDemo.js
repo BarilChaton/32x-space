@@ -6,14 +6,23 @@ import {
 import { TransitionManager } from '../engine/transitionManager.js';
 import { TransformComponent } from '../engine/components.js';
 import { CHUNK_STATES } from '../engine/chunkManager.js';
+import { CharacterComponent } from '../engine/characterSystem.js';
 import { ReferenceFrameComponent } from '../engine/referenceFrameSystem.js';
-import { PlayerControllerComponent } from '../engine/controllerOwnership.js';
+import {
+  PilotSeatComponent,
+  PlayerControllerComponent,
+} from '../engine/controllerOwnership.js';
 import {
   SpaceshipFlightComponent,
   SpaceshipStateComponent,
   VehicleCollisionComponent,
 } from '../engine/flightSystem.js';
 import { collectThreeResources } from '../engine/resourceManager.js';
+import { createUniverseManifest } from '../engine/saveManager.js';
+import {
+  createProceduralObjectId,
+  WorldDeltaStore,
+} from '../engine/worldPersistence.js';
 import { IntegratedDemo } from './integratedDemo.js';
 import { EnvironmentTerrain } from './environmentTerrain.js';
 
@@ -28,14 +37,27 @@ const HANGAR_ENTRY = -32;
 const HANGAR_EXIT = -40;
 const TERRAIN_PAD = new THREE.Vector3(0, 0.65, -260);
 const HANGAR_PAD = new THREE.Vector3(0, 0.65, 0);
+const PERSISTENCE_SEED = 'environment-demo';
+const TEST_BEACON_ID = createProceduralObjectId({
+  generatorId: 'environment-demo.beacon',
+  generatorVersion: '1',
+  seed: PERSISTENCE_SEED,
+  path: { location: 'local-space', object: 'test-beacon', index: 0 },
+});
 
 /** Seamless technical route layered on the existing walking and flight demo. */
 export class EnvironmentDemo {
-  constructor(engine, hud, physics, debug) {
+  constructor(engine, hud, physics, debug, persistenceControls = null) {
     this.engine = engine;
     this.world = engine.world;
     this.physics = physics;
     this.debug = debug;
+    this.persistenceControls = persistenceControls;
+    this.worldDeltas = new WorldDeltaStore();
+    this.manifest = null;
+    this.testBeacon = null;
+    this.testBeaconEdits = 0;
+    this.persistenceStatus = '';
     this.base = new IntegratedDemo(engine, hud, physics);
     this.characterSystem = this.base.characterSystem;
     this.environments = new EnvironmentManager({
@@ -81,6 +103,7 @@ export class EnvironmentDemo {
       fixedUpdate: () => this.updateRoute(),
       update: () => this.updateDebug(),
     };
+    this.bindPersistenceControls();
   }
 
   get enabled() {
@@ -95,6 +118,25 @@ export class EnvironmentDemo {
       prepare: (scope) => {
         for (const material of Object.values(this.base.materials))
           scope.acquire(material);
+        const testBeacon = new THREE.Mesh(
+          new THREE.OctahedronGeometry(3, 0),
+          new THREE.MeshStandardMaterial({
+            color: 0xffc857,
+            flatShading: true,
+            emissive: 0x332008,
+          }),
+        );
+        testBeacon.name = 'Persistent test beacon';
+        testBeacon.position.set(18, 12, -95);
+        this.engine.scene.add(testBeacon);
+        for (const resource of collectThreeResources(testBeacon))
+          scope.acquire(resource);
+        scope.defer(() => {
+          this.engine.scene.remove(testBeacon);
+          if (this.testBeacon === testBeacon) this.testBeacon = null;
+        });
+        this.testBeacon = testBeacon;
+        this.applyTestBeaconDelta();
         const beacon = new THREE.Group();
         const pillar = new THREE.Mesh(
           new THREE.BoxGeometry(3, 36, 3),
@@ -222,7 +264,275 @@ export class EnvironmentDemo {
     }
     this.setGate(this.terrainGate, true);
     this.world.addSystem(this.system);
+    await this.refreshSaveSlots();
     this.updateDebug();
+  }
+
+  bindPersistenceControls() {
+    const controls = this.persistenceControls;
+    if (!controls) return;
+    controls.save?.addEventListener(
+      'click',
+      (this.handleSave = () =>
+        this.saveSelectedSlot().catch((error) =>
+          this.setPersistenceStatus(`SAVE FAILED: ${error.message}`),
+        )),
+    );
+    controls.load?.addEventListener(
+      'click',
+      (this.handleLoad = () =>
+        this.loadSelectedSlot().catch((error) =>
+          this.setPersistenceStatus(`LOAD FAILED: ${error.message}`),
+        )),
+    );
+    controls.modify?.addEventListener(
+      'click',
+      (this.handleModify = () => this.modifyTestBeacon()),
+    );
+    controls.reload?.addEventListener(
+      'click',
+      (this.handleReload = async () => {
+        try {
+          await this.saveSelectedSlot();
+          globalThis.location?.reload();
+        } catch (error) {
+          this.setPersistenceStatus(`RELOAD SAVE FAILED: ${error.message}`);
+        }
+      }),
+    );
+    controls.slot?.addEventListener(
+      'change',
+      (this.handleSlotChange = () => {
+        this.engine.saveManager?.stopAutosave();
+        this.slotExists = false;
+      }),
+    );
+  }
+
+  autosaveOptions() {
+    return {
+      intervalMs: 30_000,
+      capture: () => this.captureSaveState(),
+      onError: (error) =>
+        this.setPersistenceStatus(`AUTOSAVE FAILED: ${error.message}`),
+    };
+  }
+
+  async refreshSaveSlots() {
+    const manager = this.engine.saveManager;
+    const select = this.persistenceControls?.slot;
+    if (!select) return;
+    if (!manager) {
+      this.setPersistenceStatus('SAVE SLOTS REQUIRE THE ELECTRON APPLICATION.');
+      return;
+    }
+    const existing = new Set((await manager.list()).map(({ id }) => id));
+    const selected = select.value || 'slot-1';
+    for (const option of select.options) {
+      option.textContent = `${option.value.toUpperCase()}${existing.has(option.value) ? ' / SAVED' : ' / EMPTY'}`;
+    }
+    if ([...select.options].some((option) => option.value === selected)) {
+      select.value = selected;
+    }
+    this.slotExists = existing.has(select.value);
+    if (!this.persistenceStatus) {
+      this.setPersistenceStatus(
+        'SAVES INCLUDE PILOT, SHIP, OWNERSHIP AND TEST-OBJECT CHANGES.',
+      );
+    }
+  }
+
+  createManifest() {
+    return createUniverseManifest({
+      universeId: 'phase-11-environment-demo',
+      masterSeed: PERSISTENCE_SEED,
+      generatorVersions: {
+        'environment-demo.beacon': '1',
+        'environment-demo.terrain': '1',
+      },
+      configuration: { demo: 'environment', persistenceTest: true },
+    });
+  }
+
+  captureSaveState() {
+    if (this.transition) {
+      throw new Error(
+        'Wait for the current environment transition before saving.',
+      );
+    }
+    return {
+      manifest: this.manifest ?? this.createManifest(),
+      world: this.engine.serialization.serializeWorld(this.world),
+      coordinates: this.engine.serialization.serializeCoordinates(
+        this.engine.coordinates,
+      ),
+      gameState: { environment: this.current },
+      worldDeltas: this.worldDeltas.serialize(),
+    };
+  }
+
+  async saveSelectedSlot() {
+    const manager = this.engine.saveManager;
+    if (!manager)
+      throw new Error('Persistent saves are available in Electron only.');
+    const saveId = this.persistenceControls?.slot?.value ?? 'slot-1';
+    const slots = await manager.list();
+    const options = this.captureSaveState();
+    const document = slots.some((slot) => slot.id === saveId)
+      ? await manager.update(saveId, options)
+      : await manager.create(saveId, options);
+    this.manifest = document.manifest;
+    this.slotExists = true;
+    manager.startAutosave(saveId, this.autosaveOptions());
+    this.setPersistenceStatus(
+      `SAVED ${saveId.toUpperCase()} / ${document.updatedAt}`,
+    );
+    await this.refreshSaveSlots();
+    return document;
+  }
+
+  async loadSelectedSlot() {
+    const manager = this.engine.saveManager;
+    if (!manager)
+      throw new Error('Persistent saves are available in Electron only.');
+    const saveId = this.persistenceControls?.slot?.value ?? 'slot-1';
+    const wasEnabled = this.base.enabled;
+    const wasCharacterEnabled = this.characterSystem.enabled;
+    this.engine.pauseSimulation();
+    this.base.enabled = false;
+    this.characterSystem.enabled = false;
+    try {
+      const result = await manager.load(saveId, { restore: false });
+      if (result.save.coordinates) {
+        this.engine.serialization.restoreCoordinates(
+          this.engine.coordinates,
+          result.save.coordinates,
+        );
+      }
+      this.engine.serialization.restoreWorld(this.world, result.save.world);
+      this.worldDeltas.restore(result.save.worldDeltas);
+      this.manifest = result.save.manifest;
+      this.base.playerTransform = this.world.getComponent(
+        this.base.player,
+        TransformComponent,
+      );
+      this.base.character = this.world.getComponent(
+        this.base.player,
+        CharacterComponent,
+      );
+      this.base.shipTransform = this.world.getComponent(
+        this.base.shipEntity,
+        TransformComponent,
+      );
+      this.base.seat = this.world.getComponent(
+        this.base.shipEntity,
+        PilotSeatComponent,
+      );
+      this.base.shipState = this.world.getComponent(
+        this.base.shipEntity,
+        SpaceshipStateComponent,
+      );
+      this.base.frames.sync();
+      this.base.ownership.restoreOwnership(this.base.player);
+      await this.restoreEnvironment(result.save.gameState?.environment);
+      this.restoreRuntimeResources();
+      this.applyTestBeaconDelta();
+      this.base.lastTarget = null;
+      this.base.flightCamera.initialized = false;
+      this.slotExists = true;
+      manager.startAutosave(saveId, this.autosaveOptions());
+      const recovered = result.recoveredFromBackup ? ' / RECOVERED BACKUP' : '';
+      const migrated = result.migratedFrom ? ' / MIGRATED' : '';
+      this.setPersistenceStatus(
+        `LOADED ${saveId.toUpperCase()}${recovered}${migrated}`,
+      );
+      await this.refreshSaveSlots();
+    } finally {
+      this.base.enabled = wasEnabled;
+      this.characterSystem.enabled = wasCharacterEnabled;
+      if (!this.disposed) this.engine.resumeSimulation();
+    }
+  }
+
+  async restoreEnvironment(destination = this.current) {
+    if (![SPACE, HANGAR, TERRAIN].includes(destination)) {
+      throw new Error(`Saved environment is unsupported: ${destination}`);
+    }
+    if (destination === this.current) return;
+    const source = this.current;
+    await this.transitions.transition({
+      source,
+      destination,
+      entities: this.persistent,
+      frame: null,
+      signal: this.abort.signal,
+    });
+    this.current = destination;
+    if (source !== SPACE) this.environments.unload(source);
+  }
+
+  restoreRuntimeResources() {
+    const ship = this.base.shipEntity;
+    const collision = this.world.getComponent(ship, VehicleCollisionComponent);
+    if (collision && !this.physics.colliders.has(ship)) {
+      this.physics.createBox(
+        ship,
+        collision.halfExtents,
+        this.base.shipTransform,
+      );
+    }
+    const controller = this.world.getComponent(
+      this.base.player,
+      PlayerControllerComponent,
+    );
+    if (
+      controller.seat === null &&
+      !this.characterSystem.registered.has(this.base.player)
+    ) {
+      const character = this.base.character;
+      this.physics.createCharacter(this.base.player, {
+        ...character.config,
+        halfHeight: character.crouched
+          ? character.config.crouchingHalfHeight
+          : character.config.standingHalfHeight,
+      });
+      this.characterSystem.registered.add(this.base.player);
+    }
+    this.physics.syncColliderPoses();
+    for (const entity of [this.base.player, ship, this.base.exitEntity]) {
+      if (this.world.entities.has(entity)) {
+        this.engine.renderSystem?.resetInterpolation(entity);
+      }
+    }
+  }
+
+  modifyTestBeacon() {
+    const previous = this.worldDeltas.get(TEST_BEACON_ID);
+    this.testBeaconEdits = (previous?.edits ?? 0) + 1;
+    this.worldDeltas.set(TEST_BEACON_ID, {
+      color: this.testBeaconEdits % 2 ? 0x27a9b5 : 0xffc857,
+      edits: this.testBeaconEdits,
+    });
+    this.applyTestBeaconDelta();
+    this.setPersistenceStatus(
+      `TEST BEACON MODIFIED ${this.testBeaconEdits} TIME(S); SAVE TO KEEP IT.`,
+    );
+  }
+
+  applyTestBeaconDelta() {
+    if (!this.testBeacon) return;
+    const delta = this.worldDeltas.get(TEST_BEACON_ID);
+    if (!delta) return;
+    this.testBeacon.material.color.setHex(delta.color);
+    this.testBeacon.material.emissive.setHex(delta.color);
+    this.testBeaconEdits = delta.edits;
+  }
+
+  setPersistenceStatus(message) {
+    this.persistenceStatus = message;
+    if (this.persistenceControls?.status) {
+      this.persistenceControls.status.textContent = message;
+    }
   }
 
   preload(id) {
@@ -459,6 +769,15 @@ export class EnvironmentDemo {
     if (this.disposed) return;
     this.disposed = true;
     this.abort.abort();
+    this.engine.saveManager?.stopAutosave(
+      this.persistenceControls?.slot?.value ?? 'slot-1',
+    );
+    const controls = this.persistenceControls;
+    controls?.save?.removeEventListener('click', this.handleSave);
+    controls?.load?.removeEventListener('click', this.handleLoad);
+    controls?.modify?.removeEventListener('click', this.handleModify);
+    controls?.reload?.removeEventListener('click', this.handleReload);
+    controls?.slot?.removeEventListener('change', this.handleSlotChange);
     if (this.world.systems.includes(this.system))
       this.world.removeSystem(this.system);
     if (this.environments.get(SPACE).state === ENVIRONMENT_STATES.ACTIVE) {

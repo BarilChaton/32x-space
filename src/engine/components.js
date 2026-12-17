@@ -51,3 +51,20 @@ export class VelocityComponent {
     this.velocity = velocity.clone();
   }
 }
+
+/** Persistent identity independent of the world's runtime entity number. */
+export class PersistentEntityComponent {
+  constructor(id) {
+    if (typeof id !== 'string' || !id.trim()) {
+      throw new TypeError('Persistent entity IDs must be non-empty strings.');
+    }
+    this.id = id;
+  }
+}
+
+/** Application-owned angular velocity in radians per second. */
+export class AngularVelocityComponent {
+  constructor(velocity = new THREE.Vector3()) {
+    this.velocity = velocity.clone();
+  }
+}

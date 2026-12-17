@@ -13,7 +13,7 @@
         <header class="hud-header">
           <div>
             <h1>32X SPACE</h1>
-            <p>ARCADE FLIGHT <span>/</span> PHASE 06</p>
+            <p>ARCADE FLIGHT <span>/</span> PHASE 11</p>
           </div>
           <div class="hud-controls">
             <output id="fps-counter" aria-label="Frames per second"
@@ -133,6 +133,21 @@
         </section>
         <section id="environment-debug" class="resource-debug" hidden>
           <pre id="environment-stats" aria-live="polite"></pre>
+          <label for="save-slot">PERSISTENCE DEMO SAVE SLOT</label>
+          <select id="save-slot">
+            <option value="slot-1">SLOT 1 / EMPTY</option>
+            <option value="slot-2">SLOT 2 / EMPTY</option>
+            <option value="slot-3">SLOT 3 / EMPTY</option>
+          </select>
+          <button id="save-slot-save" type="button">SAVE CURRENT STATE</button>
+          <button id="save-slot-load" type="button">LOAD SELECTED SLOT</button>
+          <button id="save-test-modify" type="button">
+            MODIFY TEST BEACON
+          </button>
+          <button id="save-slot-reload" type="button">
+            SAVE AND RELOAD APP
+          </button>
+          <output id="save-slot-status" aria-live="polite"></output>
         </section>
       </section>
       <section

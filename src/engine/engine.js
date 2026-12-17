@@ -12,6 +12,9 @@ import { WorkerPool } from './workerPool.js';
 import { EnvironmentManager } from './environmentManager.js';
 import { TransitionManager } from './transitionManager.js';
 import { AstronomicalCoordinateSystem } from './astronomicalCoordinates.js';
+import { createDefaultSerializationRegistry } from './serializationRegistry.js';
+import { SaveManager } from './saveManager.js';
+import { FloatingOriginSystem } from './floatingOriginSystem.js';
 
 /**
  * Reusable Three.js runtime for fixed-step simulation and independent rendering.
@@ -49,6 +52,16 @@ export class Engine {
     this.scene.background = new THREE.Color(0x05070d);
     this.coordinates = new AstronomicalCoordinateSystem();
     this.world = new World();
+    this.floatingOrigin = null;
+    this.serialization = createDefaultSerializationRegistry();
+    this.saveManager = globalThis.window?.saveSlots
+      ? new SaveManager({
+          storage: globalThis.window.saveSlots,
+          serializationRegistry: this.serialization,
+          world: this.world,
+          coordinates: this.coordinates,
+        })
+      : null;
     this.resourceManager = new ResourceManager();
     this.environments = new EnvironmentManager({
       world: this.world,
@@ -80,6 +93,7 @@ export class Engine {
     this.fpsCounter = new FpsCounter(fpsElement, this.config.fpsUpdateInterval);
 
     this.isRunning = false;
+    this.simulationPaused = false;
     this.isDisposed = false;
     this.accumulator = 0;
     this.previousTimestamp = null;
@@ -97,7 +111,7 @@ export class Engine {
    * Starts the frame loop and calls update at the configured fixed timestep.
    * @param {{ update?: (delta: number, input: InputManager) => void }} options
    */
-  start({ update = () => {} } = {}) {
+  start({ update } = {}) {
     if (this.isDisposed) {
       throw new Error('Cannot start a disposed engine.');
     }
@@ -106,7 +120,7 @@ export class Engine {
     }
 
     this.world.initialize();
-    this.update = update;
+    this.update = update ?? this.update ?? (() => {});
     this.isRunning = true;
     this.frameRequest = requestAnimationFrame(this.frame);
   }
@@ -130,8 +144,34 @@ export class Engine {
       await document.exitFullscreen();
       return;
     }
-
     await document.documentElement.requestFullscreen();
+  }
+
+  /** Associates the active world's floating origin with engine save operations. */
+  setFloatingOrigin(system) {
+    if (!(system instanceof FloatingOriginSystem)) {
+      throw new TypeError(
+        'Engine floating origin must be a FloatingOriginSystem.',
+      );
+    }
+    if (!this.world.systems.includes(system)) {
+      throw new Error(
+        'Register the floating-origin system with the world first.',
+      );
+    }
+    this.floatingOrigin = system;
+    if (this.saveManager) this.saveManager.floatingOrigin = system;
+  }
+
+  /** Pauses fixed-step gameplay while render/update work such as streaming continues. */
+  pauseSimulation() {
+    this.simulationPaused = true;
+  }
+
+  /** Resumes fixed-step gameplay after persistent state and runtime resources are ready. */
+  resumeSimulation() {
+    this.accumulator = 0;
+    this.simulationPaused = false;
   }
 
   frame(timestamp) {
@@ -149,7 +189,10 @@ export class Engine {
     this.previousTimestamp = timestamp;
     this.accumulator += elapsed;
 
-    while (this.accumulator >= this.config.fixedTimeStep) {
+    while (
+      !this.simulationPaused &&
+      this.accumulator >= this.config.fixedTimeStep
+    ) {
       this.input.beginStep();
       this.world.fixedUpdate(this.config.fixedTimeStep, this.input);
       this.update(this.config.fixedTimeStep, this.input);
@@ -158,6 +201,10 @@ export class Engine {
       if (!this.isRunning) {
         return;
       }
+    }
+    if (this.simulationPaused) {
+      this.accumulator = 0;
+      this.input.endStep();
     }
 
     this.world.update(
@@ -187,6 +234,7 @@ export class Engine {
     attempt(() => this.stop());
     attempt(() => window.removeEventListener('resize', this.handleResize));
     attempt(() => this.input.dispose());
+    attempt(() => this.saveManager?.dispose());
     attempt(() => this.environments?.dispose());
     attempt(() => this.world.dispose());
     attempt(() => this.workerPool?.dispose());

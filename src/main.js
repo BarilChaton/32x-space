@@ -1,6 +1,7 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
+import { createSaveStorage } from './main/saveStorage.js';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -30,10 +31,23 @@ const createWindow = () => {
   }
 };
 
+const registerSaveHandlers = () => {
+  const saves = createSaveStorage(app.getPath('userData'));
+  ipcMain.handle('saves:list', () => saves.list());
+  ipcMain.handle('saves:read', (_event, id) => saves.read(id));
+  ipcMain.handle('saves:read-backup', (_event, id) => saves.readBackup(id));
+  ipcMain.handle('saves:write', (_event, id, document) =>
+    saves.write(id, document),
+  );
+  ipcMain.handle('saves:backup', (_event, id) => saves.backup(id));
+  ipcMain.handle('saves:remove', (_event, id) => saves.remove(id));
+};
+
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
+  registerSaveHandlers();
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  PersistentEntityComponent,
   MeshRendererComponent,
   TransformComponent,
 } from '../engine/components.js';
@@ -218,6 +219,10 @@ export class IntegratedDemo {
   createPlayerAndShip() {
     this.player = this.world.createEntity('Hangar pilot');
     this.entities.push(this.player);
+    this.world.addComponent(
+      this.player,
+      new PersistentEntityComponent('demo.player'),
+    );
     this.playerTransform = this.world.addComponent(
       this.player,
       new TransformComponent({
@@ -236,6 +241,10 @@ export class IntegratedDemo {
 
     this.shipEntity = this.world.createEntity('Temporary hangar spacecraft');
     this.entities.push(this.shipEntity);
+    this.world.addComponent(
+      this.shipEntity,
+      new PersistentEntityComponent('demo.spaceship'),
+    );
     this.shipTransform = this.world.addComponent(
       this.shipEntity,
       new TransformComponent({
@@ -300,6 +309,10 @@ export class IntegratedDemo {
 
     this.exitEntity = this.world.createEntity('Ship exit position');
     this.entities.push(this.exitEntity);
+    this.world.addComponent(
+      this.exitEntity,
+      new PersistentEntityComponent('demo.ship-exit'),
+    );
     this.world.addComponent(this.exitEntity, new TransformComponent());
     this.frames.attach(this.exitEntity, this.shipEntity, {
       position: new THREE.Vector3(0, 1.35, 1.2),

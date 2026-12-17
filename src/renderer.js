@@ -30,6 +30,12 @@ const resourceDebug = document.querySelector('#resource-debug');
 const streamingDebug = document.querySelector('#streaming-debug');
 const environmentDebug = document.querySelector('#environment-debug');
 const environmentStats = document.querySelector('#environment-stats');
+const saveSlot = document.querySelector('#save-slot');
+const saveSlotSave = document.querySelector('#save-slot-save');
+const saveSlotLoad = document.querySelector('#save-slot-load');
+const saveTestModify = document.querySelector('#save-test-modify');
+const saveSlotReload = document.querySelector('#save-slot-reload');
+const saveSlotStatus = document.querySelector('#save-slot-status');
 const resourceStats = document.querySelector('#resource-stats');
 const streamingStats = document.querySelector('#streaming-stats');
 const astronomicalDebug = document.querySelector('#astronomical-debug');
@@ -181,6 +187,12 @@ if (
   !(streamingDebug instanceof HTMLElement) ||
   !(environmentDebug instanceof HTMLElement) ||
   !(environmentStats instanceof HTMLElement) ||
+  !(saveSlot instanceof HTMLSelectElement) ||
+  !(saveSlotSave instanceof HTMLButtonElement) ||
+  !(saveSlotLoad instanceof HTMLButtonElement) ||
+  !(saveTestModify instanceof HTMLButtonElement) ||
+  !(saveSlotReload instanceof HTMLButtonElement) ||
+  !(saveSlotStatus instanceof HTMLOutputElement) ||
   !(environmentHelp instanceof HTMLElement) ||
   !(resourceStats instanceof HTMLElement) ||
   !(streamingStats instanceof HTMLElement) ||
@@ -603,6 +615,14 @@ const toggleEnvironment = async () => {
       integratedStatus,
       physics,
       environmentStats,
+      {
+        slot: saveSlot,
+        save: saveSlotSave,
+        load: saveSlotLoad,
+        modify: saveTestModify,
+        reload: saveSlotReload,
+        status: saveSlotStatus,
+      },
     );
     await environmentDemo.initialize();
     if (disposed) return;
