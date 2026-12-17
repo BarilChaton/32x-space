@@ -1,14 +1,17 @@
 import { MeshRendererComponent, TransformComponent } from './components.js';
 import { ReferenceFrameComponent } from './referenceFrameSystem.js';
+import { collectThreeResources, ResourceManager } from './resourceManager.js';
 
 /** Keeps ECS transforms and their Three.js objects synchronized. */
 export class RenderSystem {
-  constructor(scene) {
+  constructor(scene, resourceManager = null) {
     this.scene = scene;
+    this.resourceManager = resourceManager ?? new ResourceManager();
+    this.ownsResourceManager = resourceManager === null;
     this.renderedObjects = new Map();
     this.entityResources = new Map();
-    this.resourceUsers = new Map();
-    this.pendingDisposal = new Set();
+    this.entityOwners = new Map();
+    this.pendingDisposal = new Map();
   }
 
   initialize(world) {
@@ -44,15 +47,24 @@ export class RenderSystem {
         this.detachEntity(entityId, this.renderedObjects.get(entityId));
         this.scene.add(object);
         this.renderedObjects.set(entityId, object);
-        const resources = getObjectResources(object);
-        this.entityResources.set(entityId, resources);
-        for (const resource of resources) {
-          this.pendingDisposal.delete(resource);
-          this.resourceUsers.set(
-            resource,
-            (this.resourceUsers.get(resource) ?? 0) + 1,
-          );
+        const resources = collectThreeResources(object);
+        const owner = Symbol(`render-entity:${entityId}`);
+        const acquired = [];
+        try {
+          for (const resource of resources) {
+            this.resourceManager.acquire(resource, owner);
+            acquired.push(resource);
+          }
+        } catch (error) {
+          for (const resource of acquired) {
+            this.resourceManager.release(resource, owner);
+          }
+          this.scene.remove(object);
+          this.renderedObjects.delete(entityId);
+          throw error;
         }
+        this.entityResources.set(entityId, resources);
+        this.entityOwners.set(entityId, owner);
       }
 
       const pose = this.getInterpolatedTransform(entityId, interpolationAlpha);
@@ -143,25 +155,22 @@ export class RenderSystem {
     }
 
     this.entityResources.delete(entityId);
+    const owner = this.entityOwners.get(entityId);
+    this.entityOwners.delete(entityId);
     for (const resource of resources) {
-      const users = this.resourceUsers.get(resource) - 1;
-      if (users > 0) {
-        this.resourceUsers.set(resource, users);
-      } else {
-        this.resourceUsers.delete(resource);
-        this.pendingDisposal.add(resource);
-      }
+      if (this.resourceManager.getReferenceCount(resource) === 1) {
+        this.pendingDisposal.set(resource, owner);
+      } else this.resourceManager.release(resource, owner);
     }
   }
 
   disposeUnusedResources() {
     const sceneResources = getSceneResources(this.scene);
-    for (const resource of this.pendingDisposal) {
-      if (!sceneResources.has(resource)) {
-        resource.dispose();
-      }
+    for (const [resource, owner] of this.pendingDisposal) {
+      if (sceneResources.has(resource)) continue;
+      this.resourceManager.release(resource, owner);
+      this.pendingDisposal.delete(resource);
     }
-    this.pendingDisposal.clear();
   }
 
   dispose() {
@@ -169,19 +178,13 @@ export class RenderSystem {
       this.detachEntity(entityId, object);
     }
     this.disposeUnusedResources();
+    if (this.ownsResourceManager) this.resourceManager.dispose();
     this.world = null;
   }
 }
 
-function getObjectResources(root) {
-  const resources = new Set();
-  root.traverse((object) => collectObjectResources(object, resources));
-  return resources;
-}
-
 function getSceneResources(scene) {
-  const resources = new Set();
-  scene.traverse((object) => collectObjectResources(object, resources));
+  const resources = collectThreeResources(scene);
   if (scene.background?.isTexture) {
     resources.add(scene.background);
   }
@@ -189,30 +192,4 @@ function getSceneResources(scene) {
     resources.add(scene.environment);
   }
   return resources;
-}
-
-function collectObjectResources(object, resources) {
-  if (object.geometry) {
-    resources.add(object.geometry);
-  }
-  if (!object.material) {
-    return;
-  }
-
-  const materials = Array.isArray(object.material)
-    ? object.material
-    : [object.material];
-  for (const material of materials) {
-    resources.add(material);
-    for (const value of Object.values(material)) {
-      if (value?.isTexture) {
-        resources.add(value);
-      }
-    }
-    for (const uniform of Object.values(material.uniforms ?? {})) {
-      if (uniform.value?.isTexture) {
-        resources.add(uniform.value);
-      }
-    }
-  }
 }

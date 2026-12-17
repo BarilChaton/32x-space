@@ -4,6 +4,7 @@ export class FpsCounter {
     this.updateInterval = updateInterval;
     this.lastUpdate = null;
     this.frameCount = 0;
+    this.fps = null;
   }
 
   update(timestamp) {
@@ -19,6 +20,7 @@ export class FpsCounter {
     }
 
     const fps = Math.round((this.frameCount * 1000) / elapsed);
+    this.fps = fps;
     if (this.element) {
       this.element.textContent = `FPS ${fps}`;
     }

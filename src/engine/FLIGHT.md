@@ -1,7 +1,8 @@
 # Arcade flight and input
 
 The flight demo is selected at launch; **CUBE DEMO** switches to the previous
-scene and **PROCEDURAL DEMO** opens the procedural lab. Click the flight canvas
+scene, **PROCEDURAL DEMO** opens the procedural lab, and **RESOURCE DEMO** opens
+the resource-management test scene. Click the flight canvas
 to capture the mouse; Escape releases it. W/S control thrust/brake, A/D roll,
 left Shift boosts, Alt + mouse looks independently, and V changes camera.
 Standard-mapped Xbox and PlayStation-style gamepads use the left stick for

@@ -5,6 +5,9 @@ import { InputManager } from './inputManager.js';
 import { RenderSystem } from './renderSystem.js';
 import { RetroRenderer } from './retroRenderer.js';
 import { World } from './world.js';
+import { ResourceManager } from './resourceManager.js';
+import { AssetManager } from './assetManager.js';
+import { ProceduralAssetRegistry } from './proceduralAssetRegistry.js';
 
 /**
  * Reusable Three.js runtime for fixed-step simulation and independent rendering.
@@ -14,10 +17,18 @@ export class Engine {
    * @param {{
    *   canvas: HTMLCanvasElement,
    *   fpsElement?: HTMLElement | null,
-   *   config?: object
+   *   config?: object,
+   *   assetOptions?: object,
+   *   proceduralAssetOptions?: object
    * }} options
    */
-  constructor({ canvas, fpsElement, config = {} }) {
+  constructor({
+    canvas,
+    fpsElement,
+    config = {},
+    assetOptions = {},
+    proceduralAssetOptions = {},
+  }) {
     if (!canvas) {
       throw new Error('Engine requires a rendering canvas.');
     }
@@ -31,7 +42,15 @@ export class Engine {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05070d);
     this.world = new World();
-    this.renderSystem = this.world.addSystem(new RenderSystem(this.scene));
+    this.resourceManager = new ResourceManager();
+    this.assetManager = new AssetManager(this.resourceManager, assetOptions);
+    this.proceduralAssets = new ProceduralAssetRegistry(
+      this.resourceManager,
+      proceduralAssetOptions,
+    );
+    this.renderSystem = this.world.addSystem(
+      new RenderSystem(this.scene, this.resourceManager),
+    );
     this.camera = new THREE.PerspectiveCamera(
       this.config.camera.fieldOfView,
       window.innerWidth / window.innerHeight,
@@ -144,18 +163,35 @@ export class Engine {
       return;
     }
 
-    this.stop();
-    window.removeEventListener('resize', this.handleResize);
-    this.input.dispose();
-    this.world.dispose();
-    disposeSceneResources(this.scene);
-    this.scene.clear();
-    this.renderer.dispose();
+    const errors = [];
+    const attempt = (action) => {
+      try {
+        action();
+      } catch (error) {
+        errors.push(error);
+      }
+    };
+    attempt(() => this.stop());
+    attempt(() => window.removeEventListener('resize', this.handleResize));
+    attempt(() => this.input.dispose());
+    attempt(() => this.world.dispose());
+    attempt(() => this.assetManager.dispose());
+    attempt(() => this.proceduralAssets.dispose());
+    attempt(() => this.resourceManager.dispose());
+    attempt(() => disposeSceneResources(this.scene, this.resourceManager));
+    attempt(() => this.scene.clear());
+    attempt(() => this.renderer.dispose());
     this.isDisposed = true;
+    if (errors.length) {
+      throw new AggregateError(
+        errors,
+        'One or more engine resources failed to dispose.',
+      );
+    }
   }
 }
 
-function disposeSceneResources(scene) {
+function disposeSceneResources(scene, resourceManager) {
   const geometries = new Set();
   const materials = new Set();
   const textures = new Set();
@@ -195,12 +231,12 @@ function disposeSceneResources(scene) {
   }
 
   for (const geometry of geometries) {
-    geometry.dispose();
+    if (!resourceManager.wasDisposed(geometry)) geometry.dispose();
   }
   for (const material of materials) {
-    material.dispose();
+    if (!resourceManager.wasDisposed(material)) material.dispose();
   }
   for (const texture of textures) {
-    texture.dispose();
+    if (!resourceManager.wasDisposed(texture)) texture.dispose();
   }
 }

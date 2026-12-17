@@ -113,6 +113,31 @@ button:focus-visible {
   display: none;
 }
 
+.resource-debug {
+  position: absolute;
+  top: 120px;
+  right: 34px;
+  min-width: 290px;
+  padding: 14px;
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 82%);
+  color: #87a9bb;
+  font-size: 11px;
+  line-height: 1.8;
+  letter-spacing: 0.1em;
+  pointer-events: auto;
+  white-space: pre-line;
+}
+
+.resource-debug[hidden] {
+  display: none;
+}
+
+.resource-debug pre {
+  margin: 0 0 10px;
+  font: inherit;
+}
+
 .interaction-prompt {
   position: absolute;
   left: 50%;

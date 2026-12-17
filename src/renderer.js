@@ -5,6 +5,7 @@ import { ProceduralDemo } from './game/proceduralDemo.js';
 import { FlightDemo } from './game/flightDemo.js';
 import { CharacterDemo } from './game/characterDemo.js';
 import { IntegratedDemo } from './game/integratedDemo.js';
+import { ResourceDemo } from './game/resourceDemo.js';
 import { PhysicsSystem } from './engine/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
@@ -18,6 +19,12 @@ const seedInput = document.querySelector('#seed-input');
 const demoButton = document.querySelector('#demo-button');
 const characterButton = document.querySelector('#character-button');
 const integratedButton = document.querySelector('#integrated-button');
+const resourceButton = document.querySelector('#resource-button');
+const resourceDebug = document.querySelector('#resource-debug');
+const resourceStats = document.querySelector('#resource-stats');
+const resourceDynamicToggle = document.querySelector(
+  '#resource-dynamic-toggle',
+);
 const characterHud = document.querySelector('#character-hud');
 const integratedHud = document.querySelector('#integrated-hud');
 const integratedHelp = document.querySelector('#integrated-help');
@@ -26,6 +33,86 @@ const integratedStatus = {
   state: document.querySelector('#integrated-state'),
   device: document.querySelector('#integrated-device'),
   prompt: document.querySelector('#integrated-prompt'),
+};
+const toggleResourceDemo = async () => {
+  if (resourceDemo) {
+    resourceDemo.dispose();
+    resourceDemo = null;
+    resourceDebug.hidden = true;
+    resourceButton.textContent = 'RESOURCE DEMO';
+    demoButton.disabled = false;
+    characterButton.disabled = false;
+    integratedButton.disabled = false;
+    proceduralButton.disabled = false;
+    if (resourceReturnMode === 'cube') {
+      cubeDemo = new CubeDemo(engine.world, engine.scene);
+      flightHelp.hidden = false;
+      flightHud.hidden = true;
+      demoButton.textContent = 'FLIGHT DEMO';
+    } else {
+      flightDemo = new FlightDemo(engine, flightStatus);
+      flightHud.hidden = false;
+      flightHelp.hidden = false;
+      demoButton.textContent = 'CUBE DEMO';
+    }
+    characterHud.hidden = true;
+    integratedHud.hidden = true;
+    characterHelp.hidden = true;
+    integratedHelp.hidden = true;
+    characterButton.textContent = 'CHARACTER DEMO';
+    integratedButton.textContent = 'INTEGRATED DEMO';
+    return;
+  }
+
+  resourceReturnMode = cubeDemo ? 'cube' : 'flight';
+  resourceButton.disabled = true;
+  demoButton.disabled = true;
+  characterButton.disabled = true;
+  integratedButton.disabled = true;
+  proceduralButton.disabled = true;
+  try {
+    const nextDemo = await ResourceDemo.create(engine, {
+      stats: resourceStats,
+      toggleDynamic: resourceDynamicToggle,
+    });
+    if (disposed) {
+      nextDemo.dispose();
+      return;
+    }
+    flightDemo?.dispose();
+    characterDemo?.dispose();
+    integratedDemo?.dispose();
+    cubeDemo?.dispose();
+    flightDemo = null;
+    characterDemo = null;
+    integratedDemo = null;
+    cubeDemo = null;
+    resourceDemo = nextDemo;
+    flightHud.hidden = true;
+    characterHud.hidden = true;
+    integratedHud.hidden = true;
+    flightHelp.hidden = true;
+    characterHelp.hidden = true;
+    integratedHelp.hidden = true;
+    resourceDebug.hidden = false;
+    proceduralPanel.hidden = true;
+    proceduralButton.setAttribute('aria-expanded', 'false');
+    resourceButton.textContent = 'EXIT RESOURCE DEMO';
+    demoButton.disabled = true;
+    characterButton.disabled = true;
+    integratedButton.disabled = true;
+    proceduralButton.disabled = true;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  } catch (error) {
+    console.error('Unable to start the resource demo:', error);
+    resourceButton.textContent = 'RESOURCE DEMO ERROR';
+    demoButton.disabled = false;
+    characterButton.disabled = false;
+    integratedButton.disabled = false;
+    proceduralButton.disabled = false;
+  } finally {
+    resourceButton.disabled = false;
+  }
 };
 const flightHelp = document.querySelector('#flight-help');
 const characterHelp = document.querySelector('#character-help');
@@ -52,6 +139,10 @@ if (
   !(demoButton instanceof HTMLButtonElement) ||
   !(characterButton instanceof HTMLButtonElement) ||
   !(integratedButton instanceof HTMLButtonElement) ||
+  !(resourceButton instanceof HTMLButtonElement) ||
+  !(resourceDebug instanceof HTMLElement) ||
+  !(resourceStats instanceof HTMLElement) ||
+  !(resourceDynamicToggle instanceof HTMLButtonElement) ||
   !(characterHud instanceof HTMLElement) ||
   !(integratedHud instanceof HTMLElement) ||
   !(integratedHelp instanceof HTMLElement) ||
@@ -79,6 +170,8 @@ let cubeDemo;
 let flightDemo = new FlightDemo(engine, flightStatus);
 let characterDemo;
 let integratedDemo;
+let resourceDemo;
+let resourceReturnMode = 'flight';
 let disposed = false;
 const toggleDemo = () => {
   if (flightDemo || characterDemo || integratedDemo) {
@@ -275,6 +368,7 @@ const dispose = () => {
   demoButton.removeEventListener('click', toggleDemo);
   characterButton.removeEventListener('click', toggleCharacter);
   integratedButton.removeEventListener('click', toggleIntegrated);
+  resourceButton.removeEventListener('click', toggleResourceDemo);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
   proceduralClose.removeEventListener('click', closeProcedural);
@@ -283,6 +377,7 @@ const dispose = () => {
   flightDemo?.dispose();
   characterDemo?.dispose();
   integratedDemo?.dispose();
+  resourceDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
 };
@@ -291,10 +386,16 @@ fullscreenButton.addEventListener('click', toggleFullscreen);
 demoButton.addEventListener('click', toggleDemo);
 characterButton.addEventListener('click', toggleCharacter);
 integratedButton.addEventListener('click', toggleIntegrated);
+resourceButton.addEventListener('click', toggleResourceDemo);
 canvas.addEventListener('click', captureMouse);
 proceduralButton.addEventListener('click', openProcedural);
 proceduralClose.addEventListener('click', closeProcedural);
 seedForm.addEventListener('submit', regenerate);
 window.addEventListener('keydown', handleKeyDown);
 window.addEventListener('pagehide', dispose, { once: true });
-engine.start({ update: (delta) => cubeDemo?.update(delta) });
+engine.start({
+  update: (delta) => {
+    cubeDemo?.update(delta);
+    resourceDemo?.update(delta);
+  },
+});
