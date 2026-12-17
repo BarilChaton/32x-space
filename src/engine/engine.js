@@ -8,6 +8,7 @@ import { World } from './world.js';
 import { ResourceManager } from './resourceManager.js';
 import { AssetManager } from './assetManager.js';
 import { ProceduralAssetRegistry } from './proceduralAssetRegistry.js';
+import { WorkerPool } from './workerPool.js';
 
 /**
  * Reusable Three.js runtime for fixed-step simulation and independent rendering.
@@ -19,7 +20,8 @@ export class Engine {
    *   fpsElement?: HTMLElement | null,
    *   config?: object,
    *   assetOptions?: object,
-   *   proceduralAssetOptions?: object
+   *   proceduralAssetOptions?: object,
+   *   workerOptions?: object
    * }} options
    */
   constructor({
@@ -28,6 +30,7 @@ export class Engine {
     config = {},
     assetOptions = {},
     proceduralAssetOptions = {},
+    workerOptions = {},
   }) {
     if (!canvas) {
       throw new Error('Engine requires a rendering canvas.');
@@ -48,6 +51,7 @@ export class Engine {
       this.resourceManager,
       proceduralAssetOptions,
     );
+    this.workerPool = new WorkerPool(workerOptions);
     this.renderSystem = this.world.addSystem(
       new RenderSystem(this.scene, this.resourceManager),
     );
@@ -175,6 +179,7 @@ export class Engine {
     attempt(() => window.removeEventListener('resize', this.handleResize));
     attempt(() => this.input.dispose());
     attempt(() => this.world.dispose());
+    attempt(() => this.workerPool?.dispose());
     attempt(() => this.assetManager.dispose());
     attempt(() => this.proceduralAssets.dispose());
     attempt(() => this.resourceManager.dispose());

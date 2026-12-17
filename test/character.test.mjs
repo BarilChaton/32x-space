@@ -23,6 +23,7 @@ import { InputManager } from '../src/engine/inputManager.js';
 import { CharacterDemo } from '../src/game/characterDemo.js';
 import { FirstPersonCamera } from '../src/engine/firstPersonCamera.js';
 import { FLIGHT_BINDINGS } from '../src/game/flightDemo.js';
+import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 async function setup() {
   const world = new World();
@@ -471,10 +472,61 @@ test('a grounded character is carried by a moving collider', async () => {
   f.world.dispose();
 });
 
+test('releasing an old controller preserves the newer active input context', () => {
+  const world = new World();
+  const frames = world.addSystem(new ReferenceFrameSystem(world));
+  const input = {
+    contexts: new Map([
+      ['old.character', {}],
+      ['old.flight', {}],
+      ['streaming.walk', {}],
+    ]),
+    activeContext: null,
+    activateContext(name) {
+      this.activeContext = name;
+    },
+    deactivateContext() {
+      this.activeContext = null;
+    },
+  };
+  const oldOwnership = world.addSystem(
+    new ControllerOwnership(world, input, frames),
+  );
+  const oldCharacter = world.createEntity('old character');
+  world.addComponent(oldCharacter, new TransformComponent());
+  world.addComponent(
+    oldCharacter,
+    new PlayerControllerComponent('old.character'),
+  );
+  world.addComponent(oldCharacter, new ControlTargetComponent());
+  oldOwnership.claimCharacter(oldCharacter);
+  const ship = world.createEntity('old ship');
+  world.addComponent(ship, new TransformComponent());
+  world.addComponent(ship, new ControlTargetComponent());
+  world.addComponent(ship, new PilotSeatComponent({ context: 'old.flight' }));
+  oldOwnership.enterVehicle(oldCharacter, ship);
+
+  const newOwnership = world.addSystem(
+    new ControllerOwnership(world, input, frames),
+  );
+  const newCharacter = world.createEntity('streaming character');
+  world.addComponent(newCharacter, new TransformComponent());
+  world.addComponent(
+    newCharacter,
+    new PlayerControllerComponent('streaming.walk'),
+  );
+  world.addComponent(newCharacter, new ControlTargetComponent());
+  newOwnership.claimCharacter(newCharacter);
+  world.destroyEntity(oldCharacter);
+
+  assert.equal(input.activeContext, 'streaming.walk');
+  world.dispose();
+});
+
 test('standard gamepad buttons map to the character action context', () => {
   const oldWindow = globalThis.window;
   const oldDocument = globalThis.document;
-  globalThis.window = new EventTarget();
+  globalThis.window = createBrowserWindow();
   globalThis.document = { pointerLockElement: null };
   const canvas = new EventTarget();
   const buttons = Array.from({ length: 16 }, (_, index) => ({
@@ -508,7 +560,7 @@ test('ownership switches flight and character input without stale movement', asy
   const f = await setup();
   const oldWindow = globalThis.window;
   const oldDocument = globalThis.document;
-  globalThis.window = new EventTarget();
+  globalThis.window = createBrowserWindow();
   globalThis.document = { pointerLockElement: null };
   const canvas = new EventTarget();
   const input = new InputManager(canvas, {
@@ -575,7 +627,7 @@ test('ownership switches flight and character input without stale movement', asy
 test('character demo initializes and releases its physics and scene', async () => {
   const oldWindow = globalThis.window;
   const oldDocument = globalThis.document;
-  globalThis.window = new EventTarget();
+  globalThis.window = createBrowserWindow();
   globalThis.document = { pointerLockElement: null };
   const canvas = new EventTarget();
   const input = new InputManager(canvas, {

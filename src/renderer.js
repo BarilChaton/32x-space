@@ -6,6 +6,7 @@ import { FlightDemo } from './game/flightDemo.js';
 import { CharacterDemo } from './game/characterDemo.js';
 import { IntegratedDemo } from './game/integratedDemo.js';
 import { ResourceDemo } from './game/resourceDemo.js';
+import { StreamingDemo } from './game/streamingDemo.js';
 import { PhysicsSystem } from './engine/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
@@ -20,14 +21,18 @@ const demoButton = document.querySelector('#demo-button');
 const characterButton = document.querySelector('#character-button');
 const integratedButton = document.querySelector('#integrated-button');
 const resourceButton = document.querySelector('#resource-button');
+const streamingButton = document.querySelector('#streaming-button');
 const resourceDebug = document.querySelector('#resource-debug');
+const streamingDebug = document.querySelector('#streaming-debug');
 const resourceStats = document.querySelector('#resource-stats');
+const streamingStats = document.querySelector('#streaming-stats');
 const resourceDynamicToggle = document.querySelector(
   '#resource-dynamic-toggle',
 );
 const characterHud = document.querySelector('#character-hud');
 const integratedHud = document.querySelector('#integrated-hud');
 const integratedHelp = document.querySelector('#integrated-help');
+const streamingHelp = document.querySelector('#streaming-help');
 const integratedStatus = {
   speed: document.querySelector('#integrated-speed'),
   state: document.querySelector('#integrated-state'),
@@ -53,12 +58,14 @@ const toggleResourceDemo = async () => {
       flightDemo = new FlightDemo(engine, flightStatus);
       flightHud.hidden = false;
       flightHelp.hidden = false;
+      streamingHelp.hidden = true;
       demoButton.textContent = 'CUBE DEMO';
     }
     characterHud.hidden = true;
     integratedHud.hidden = true;
     characterHelp.hidden = true;
     integratedHelp.hidden = true;
+    streamingHelp.hidden = true;
     characterButton.textContent = 'CHARACTER DEMO';
     integratedButton.textContent = 'INTEGRATED DEMO';
     return;
@@ -140,12 +147,16 @@ if (
   !(characterButton instanceof HTMLButtonElement) ||
   !(integratedButton instanceof HTMLButtonElement) ||
   !(resourceButton instanceof HTMLButtonElement) ||
+  !(streamingButton instanceof HTMLButtonElement) ||
   !(resourceDebug instanceof HTMLElement) ||
+  !(streamingDebug instanceof HTMLElement) ||
   !(resourceStats instanceof HTMLElement) ||
+  !(streamingStats instanceof HTMLElement) ||
   !(resourceDynamicToggle instanceof HTMLButtonElement) ||
   !(characterHud instanceof HTMLElement) ||
   !(integratedHud instanceof HTMLElement) ||
   !(integratedHelp instanceof HTMLElement) ||
+  !(streamingHelp instanceof HTMLElement) ||
   !(flightHelp instanceof HTMLElement) ||
   !(characterHelp instanceof HTMLElement) ||
   Object.values(characterStatus).some((element) => !element) ||
@@ -171,8 +182,87 @@ let flightDemo = new FlightDemo(engine, flightStatus);
 let characterDemo;
 let integratedDemo;
 let resourceDemo;
+let streamingDemo;
 let resourceReturnMode = 'flight';
 let disposed = false;
+const toggleStreamingDemo = async () => {
+  if (streamingDemo) {
+    streamingDemo.dispose();
+    streamingDemo = null;
+    streamingDebug.hidden = true;
+    streamingButton.textContent = 'STREAMING DEMO';
+    flightDemo = new FlightDemo(engine, flightStatus);
+    flightHud.hidden = false;
+    flightHelp.hidden = false;
+    flightDemo.enabled = proceduralPanel.hidden;
+    streamingHelp.hidden = true;
+    demoButton.textContent = 'CUBE DEMO';
+    characterButton.textContent = 'CHARACTER DEMO';
+    integratedButton.textContent = 'INTEGRATED DEMO';
+    demoButton.disabled = false;
+    characterButton.disabled = false;
+    integratedButton.disabled = false;
+    resourceButton.disabled = false;
+    proceduralButton.disabled = false;
+    resourceButton.textContent = 'RESOURCE DEMO';
+    return;
+  }
+  streamingButton.disabled = true;
+  demoButton.disabled = true;
+  characterButton.disabled = true;
+  integratedButton.disabled = true;
+  resourceButton.disabled = true;
+  proceduralButton.disabled = true;
+  let started = false;
+  try {
+    const nextDemo = await StreamingDemo.create(engine, {
+      stats: streamingStats,
+    });
+    if (disposed) {
+      nextDemo.dispose();
+      return;
+    }
+    flightDemo?.dispose();
+    characterDemo?.dispose();
+    integratedDemo?.dispose();
+    resourceDemo?.dispose();
+    cubeDemo?.dispose();
+    flightDemo = null;
+    characterDemo = null;
+    integratedDemo = null;
+    resourceDemo = null;
+    cubeDemo = null;
+    streamingDemo = nextDemo;
+    flightHud.hidden = true;
+    characterHud.hidden = true;
+    integratedHud.hidden = true;
+    characterHelp.hidden = true;
+    integratedHelp.hidden = true;
+    streamingHelp.hidden = false;
+    flightHelp.hidden = true;
+    resourceDebug.hidden = true;
+    resourceButton.textContent = 'RESOURCE DEMO';
+    streamingDebug.hidden = false;
+    proceduralPanel.hidden = true;
+    proceduralButton.setAttribute('aria-expanded', 'false');
+    streamingButton.textContent = 'EXIT STREAMING DEMO';
+    demoButton.textContent = 'CUBE DEMO';
+    characterButton.textContent = 'CHARACTER DEMO';
+    integratedButton.textContent = 'INTEGRATED DEMO';
+    started = true;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  } catch (error) {
+    console.error('Unable to start the streaming demo:', error);
+    streamingButton.textContent = 'STREAMING DEMO ERROR';
+  } finally {
+    streamingButton.disabled = false;
+    demoButton.disabled = started;
+    characterButton.disabled = started;
+    integratedButton.disabled = started;
+    resourceButton.disabled = started;
+    proceduralButton.disabled = started;
+  }
+};
 const toggleDemo = () => {
   if (flightDemo || characterDemo || integratedDemo) {
     flightDemo?.dispose();
@@ -306,7 +396,7 @@ const toggleIntegrated = async () => {
 };
 const captureMouse = () => {
   if (
-    (flightDemo || characterDemo || integratedDemo) &&
+    (flightDemo || characterDemo || integratedDemo || streamingDemo) &&
     proceduralPanel.hidden &&
     document.pointerLockElement !== canvas
   ) {
@@ -369,6 +459,7 @@ const dispose = () => {
   characterButton.removeEventListener('click', toggleCharacter);
   integratedButton.removeEventListener('click', toggleIntegrated);
   resourceButton.removeEventListener('click', toggleResourceDemo);
+  streamingButton.removeEventListener('click', toggleStreamingDemo);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
   proceduralClose.removeEventListener('click', closeProcedural);
@@ -378,6 +469,7 @@ const dispose = () => {
   characterDemo?.dispose();
   integratedDemo?.dispose();
   resourceDemo?.dispose();
+  streamingDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
 };
@@ -387,6 +479,7 @@ demoButton.addEventListener('click', toggleDemo);
 characterButton.addEventListener('click', toggleCharacter);
 integratedButton.addEventListener('click', toggleIntegrated);
 resourceButton.addEventListener('click', toggleResourceDemo);
+streamingButton.addEventListener('click', toggleStreamingDemo);
 canvas.addEventListener('click', captureMouse);
 proceduralButton.addEventListener('click', openProcedural);
 proceduralClose.addEventListener('click', closeProcedural);

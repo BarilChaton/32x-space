@@ -23,6 +23,7 @@ import {
   ReferenceFrameSystem,
 } from '../src/engine/referenceFrameSystem.js';
 import { FlightDemo } from '../src/game/flightDemo.js';
+import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 function pad(axes = [0, 0, 0, 0], buttons = []) {
   return {
@@ -39,7 +40,7 @@ function pad(axes = [0, 0, 0, 0], buttons = []) {
 function setupInput(bindings, getGamepads) {
   const previousWindow = globalThis.window;
   const previousDocument = globalThis.document;
-  globalThis.window = new EventTarget();
+  globalThis.window = createBrowserWindow();
   globalThis.document = { pointerLockElement: null };
   const canvas = new EventTarget();
   canvas.getBoundingClientRect = () => ({ left: 0, top: 0 });

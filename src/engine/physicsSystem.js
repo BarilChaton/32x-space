@@ -39,6 +39,33 @@ export class PhysicsSystem {
     return collider;
   }
 
+  /** Adds a triangle-mesh collider using local vertices and an ECS transform. */
+  createTrimesh(entity, vertices, indices, transform) {
+    this.assertAvailable(entity);
+    if (
+      !(vertices instanceof Float32Array) ||
+      !(indices instanceof Uint32Array) ||
+      vertices.length % 3 !== 0 ||
+      indices.length % 3 !== 0
+    ) {
+      throw new TypeError(
+        'Triangle meshes require packed float vertices and uint32 indices.',
+      );
+    }
+    const collider = this.physics.createCollider(
+      RAPIER.ColliderDesc.trimesh(vertices, indices)
+        .setTranslation(
+          transform.position.x,
+          transform.position.y,
+          transform.position.z,
+        )
+        .setRotation(transform.rotation),
+    );
+    this.colliders.set(entity, collider);
+    this.colliderOwners.set(collider.handle, entity);
+    return collider;
+  }
+
   /** Adds a Y-aligned capsule and a Rapier kinematic character controller. */
   createCharacter(
     entity,
@@ -243,11 +270,29 @@ export class PhysicsSystem {
 
   dispose() {
     if (!this.physics) return;
-    this.physics.free();
+    const errors = [];
+    for (const entity of this.colliders.keys()) {
+      try {
+        this.removeCollider(entity);
+      } catch (error) {
+        errors.push(error);
+      }
+    }
+    try {
+      this.physics.free();
+    } catch (error) {
+      errors.push(error);
+    }
     this.physics = null;
     this.colliders.clear();
     this.colliderOwners.clear();
     this.controllers.clear();
     this.world = null;
+    if (errors.length) {
+      throw new AggregateError(
+        errors,
+        'Physics system failed to dispose cleanly.',
+      );
+    }
   }
 }

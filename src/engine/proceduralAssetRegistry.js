@@ -43,7 +43,12 @@ export class ProceduralAssetRegistry {
   }
 
   /** Generates or reuses an asset and returns an explicit releasable lease. */
-  async generate(id, seed, parameters = {}, { signal } = {}) {
+  async generate(
+    id,
+    seed,
+    parameters = {},
+    { signal, priority = 0, onProgress, onStart } = {},
+  ) {
     this.assertActive();
     throwIfAborted(signal);
     const generator = this.generators.get(id);
@@ -67,6 +72,9 @@ export class ProceduralAssetRegistry {
             seed,
             parameters,
             signal: controller.signal,
+            priority,
+            onProgress,
+            onStart,
           }),
         )
         .then((asset) => {

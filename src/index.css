@@ -78,6 +78,9 @@ body,
 
 .hud-controls {
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  max-width: 760px;
   color: #71f6dc;
   font-size: 12px;
   letter-spacing: 0.12em;
@@ -127,6 +130,8 @@ button:focus-visible {
   letter-spacing: 0.1em;
   pointer-events: auto;
   white-space: pre-line;
+  max-height: 70vh;
+  overflow: auto;
 }
 
 .resource-debug[hidden] {

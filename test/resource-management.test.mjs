@@ -13,6 +13,7 @@ import { RenderSystem } from '../src/engine/renderSystem.js';
 import { ResourceManager } from '../src/engine/resourceManager.js';
 import { World } from '../src/engine/world.js';
 import { ResourceDemo } from '../src/game/resourceDemo.js';
+import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 test('resource references are owner-specific and dispose after the final release', () => {
   const resources = new ResourceManager();
@@ -365,7 +366,7 @@ test('resource demo creates thousands of seeded instances and releases dynamic e
 
 test('Engine disposal releases ECS, cached and scene resources once', async () => {
   const previousWindow = globalThis.window;
-  globalThis.window = new EventTarget();
+  globalThis.window = createBrowserWindow();
   const scene = new THREE.Scene();
   const resourceManager = new ResourceManager();
   const world = new World();
@@ -403,6 +404,7 @@ test('Engine disposal releases ECS, cached and scene resources once', async () =
   world.initialize();
   world.update(0, null);
 
+  let workerPoolDisposals = 0;
   const engine = {
     isDisposed: false,
     isRunning: false,
@@ -412,6 +414,11 @@ test('Engine disposal releases ECS, cached and scene resources once', async () =
     input: { dispose() {} },
     assetManager,
     proceduralAssets,
+    workerPool: {
+      dispose() {
+        workerPoolDisposals += 1;
+      },
+    },
     renderer: { dispose() {} },
     handleResize() {},
     stop() {},
@@ -422,6 +429,7 @@ test('Engine disposal releases ECS, cached and scene resources once', async () =
   assert.equal(materialDisposals, 1);
   assert.equal(assetLease.asset.disposals, 1);
   assert.equal(proceduralDisposals, 1);
+  assert.equal(workerPoolDisposals, 1);
   assert.equal(resourceManager.isDisposed, true);
   assert.equal(scene.children.length, 0);
   globalThis.window = previousWindow;

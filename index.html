@@ -25,6 +25,7 @@
               INTEGRATED DEMO
             </button>
             <button id="resource-button" type="button">RESOURCE DEMO</button>
+            <button id="streaming-button" type="button">STREAMING DEMO</button>
             <button
               id="procedural-button"
               type="button"
@@ -77,6 +78,11 @@
           JUMP <span>•</span> SHIFT SPRINT <span>•</span> CTRL CROUCH
           <span>•</span> ESC RELEASE <span>•</span> F FULLSCREEN
         </p>
+        <p id="streaming-help" class="hud-footer" hidden>
+          CLICK TO CAPTURE MOUSE <span>•</span> WASD MOVE <span>•</span> SPACE
+          JUMP <span>•</span> SHIFT SPRINT <span>•</span> CTRL CROUCH
+          <span>•</span> ESC RELEASE
+        </p>
         <p id="integrated-help" class="hud-footer" hidden>
           CLICK TO CAPTURE MOUSE <span>•</span> WASD MOVE / THRUST
           <span>•</span> E BOARD / EXIT <span>•</span> MOUSE STEER
@@ -88,6 +94,9 @@
           <button id="resource-dynamic-toggle" type="button">
             ADD 64 DYNAMIC OBJECTS
           </button>
+        </section>
+        <section id="streaming-debug" class="resource-debug" hidden>
+          <pre id="streaming-stats" aria-live="polite"></pre>
         </section>
       </section>
       <section

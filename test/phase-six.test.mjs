@@ -27,11 +27,12 @@ import { ReferenceFrameSystem } from '../src/engine/referenceFrameSystem.js';
 import { RenderSystem } from '../src/engine/renderSystem.js';
 import { World } from '../src/engine/world.js';
 import { IntegratedDemo } from '../src/game/integratedDemo.js';
+import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 function setupInput() {
   const previousWindow = globalThis.window;
   const previousDocument = globalThis.document;
-  globalThis.window = new EventTarget();
+  globalThis.window = createBrowserWindow();
   globalThis.document = { pointerLockElement: null };
   const canvas = new EventTarget();
   canvas.getBoundingClientRect = () => ({ left: 0, top: 0 });

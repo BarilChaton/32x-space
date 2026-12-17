@@ -233,7 +233,9 @@ export class ControllerOwnership {
     if (ownTarget) ownTarget.owner = entity;
     controller.target = entity;
     controller.seat = null;
-    this.input.activateContext(controller.characterContext);
+    if (this.input.activeContext === seat?.context) {
+      this.input.activateContext(controller.characterContext);
+    }
   }
 
   releaseCharacter(entity, controller) {
@@ -242,7 +244,9 @@ export class ControllerOwnership {
     if (target?.owner === entity) target.owner = null;
     controller.target = null;
     this.character = null;
-    this.input.deactivateContext();
+    if (this.input.activeContext === controller.characterContext) {
+      this.input.deactivateContext();
+    }
   }
 
   dispose() {
