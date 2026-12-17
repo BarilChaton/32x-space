@@ -1,0 +1,160 @@
+# Phase 13: sector navigation
+
+The **SECTOR NAV DEMO** composes the existing generated universe, arcade flight,
+astronomical coordinate system, and input manager. It does not implement a
+stellar jump or change universe generation. A fresh seed is generated when the
+demo is started; the first generated system is the player's starting system.
+
+## Architecture
+
+- `NavigationState` in `src/game/navigation/navigationState.js` stores the
+  current system, candidate, confirmed destination, and discovered system IDs.
+  IDs are stable generated identifiers, never ECS entity numbers.
+- `StarTargetingSystem` in
+  `src/game/navigation/starTargetingSystem.js` converts system positions from
+  the `sector` frame through `AstronomicalCoordinateSystem` and compares unit
+  direction vectors.
+- `NavigationHud` in `src/game/navigation/navigationHud.js` projects candidate
+  and destination markers with the active camera projection, without updating
+  the simulation or generating sector content.
+- `NavigableStarfield` in
+  `src/engine/rendering/navigableStarfield.js` batches accessible systems into
+  one vertex-colored `THREE.Points` object. The first generated star represents
+  a binary or trinary system, so each system is one destination. Faint stars
+  receive a visibility floor; generated stellar color and luminosity inform
+  their appearance.
+- A second seeded point batch contains decorative stars. It has no system IDs
+  and is not passed to target selection.
+- `SectorMap` in `src/game/navigation/sectorMap.js` draws the entire sector in a
+  rotatable depth-projected view. It reads and changes the same
+  `NavigationState` as direct targeting.
+- `SectorNavigationDemo` composes those systems with `FlightDemo`; it disables
+  the temporary flight starfield in favor of the generated sector.
+
+The distant point field is centered on the render camera every frame. Its
+directions are derived only from authoritative sector coordinates, not local
+ship positions, so normal flight and floating-origin rebasing introduce no
+visible parallax or direction changes. A current-system change rebuilds those
+directions from the new origin. Graphics remain subject to the engine's retro
+internal resolution and nearest-neighbor upscaling.
+
+## Angular targeting
+
+For each destination, the system converts its segmented sector position to
+universe coordinates, subtracts the current system position, and normalizes the
+result. It rotates the ship's local forward vector `(0, 0, -1)` by the ship's
+world quaternion and measures the angular separation:
+
+`angle = acos(clamp(dot(shipForward, destinationDirection), -1, 1))`
+
+The default acquisition tolerance is 2 degrees. A currently acquired candidate
+is retained within the tolerance plus a 0.8-degree hysteresis margin. The
+algorithm is independent of viewport size, internal render resolution, and
+camera field of view. It uses ship orientation rather than the free-look camera.
+Candidate selection is limited to generated systems; decorative stars cannot
+be selected.
+
+## Navigation state and persistence
+
+`NavigationState` exposes `setCurrentSystem()`, `setCandidate()`,
+`confirmCandidate()`, `setDestination()`, `clearDestination()`, `distanceTo()`,
+`isWithinJumpRange()`, `serialize()`, `toGameState()`, and
+`restoreGameState()`. The current system is discovered on entry. Confirming a
+candidate or selecting a map marker changes the same destination ID. The
+baseline jump range is the generated universe configuration; it is displayed
+but does not create jump lanes or perform travel.
+
+Use the existing `SaveManager` `gameState` field to persist navigation without
+adding render or ECS data:
+
+```js
+const gameState = navigation.toGameState(existingGameState);
+await engine.saveManager.update(saveId, { gameState });
+// After regenerating the matching universe:
+navigation.restoreGameState(result.save.gameState);
+```
+
+In the `load()` result the document is available as `result.save`; pass
+`result.save.gameState` to `restoreGameState()`. A different universe ID, seed,
+generator version, or configuration is rejected. Unknown current IDs fall back
+to the generated starting system, unknown destinations are cleared, and unknown
+discovered IDs are discarded.
+The map candidate is transient and is not serialized. The demo has no save-slot
+UI; applications with save slots must call these APIs as part of their existing
+save/load flow.
+
+## Flight HUD and controls
+
+Direct flight controls remain unchanged: WASD thrust/brake and roll, mouse
+steering, Shift boost, Alt free-look, and V camera mode. Targeting uses the
+ship's orientation even when free-look is active.
+
+- Aim the central reticle at a generated star to acquire a candidate.
+- Enter or gamepad south confirms; X/Backspace or gamepad east clears the
+  confirmed destination.
+- The HUD identifies the candidate and confirmed destination, projects their
+  markers into view, and places an arrow at the screen edge for offscreen
+  destinations. It shows distance, stellar classifications, multiplicity,
+  discovery and jump-range status, and active input device. Names are not shown
+  for every star.
+- F6 moves the demo to the next generated system to verify the changing
+  directions. This debug relocation is not a jump mechanic.
+- M or gamepad north opens the map.
+
+Target tolerance and hysteresis are constructor options on
+`StarTargetingSystem`. Its public methods are `refresh()`, `update(rotation)`,
+and `getAngle(systemId, rotation)`. `calculateStarDirection()` is also exported
+for rendering integrations.
+
+`NavigationHud({ container, universe, navigation, coordinates, jumpRangeLy })`
+exposes `update(activeDevice, camera, targeting, shipRotation)` and
+`dispose()`. Its exported `projectNavigationMarker(direction, camera, width,
+height)` keeps markers aligned with the camera's active projection and returns
+viewport coordinates plus an offscreen flag.
+
+## Sector map controls
+
+- Drag to rotate; Shift-drag or middle-drag to pan; wheel to zoom.
+- Arrow keys rotate, Shift-arrow keys pan, and `+` / `-` zoom.
+- Right stick rotates and left stick pans. D-pad or comma/period changes the
+  selected system; south confirms, west clears, left-stick click focuses the
+  selected system, and start focuses the current system. Triggers zoom. Y
+  toggles discovered-only, left bumper toggles in-range, and east or Escape
+  closes the map.
+- Click a visible system to set it as destination. The panel can focus the
+  current/selected system, clear the destination, toggle discovered/range
+  filters, filter stellar classifications, and show/hide the optional
+  jump-range sphere.
+
+Opening the map switches to a separate named input context and releases mouse
+pointer lock. The fixed-step flight simulation **continues** while the map is
+open; flight controls are neutralized so the ship coasts. Closing the map
+restores the flight context. Input context activation clears stale action edges
+and mouse deltas, preventing stuck flight controls.
+
+## Rendering and public APIs
+
+`NavigableStarfield` accepts a Three.js scene, generated universe, and
+`directionForSystem(fromId, toId)` callback. Call `setCurrentSystem(id)` after a
+system change, `update(cameraPosition)` every render frame, and `dispose()` at
+teardown. This keeps reusable rendering independent of `src/game/`.
+
+The public game-specific classes are `NavigationState`, `StarTargetingSystem`,
+`NavigationHud`, and `SectorMap`; import them directly from
+`src/game/navigation/`. `SectorNavigationDemo` is demo composition under
+`src/demos/`. Engine rendering remains under `src/engine/rendering/`.
+The map canvas and HUD are owned and removed by their demo; the point geometry
+and materials are explicitly disposed.
+
+## Known limitations
+
+- Interstellar jumps, persistence UI, scanning-based discovery, and automatic
+  changes to the current system are not implemented.
+- Discovered systems currently include the starting/current system; map filters
+  are ready for future discovery gameplay.
+- The map is a depth-projected 3D view rather than a volumetric scene, and its
+  range sphere is a projected guide.
+- A visible star point represents the system primary; binary/trinary orbits and
+  per-component star markers are not simulated.
+- Physical controller hardware was not tested; standard Gamepad API actions
+  are covered through the existing input abstraction.

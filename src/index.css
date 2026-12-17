@@ -363,3 +363,260 @@ button:focus-visible {
 .sector-stats {
   right: 20px;
 }
+
+.navigation-hud {
+  position: absolute;
+  z-index: 8;
+  inset: 0;
+  color: #d3faff;
+  pointer-events: none;
+  text-shadow: 0 2px 8px #05070d;
+}
+
+.navigation-hud__reticle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #71f6dc;
+  clip-path: polygon(
+    0 0,
+    40% 0,
+    40% 8%,
+    8% 8%,
+    8% 40%,
+    0 40%,
+    0 0,
+    100% 0,
+    100% 40%,
+    92% 40%,
+    92% 8%,
+    60% 8%,
+    60% 0,
+    100% 0,
+    100% 100%,
+    60% 100%,
+    60% 92%,
+    92% 92%,
+    92% 60%,
+    100% 60%,
+    100% 100%,
+    0 100%,
+    0 60%,
+    8% 60%,
+    8% 92%,
+    40% 92%,
+    40% 100%,
+    0 100%
+  );
+}
+
+.navigation-hud__readout,
+.navigation-hud__device,
+.navigation-hud__hint {
+  position: absolute;
+  padding: 10px 12px;
+  border: 1px solid rgb(52 113 132 / 72%);
+  background: rgb(5 12 20 / 78%);
+  color: #87a9bb;
+  font-size: 10px;
+  line-height: 1.65;
+  letter-spacing: 0.1em;
+  white-space: pre-line;
+}
+
+.navigation-hud__readout {
+  top: 112px;
+  left: 34px;
+  min-width: 250px;
+}
+
+.navigation-hud__device {
+  right: 34px;
+  bottom: 58px;
+}
+
+.navigation-hud__hint {
+  left: 34px;
+  bottom: 58px;
+  font-size: 9px;
+}
+
+.navigation-hud__marker {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+}
+
+.navigation-hud__marker--candidate {
+  border: 1px solid #71f6dc;
+  border-radius: 50%;
+  box-shadow: 0 0 8px #71f6dc;
+}
+
+.navigation-hud__marker--destination {
+  width: 14px;
+  height: 14px;
+  border: 1px solid #ff9879;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.navigation-hud__marker.is-offscreen::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid currentColor;
+  color: inherit;
+  content: '';
+  transform: translate(-50%, -50%) rotate(var(--marker-angle));
+}
+
+.navigation-hud__marker--candidate.is-offscreen {
+  color: #71f6dc;
+}
+
+.navigation-hud__marker--destination.is-offscreen {
+  color: #ff9879;
+}
+
+.navigation-map {
+  position: absolute;
+  z-index: 30;
+  inset: 0;
+  background: rgb(3 7 13 / 96%);
+  color: #d3faff;
+  pointer-events: auto;
+}
+
+.navigation-map__header {
+  position: absolute;
+  z-index: 2;
+  top: 20px;
+  left: 24px;
+  right: 24px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.navigation-map__header h2,
+.navigation-map__header p {
+  margin: 0 0 8px;
+  letter-spacing: 0.14em;
+}
+
+.navigation-map__header p {
+  color: #87a9bb;
+  font-size: 9px;
+}
+
+.navigation-map__header button {
+  pointer-events: auto;
+}
+
+.navigation-map__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  image-rendering: pixelated;
+}
+
+.navigation-map__panel {
+  position: absolute;
+  top: 100px;
+  right: 24px;
+  width: min(300px, calc(100vw - 48px));
+  max-height: calc(100% - 190px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 92%);
+  color: #87a9bb;
+  font-size: 9px;
+  line-height: 1.6;
+  letter-spacing: 0.1em;
+}
+
+.navigation-map__panel h3 {
+  margin: 0 0 8px;
+  color: #71f6dc;
+  font-size: 11px;
+  white-space: pre-line;
+}
+
+.navigation-map__panel p {
+  white-space: pre-line;
+}
+
+.navigation-map__panel label {
+  display: block;
+  margin: 8px 0;
+}
+
+.navigation-map__panel select {
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  margin-top: 5px;
+  background: #080f1c;
+  color: #d3faff;
+  font: inherit;
+}
+
+.navigation-map__panel input {
+  accent-color: #71f6dc;
+}
+
+.navigation-map__buttons {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.navigation-map__buttons button {
+  text-align: left;
+  font-size: 9px;
+}
+
+.navigation-map__help {
+  margin: 14px 0 0;
+  color: #71f6dc;
+}
+
+@media (max-width: 700px) {
+  .navigation-map__panel {
+    top: auto;
+    right: 10px;
+    bottom: 10px;
+    width: 235px;
+    max-height: 55%;
+  }
+
+  .navigation-map__header {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+  }
+
+  .navigation-hud__readout {
+    top: 100px;
+    left: 12px;
+    min-width: 0;
+    max-width: 225px;
+  }
+
+  .navigation-hud__hint {
+    left: 12px;
+    bottom: 48px;
+    max-width: 65vw;
+  }
+}

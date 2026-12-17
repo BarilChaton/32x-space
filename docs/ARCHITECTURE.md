@@ -28,6 +28,7 @@ src/
   game/
     config/         Game-specific tuning and probability configuration
     universe/       Universe, sector, system, star and query data generation
+    navigation/     Star targeting, destination state, navigation HUD and sector map
   main.js           Electron main-process entry point
   main/             Main-process-only helpers, including save storage
   preload.js        Restricted Electron context bridge
@@ -69,6 +70,10 @@ content rather than engine samples.
 - `game/universe/` contains universe, sector, star-system, stellar and query
   generation. It may depend on reusable engine APIs but must not depend on
   Three.js, ECS, Electron, demos or rendering runtime objects.
+- `game/navigation/` owns navigation rules and UI composition for the generated
+  sector. It may use the astronomical coordinate system and reusable rendering
+  APIs; `engine/rendering/` must receive game-specific direction data through
+  callbacks rather than importing game modules.
 - `debug/` contains reusable diagnostics. `demos/` assembles these systems into
   the scenes selected by the existing application interface.
 - `src/main.js` and `src/preload.js` remain the Electron entry points referenced
@@ -152,6 +157,17 @@ library.
 7. Keep demonstrations accessible through the existing renderer interface.
    Keep worker factories and worker entry points together, and verify Vite/Electron
    packaging after changing worker or entry-point paths.
+
+## Sector navigation
+
+The Phase 13 navigation demonstration in `src/demos/` composes
+`NavigationState`, `StarTargetingSystem`, `NavigableStarfield`, and `SectorMap`.
+Stable generated system IDs are the only navigation and save identifiers. The
+starfield renderer
+is reusable and accepts a direction callback; game-specific angular targeting
+and map selection remain under `src/game/navigation/`. See
+[docs/game/NAVIGATION.md](./game/NAVIGATION.md) for action bindings, lifecycle,
+and persistence contracts.
 
 The Forge and Vite entry configuration remains in the repository root. Do not
 move or rename entry files without updating their configured paths and testing

@@ -13,7 +13,7 @@
         <header class="hud-header">
           <div>
             <h1>32X SPACE</h1>
-            <p>ARCADE FLIGHT <span>/</span> PHASE 11</p>
+            <p>ARCADE FLIGHT <span>/</span> PHASE 13</p>
           </div>
           <div class="hud-controls">
             <output id="fps-counter" aria-label="Frames per second"
@@ -31,6 +31,9 @@
             <button id="streaming-button" type="button">STREAMING DEMO</button>
             <button id="astronomical-button" type="button">
               ASTRONOMICAL DEMO
+            </button>
+            <button id="navigation-button" type="button">
+              SECTOR NAV DEMO
             </button>
             <button
               id="sector-button"
@@ -113,6 +116,11 @@
           CLICK TO CAPTURE MOUSE <span>•</span> W/S THRUST/BRAKE
           <span>•</span> E WALK / BOARD <span>•</span> V CAMERA
           <span>•</span> SELECT TRAVEL SCALE <span>•</span> ESC RELEASE
+        </p>
+        <p id="navigation-help" class="hud-footer" hidden>
+          CLICK TO CAPTURE MOUSE <span>•</span> W/S THRUST/BRAKE
+          <span>•</span> A/D ROLL <span>•</span> ENTER TARGET <span>•</span> X
+          CLEAR <span>•</span> M SECTOR MAP <span>•</span> F6 DEBUG RELOCATE
         </p>
         <section id="resource-debug" class="resource-debug" hidden>
           <pre id="resource-stats" aria-live="polite"></pre>

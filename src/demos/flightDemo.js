@@ -41,7 +41,10 @@ export const FLIGHT_BINDINGS = {
   interact: [key('KeyE'), button(2)],
   fire: [],
   scan: [],
-  sectorMap: [],
+  confirmTarget: [key('Enter'), button(0)],
+  clearTarget: [key('Backspace'), key('KeyX'), button(1)],
+  sectorMap: [key('KeyM'), button(3)],
+  debugNextSystem: [key('F6')],
 };
 
 /** Temporary flight scene and input adapter; flight physics itself has no device dependencies. */
@@ -54,6 +57,7 @@ export class FlightDemo {
       mouseSteeringSensitivity = 0.003,
       mouseLookSensitivity = 0.003,
       invertMouseY = false,
+      includeTemporaryStarfield = true,
     } = {},
   ) {
     if (!['virtual', 'direct'].includes(mouseMode))
@@ -118,40 +122,42 @@ export class FlightDemo {
     this.world.addComponent(this.entity, new MeshRendererComponent(ship));
 
     this.environment = new THREE.Group();
-    const random = new SeededRandom('flight-demo-stars');
-    const positions = [];
-    for (let i = 0; i < 1800; i++) {
-      positions.push(
-        random.float(-400, 400),
-        random.float(-400, 400),
-        random.float(-400, 400),
+    if (includeTemporaryStarfield) {
+      const random = new SeededRandom('flight-demo-stars');
+      const positions = [];
+      for (let i = 0; i < 1800; i++) {
+        positions.push(
+          random.float(-400, 400),
+          random.float(-400, 400),
+          random.float(-400, 400),
+        );
+      }
+      const stars = new THREE.BufferGeometry();
+      stars.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(positions, 3),
       );
-    }
-    const stars = new THREE.BufferGeometry();
-    stars.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(positions, 3),
-    );
-    this.environment.add(
-      new THREE.Points(
-        stars,
-        new THREE.PointsMaterial({
-          color: 0xb9e8ff,
-          size: 1.1,
-          sizeAttenuation: false,
-        }),
-      ),
-    );
-    const markerGeometry = new THREE.OctahedronGeometry(2);
-    const markerMaterial = new THREE.MeshStandardMaterial({
-      color: 0xefbd65,
-      flatShading: true,
-    });
-    for (let x = -2; x <= 2; x++) {
-      for (let z = 1; z <= 6; z++) {
-        const marker = new THREE.Mesh(markerGeometry, markerMaterial);
-        marker.position.set(x * 35, -8, -z * 50);
-        this.environment.add(marker);
+      this.environment.add(
+        new THREE.Points(
+          stars,
+          new THREE.PointsMaterial({
+            color: 0xb9e8ff,
+            size: 1.1,
+            sizeAttenuation: false,
+          }),
+        ),
+      );
+      const markerGeometry = new THREE.OctahedronGeometry(2);
+      const markerMaterial = new THREE.MeshStandardMaterial({
+        color: 0xefbd65,
+        flatShading: true,
+      });
+      for (let x = -2; x <= 2; x++) {
+        for (let z = 1; z <= 6; z++) {
+          const marker = new THREE.Mesh(markerGeometry, markerMaterial);
+          marker.position.set(x * 35, -8, -z * 50);
+          this.environment.add(marker);
+        }
       }
     }
     this.environment.add(new THREE.HemisphereLight(0xc9f5ff, 0x172036, 1));
@@ -195,6 +201,17 @@ export class FlightDemo {
     }
     if (!flight) return;
     const controls = flight.controls;
+    if (input.activeContext === 'demo.sector-map') {
+      Object.assign(controls, {
+        pitch: 0,
+        yaw: 0,
+        roll: 0,
+        thrust: 0,
+        brake: 0,
+        boost: false,
+      });
+      return;
+    }
     if (!this.enabled) {
       Object.assign(controls, {
         pitch: 0,

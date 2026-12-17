@@ -10,6 +10,7 @@ import { StreamingDemo } from './demos/streamingDemo.js';
 import { EnvironmentDemo } from './demos/environmentDemo.js';
 import { AstronomicalDemo } from './demos/astronomicalDemo.js';
 import { SectorDemo } from './demos/sectorDemo.js';
+import { SectorNavigationDemo } from './demos/sectorNavigationDemo.js';
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
@@ -28,6 +29,7 @@ const resourceButton = document.querySelector('#resource-button');
 const streamingButton = document.querySelector('#streaming-button');
 const astronomicalButton = document.querySelector('#astronomical-button');
 const sectorButton = document.querySelector('#sector-button');
+const navigationButton = document.querySelector('#navigation-button');
 const sectorPanel = document.querySelector('#sector-demo');
 const resourceDebug = document.querySelector('#resource-debug');
 const streamingDebug = document.querySelector('#streaming-debug');
@@ -53,6 +55,7 @@ const astronomicalManualRebase = document.querySelector(
   '#astronomical-manual-rebase',
 );
 const astronomicalHelp = document.querySelector('#astronomical-help');
+const navigationHelp = document.querySelector('#navigation-help');
 const resourceDynamicToggle = document.querySelector(
   '#resource-dynamic-toggle',
 );
@@ -186,6 +189,7 @@ if (
   !(resourceButton instanceof HTMLButtonElement) ||
   !(streamingButton instanceof HTMLButtonElement) ||
   !(astronomicalButton instanceof HTMLButtonElement) ||
+  !(navigationButton instanceof HTMLButtonElement) ||
   !(resourceDebug instanceof HTMLElement) ||
   !(streamingDebug instanceof HTMLElement) ||
   !(environmentDebug instanceof HTMLElement) ||
@@ -205,6 +209,7 @@ if (
   !(astronomicalAutoRebase instanceof HTMLButtonElement) ||
   !(astronomicalManualRebase instanceof HTMLButtonElement) ||
   !(astronomicalHelp instanceof HTMLElement) ||
+  !(navigationHelp instanceof HTMLElement) ||
   !(resourceDynamicToggle instanceof HTMLButtonElement) ||
   !(characterHud instanceof HTMLElement) ||
   !(integratedHud instanceof HTMLElement) ||
@@ -244,6 +249,7 @@ let environmentDemo;
 let resourceDemo;
 let streamingDemo;
 let astronomicalDemo;
+let navigationDemo;
 let resourceReturnMode = 'flight';
 let disposed = false;
 const toggleAstronomical = async () => {
@@ -676,6 +682,7 @@ const toggleEnvironment = async () => {
 const captureMouse = () => {
   if (
     (flightDemo ||
+      navigationDemo ||
       characterDemo ||
       integratedDemo ||
       streamingDemo ||
@@ -691,6 +698,62 @@ const captureMouse = () => {
 };
 let proceduralDemo;
 let sectorDemo;
+const toggleNavigation = () => {
+  const otherButtons = [
+    demoButton,
+    characterButton,
+    integratedButton,
+    environmentButton,
+    resourceButton,
+    streamingButton,
+    astronomicalButton,
+    sectorButton,
+    proceduralButton,
+  ];
+  if (navigationDemo) {
+    navigationDemo.dispose();
+    navigationDemo = null;
+    flightDemo = new FlightDemo(engine, flightStatus);
+    flightHud.hidden = false;
+    flightHelp.hidden = false;
+    navigationHelp.hidden = true;
+    navigationButton.textContent = 'SECTOR NAV DEMO';
+    for (const button of otherButtons) button.disabled = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    return;
+  }
+  if (
+    characterDemo ||
+    integratedDemo ||
+    environmentDemo ||
+    resourceDemo ||
+    streamingDemo ||
+    astronomicalDemo ||
+    cubeDemo ||
+    !sectorPanel.hidden ||
+    !proceduralPanel.hidden
+  ) {
+    return;
+  }
+  flightDemo?.dispose();
+  flightDemo = null;
+  navigationButton.disabled = true;
+  try {
+    navigationDemo = new SectorNavigationDemo(engine);
+    flightHud.hidden = true;
+    flightHelp.hidden = true;
+    navigationHelp.hidden = false;
+    navigationButton.textContent = 'EXIT NAV DEMO';
+    for (const button of otherButtons) button.disabled = true;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  } catch (error) {
+    console.error('Unable to start the sector navigation demo:', error);
+    flightDemo = new FlightDemo(engine, flightStatus);
+    navigationButton.textContent = 'SECTOR NAV DEMO ERROR';
+  } finally {
+    navigationButton.disabled = false;
+  }
+};
 const openSector = () => {
   sectorPanel.hidden = false;
   if (!sectorDemo) {
@@ -777,7 +840,8 @@ const handleKeyDown = (event) => {
   if (
     event.code === 'KeyF' &&
     !event.repeat &&
-    !(event.target instanceof HTMLInputElement)
+    !(event.target instanceof HTMLInputElement) &&
+    !navigationDemo?.mapOpen
   ) {
     event.preventDefault();
     toggleFullscreen();
@@ -793,6 +857,7 @@ const dispose = () => {
   resourceButton.removeEventListener('click', toggleResourceDemo);
   streamingButton.removeEventListener('click', toggleStreamingDemo);
   astronomicalButton.removeEventListener('click', toggleAstronomical);
+  navigationButton.removeEventListener('click', toggleNavigation);
   sectorButton.removeEventListener('click', toggleSector);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
@@ -806,6 +871,7 @@ const dispose = () => {
   resourceDemo?.dispose();
   streamingDemo?.dispose();
   astronomicalDemo?.dispose();
+  navigationDemo?.dispose();
   sectorDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
@@ -819,6 +885,7 @@ environmentButton.addEventListener('click', toggleEnvironment);
 resourceButton.addEventListener('click', toggleResourceDemo);
 streamingButton.addEventListener('click', toggleStreamingDemo);
 astronomicalButton.addEventListener('click', toggleAstronomical);
+navigationButton.addEventListener('click', toggleNavigation);
 sectorButton.addEventListener('click', toggleSector);
 document.querySelector('#sector-close').addEventListener('click', closeSector);
 document

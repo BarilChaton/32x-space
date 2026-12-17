@@ -107,6 +107,13 @@ of the Sega 32X era.
   Demonstrations may compose engine systems but engine modules must never
   import demonstrations or game modules.
 - Put future game rules, content, and gameplay-specific systems in `src/game/`.
+- Keep star targeting, navigation state, navigation HUD, and sector-map
+  systems in `src/game/navigation/`; keep demo composition in `src/demos/` and reusable starfield rendering in
+  `src/engine/rendering/`, passing generated-system directions through a
+  callback instead of importing game modules into the engine.
+- Navigation and discovery persistence must use stable generated star-system
+  identifiers in the existing save `gameState`; never persist runtime entity
+  IDs or Three.js render objects.
 - Store engine technical guides in `docs/engine/`, game design documentation in
   `docs/game/`, and repository architecture in `docs/ARCHITECTURE.md`.
 - Keep Electron entry points (`src/main.js`, `src/preload.js`) and the renderer

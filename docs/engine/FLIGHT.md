@@ -19,8 +19,10 @@ Bindings can include `direction: 1` or `-1` to select an axis half, and
 select the strongest value. `getAction(name)` exposes `value`, `held`,
 `pressed`, and `released`; edges last one fixed step. `activeDevice` reports
 `keyboard/mouse` or `gamepad`. Button indices follow the standard Gamepad API,
-including D-pad indices 12-15. Cruise, fire, scan and sector map are reserved
-empty actions in the original flight demo.
+including D-pad indices 12-15. Cruise, fire and scan remain reserved actions in the original flight demo.
+Flight bindings also include target-confirm, destination-clear, sector-map and
+debug-relocation actions; the **SECTOR NAV DEMO** consumes them and owns its
+separate map input context. See [NAVIGATION.md](../game/NAVIGATION.md).
 
 Pass `gamepad: { deadzone, sensitivity, curve, invertY, getGamepads }` and
 `mouseSensitivity` to `InputManager` to configure the device layer. Defaults

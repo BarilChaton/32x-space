@@ -1,0 +1,175 @@
+import * as THREE from 'three';
+import { calculateStarDirection } from './starTargetingSystem.js';
+
+/** Presents navigation state without advancing simulation or generating content. */
+export class NavigationHud {
+  constructor({ container, universe, navigation, coordinates, jumpRangeLy }) {
+    if (!container || !universe || !navigation || !coordinates) {
+      throw new TypeError('NavigationHud requires navigation display data.');
+    }
+    this.universe = universe;
+    this.navigation = navigation;
+    this.coordinates = coordinates;
+    this.jumpRangeLy = jumpRangeLy;
+    this.root = document.createElement('section');
+    this.root.className = 'navigation-hud';
+    this.root.innerHTML = `
+      <div class="navigation-hud__reticle" aria-hidden="true"></div>
+      <div class="navigation-hud__markers" aria-hidden="true">
+        <span class="navigation-hud__marker navigation-hud__marker--candidate" data-marker="candidate"></span>
+        <span class="navigation-hud__marker navigation-hud__marker--destination" data-marker="destination"></span>
+      </div>
+      <output class="navigation-hud__readout" aria-live="polite"></output>
+      <output class="navigation-hud__device"></output>
+      <output class="navigation-hud__hint">ENTER CONFIRM / X CLEAR / M SECTOR MAP / F6 DEBUG RELOCATE</output>
+    `;
+    this.readout = this.root.querySelector('.navigation-hud__readout');
+    this.device = this.root.querySelector('.navigation-hud__device');
+    this.candidateMarker = this.root.querySelector('[data-marker="candidate"]');
+    this.destinationMarker = this.root.querySelector(
+      '[data-marker="destination"]',
+    );
+    container.append(this.root);
+  }
+
+  update(activeDevice, camera, targeting, shipRotation) {
+    const destination = this.navigation.destination;
+    const candidate = this.navigation.candidate;
+    const target = candidate ?? destination;
+    const distance = target ? this.navigation.distanceTo(target.id) : null;
+    const stars = target?.stars ?? [];
+    const classification = stars.length
+      ? [
+          ...new Set(
+            stars.map(
+              (star) => star.spectralClassification ?? star.evolutionaryState,
+            ),
+          ),
+        ].join('/')
+      : '--';
+    const discovered =
+      target && this.navigation.isDiscovered(target.id)
+        ? 'DISCOVERED'
+        : 'UNDISCOVERED';
+    const range =
+      target && this.navigation.isWithinJumpRange(target.id, this.jumpRangeLy)
+        ? 'IN JUMP RANGE'
+        : 'OUTSIDE JUMP RANGE';
+    const candidateAngle = candidate
+      ? `${THREE.MathUtils.radToDeg(
+          targeting.getAngle(candidate.id, shipRotation),
+        ).toFixed(1)} DEG`
+      : 'ALIGN RETICLE TO NAVIGABLE STAR';
+    const destinationReadout =
+      destination && destination.id !== candidate?.id
+        ? `\nDESTINATION ${destination.name} / ${this.navigation.distanceTo(destination.id).toFixed(2)} LY / ${this.navigation.isWithinJumpRange(destination.id, this.jumpRangeLy) ? 'IN RANGE' : 'OUT OF RANGE'}`
+        : '';
+    this.readout.textContent = target
+      ? `${candidate ? 'CANDIDATE' : 'DESTINATION'} ${target.name} / ${distance.toFixed(2)} LY\n${classification} / ${stars.length} STAR${stars.length === 1 ? '' : 'S'}\n${discovered} / ${range}\n${candidate ? `ALIGNMENT ${candidateAngle}` : 'NO CANDIDATE'}${destinationReadout}`
+      : 'NO DESTINATION SELECTED\nAIM AT A STAR TO INSPECT';
+    this.device.textContent = `INPUT ${activeDevice.toUpperCase()}`;
+    this.positionMarker(this.candidateMarker, candidate, camera);
+    this.positionMarker(this.destinationMarker, destination, camera);
+  }
+
+  positionMarker(marker, system, camera) {
+    if (!system) {
+      marker.hidden = true;
+      return;
+    }
+    const direction = calculateStarDirection(
+      this.coordinates,
+      this.universe,
+      this.navigation.currentSystemId,
+      system.id,
+    );
+    const projection = projectNavigationMarker(
+      direction,
+      camera,
+      this.root.clientWidth,
+      this.root.clientHeight,
+    );
+    marker.hidden = false;
+    marker.style.left = `${projection.x}px`;
+    marker.style.top = `${projection.y}px`;
+    marker.classList.toggle('is-offscreen', !projection.onScreen);
+    marker.style.setProperty('--marker-angle', `${projection.angle}rad`);
+  }
+
+  dispose() {
+    this.root.remove();
+  }
+}
+
+/** Projects the same world direction into the active viewport and camera FOV. */
+export function projectNavigationMarker(
+  direction,
+  camera,
+  width,
+  height,
+  { horizontalPadding = 26, verticalPadding = 80 } = {},
+) {
+  if (
+    !direction?.isVector3 ||
+    !camera?.isCamera ||
+    !Number.isFinite(width) ||
+    width <= 0 ||
+    !Number.isFinite(height) ||
+    height <= 0
+  ) {
+    throw new TypeError(
+      'Navigation marker projection requires a camera and viewport.',
+    );
+  }
+  camera.updateMatrixWorld(true);
+  const cameraRotation = camera.getWorldQuaternion(new THREE.Quaternion());
+  const cameraDirection = direction
+    .clone()
+    .applyQuaternion(cameraRotation.invert());
+  const projected = camera
+    .getWorldPosition(new THREE.Vector3())
+    .add(direction.clone().multiplyScalar(100))
+    .project(camera);
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
+  const onScreen =
+    cameraDirection.z < 0 &&
+    projected.z >= -1 &&
+    projected.z <= 1 &&
+    Math.abs(projected.x) < 0.92 &&
+    Math.abs(projected.y) < 0.92;
+  let x;
+  let y;
+  if (onScreen) {
+    x = (projected.x + 1) * halfWidth;
+    y = (1 - projected.y) * halfHeight;
+  } else {
+    const behind = cameraDirection.z >= 0;
+    const depth = Math.max(0.001, Math.abs(cameraDirection.z));
+    let directionX =
+      ((behind ? -1 : 1) *
+        cameraDirection.x *
+        camera.projectionMatrix.elements[0]) /
+      depth;
+    let directionY =
+      ((behind ? 1 : -1) *
+        cameraDirection.y *
+        camera.projectionMatrix.elements[5]) /
+      depth;
+    if (Math.hypot(directionX, directionY) < 0.001) directionY = -1;
+    const edgeScale = Math.min(
+      Math.max(1, halfWidth - horizontalPadding) /
+        Math.max(Math.abs(directionX), 0.001),
+      Math.max(1, halfHeight - verticalPadding) /
+        Math.max(Math.abs(directionY), 0.001),
+    );
+    x = halfWidth + directionX * edgeScale;
+    y = halfHeight + directionY * edgeScale;
+  }
+  return {
+    x,
+    y,
+    onScreen,
+    angle: Math.atan2(y - halfHeight, x - halfWidth),
+  };
+}
