@@ -35,10 +35,12 @@ import { AstronomicalFlightSyncSystem } from '../src/game/travel/astronomicalFli
 import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { RetroTravelEffects } from '../src/demos/retroTravelEffects.js';
 import { SectorNavigationDemo } from '../src/demos/sectorNavigationDemo.js';
+import { InterstellarSystemEnvironment } from '../src/demos/interstellarSystemEnvironment.js';
 
 function createCruiseFixture({
   world = new World(),
   destination = new SegmentedPosition([0, 0, -100]),
+  safetyBodies = [],
   config = {},
   floatingOrigin = null,
   coordinates = new AstronomicalCoordinateSystem(),
@@ -71,6 +73,7 @@ function createCruiseFixture({
       coordinates,
       getControlledEntity: () => entity,
       getDestination: (id) => (id === body.id ? body : null),
+      getSafetyBodies: () => safetyBodies,
       config: {
         chargingSeconds: 1,
         acceleration: 10,
@@ -318,6 +321,141 @@ test('cruise clamps swept travel at celestial safety boundaries and recovers fro
   ).position;
   assert.ok(shipPosition.distanceTo(overlapping.body.position) >= 10 - 1e-8);
   overlapping.world.dispose();
+});
+
+test('cruise sweeps against untargeted intermediate celestial bodies', () => {
+  for (const id of [
+    'intermediate-star',
+    'untargeted-planet',
+    'untargeted-moon',
+  ]) {
+    const obstacle = {
+      id,
+      frameId: 'stellar',
+      position: new SegmentedPosition([0, 0, -20]),
+      nextPosition: new SegmentedPosition([0, 0, -20]),
+      radiusMetres: 5,
+    };
+    const fixture = createCruiseFixture({
+      destination: new SegmentedPosition([0, 0, -1_000]),
+      safetyBodies: [obstacle],
+      config: {
+        chargingSeconds: 0,
+        acceleration: 100,
+        deceleration: 100,
+        maximumSpeed: 100,
+        terrainClearanceMetres: 2,
+        atmosphereClearanceMetres: 3,
+      },
+    });
+    fixture.cruise.engage(fixture.entity, {
+      destinationId: fixture.body.id,
+    });
+    fixture.world.fixedUpdate(0);
+    fixture.world.fixedUpdate(1);
+    const position = fixture.world.getComponent(
+      fixture.entity,
+      AstronomicalPositionComponent,
+    ).position;
+    assert.ok(position.distanceTo(obstacle.position) >= 15 - 1e-8, id);
+    assert.equal(
+      fixture.world.getComponent(fixture.entity, PropulsionStateComponent)
+        .state,
+      PROPULSION_STATES.CRUISE_DECELERATION,
+      id,
+    );
+    fixture.world.dispose();
+  }
+});
+
+test('cruise sweeps moving moons across the ship path during a fixed step', () => {
+  const moon = {
+    id: 'moving-moon',
+    frameId: 'stellar',
+    position: new SegmentedPosition([20, 0, -20]),
+    nextPosition: new SegmentedPosition([-20, 0, -20]),
+    radiusMetres: 5,
+  };
+  const fixture = createCruiseFixture({
+    destination: new SegmentedPosition([0, 0, -1_000]),
+    safetyBodies: [moon],
+    config: {
+      chargingSeconds: 0,
+      acceleration: 100,
+      deceleration: 100,
+      maximumSpeed: 100,
+    },
+  });
+  fixture.cruise.engage(fixture.entity, {
+    destinationId: fixture.body.id,
+  });
+  fixture.world.fixedUpdate(0);
+  fixture.world.fixedUpdate(1);
+  const position = fixture.world.getComponent(
+    fixture.entity,
+    AstronomicalPositionComponent,
+  ).position;
+  assert.ok(position.toVector3().z > -20);
+  assert.equal(
+    fixture.world.getComponent(fixture.entity, PropulsionStateComponent).state,
+    PROPULSION_STATES.CRUISE_DECELERATION,
+  );
+  fixture.world.dispose();
+});
+
+test('system safety bodies include untargeted stars, planets and moving moons', () => {
+  const orbit = (semiMajorAxisAu, periodSeconds) => ({
+    semiMajorAxisAu,
+    eccentricity: 0,
+    inclinationRad: 0,
+    ascendingNodeRad: 0,
+    argumentOfPeriapsisRad: 0,
+    meanAnomalyAtEpochRad: 0,
+    periodSeconds,
+  });
+  const scene = new THREE.Scene();
+  const environment = new InterstellarSystemEnvironment({
+    scene,
+    coordinates: new AstronomicalCoordinateSystem(),
+    solarSystem: {
+      systemId: 'safety-test',
+      stars: [{ id: 'star', radiusSolar: 0.001 }],
+      planets: [
+        {
+          id: 'planet',
+          radiusKm: 6_000,
+          orbit: orbit(0.1, 100_000),
+        },
+      ],
+      moons: [
+        {
+          id: 'moon',
+          radiusKm: 500,
+          parentPlanetId: 'planet',
+          orbit: orbit(0.001, 100),
+        },
+      ],
+      rings: [],
+      asteroidBelts: [],
+    },
+  });
+  const bodies = environment.safetyBodies(0, 25);
+  assert.deepEqual(
+    bodies.map((body) => body.id),
+    ['star', 'planet', 'moon'],
+  );
+  assert.equal(
+    bodies.find((body) => body.id === 'planet').radiusMetres,
+    6_000_000,
+  );
+  assert.ok(
+    bodies
+      .find((body) => body.id === 'moon')
+      .nextPosition.distanceTo(
+        bodies.find((body) => body.id === 'moon').position,
+      ) > 0,
+  );
+  environment.dispose();
 });
 
 test('cruise authoritative movement remains stable through floating-origin rebasing', () => {

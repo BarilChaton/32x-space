@@ -197,6 +197,39 @@ export class InterstellarSystemEnvironment {
       simulationTimeSeconds,
     ).get(id);
     if (!positionAu) return null;
+    return this.createDestination(body, positionAu);
+  }
+
+  /** Returns swept positions for every star, planet and moon in this system. */
+  safetyBodies(startTimeSeconds, endTimeSeconds) {
+    const startPositions = calculateSolarSystemPositions(
+      this.solarSystem,
+      startTimeSeconds,
+    );
+    const endPositions = calculateSolarSystemPositions(
+      this.solarSystem,
+      endTimeSeconds,
+    );
+    return [...this.bodies.values()].map((body) => {
+      const start = startPositions.get(body.id);
+      const end = endPositions.get(body.id);
+      if (!start || !end) {
+        throw new RangeError(
+          `Missing safety position for celestial body: ${body.id}`,
+        );
+      }
+      return {
+        ...this.createDestination(body, start),
+        nextPosition: SegmentedPosition.from(
+          end,
+          DISTANCE_UNITS.ASTRONOMICAL_UNITS,
+          { segmentSize: this.coordinates.segmentSize },
+        ),
+      };
+    });
+  }
+
+  createDestination(body, positionAu) {
     return {
       id: body.id,
       name: body.name ?? body.id,

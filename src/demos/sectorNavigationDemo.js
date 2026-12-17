@@ -214,6 +214,7 @@ export class SectorNavigationDemo {
       new CruiseDriveSystem({
         coordinates: engine.coordinates,
         getDestination: (id) => this.getCruiseDestination(id),
+        getSafetyBodies: (delta) => this.getCruiseSafetyBodies(delta),
         getControlledEntity: () => this.flight.entity,
         config: {
           acceleration: 500_000_000,
@@ -453,6 +454,14 @@ export class SectorNavigationDemo {
       id,
       this.currentPresentation.elapsed,
     );
+  }
+
+  getCruiseSafetyBodies(delta) {
+    const presentation = this.currentPresentation;
+    if (!presentation) return [];
+    const currentTime = presentation.elapsed;
+    const nextTime = currentTime + delta * this.simulationRate;
+    return presentation.presentation.safetyBodies(currentTime, nextTime);
   }
 
   updateLocalTargeting() {

@@ -83,16 +83,28 @@ frame before distance, arrival-safety, and ETA calculations.
 
 The drive accelerates to its configured maximum, estimates braking distance
 from current speed, and automatically enters deceleration before the safety
-boundary. Each fixed-step movement is swept against the destination's current
-safety sphere and clamped at its edge, including a small outward recovery if a
-moving body has entered that sphere. This prevents a large fixed-step distance
-from tunnelling through the selected body. Steering remains available but is
-limited to the configured cruise steering rate.
+boundary. Each fixed-step movement is swept against all stars, planets and moons
+in the current system, not just the selected destination. The sweep uses each
+body's authoritative start/end orbital positions, so moving planets and moons
+cannot be tunnelled through at high cruise speed. A selected destination retains
+its arrival behavior; an intervening or untargeted body clamps movement at its
+safety boundary and begins cruise disengagement.
+
+Safety boundaries use the body's authoritative physical radius plus
+`arrivalSafetyDistance`, `terrainClearanceMetres`, and
+`atmosphereClearanceMetres`. The latter two default to zero and can provide
+additional clearance for future surface relief and atmospheres without
+exaggerating celestial radii. Steering remains available but is limited to the
+configured cruise steering rate.
 
 Core `CruiseDriveSystem` tuning defaults are charging 1.5 seconds,
 acceleration 25,000 m/s², deceleration 40,000 m/s², maximum speed 250,000 m/s,
 minimum engagement distance 50,000 m, arrival safety distance 20,000 m, and
-cooldown 3 seconds. The integrated demo overrides these values with
+terrain/atmosphere clearances of 0 m and cooldown 3 seconds. Integrations that
+need system-wide protection provide `getSafetyBodies(deltaSeconds)`, returning
+each body's stable ID, frame, start and end `SegmentedPosition`, and physical
+`radiusMetres`. The integrated demo supplies all stars, planets and moons from
+the current solar-system presentation. The demo overrides core tuning values with
 gameplay-scaled travel speeds. `metresPerLocalUnit` must match the renderer's
 local scale and is `1` for the integrated metre-scale travel renderer.
 

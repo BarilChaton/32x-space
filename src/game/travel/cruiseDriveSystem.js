@@ -19,6 +19,8 @@ const DEFAULT_CONFIG = Object.freeze({
   maximumSpeed: 250_000,
   minimumEngagementDistance: 50_000,
   arrivalSafetyDistance: 20_000,
+  terrainClearanceMetres: 0,
+  atmosphereClearanceMetres: 0,
   cooldownSeconds: 3,
   steeringDegreesPerSecond: 8,
   metresPerLocalUnit: 1,
@@ -29,6 +31,7 @@ export class CruiseDriveSystem {
   constructor({
     coordinates,
     getDestination,
+    getSafetyBodies = () => [],
     getControlledEntity = () => null,
     config = {},
   } = {}) {
@@ -40,6 +43,7 @@ export class CruiseDriveSystem {
     this.config = validateConfig({ ...DEFAULT_CONFIG, ...config });
     this.coordinates = coordinates;
     this.getDestination = getDestination;
+    this.getSafetyBodies = getSafetyBodies;
     this.getControlledEntity = getControlledEntity;
     this.elapsed = new Map();
   }
@@ -252,6 +256,7 @@ export class CruiseDriveSystem {
       this.disengage(entity, 'DESTINATION LOST; DRIVE DISENGAGED');
       return;
     }
+    const safetyBodies = this.resolveSafetyBodies(delta, positionComponent);
     let targetOffset = null;
     let safeDistance = 0;
     if (target) {
@@ -260,8 +265,7 @@ export class CruiseDriveSystem {
         positionComponent.frameId,
       ).relativeTo(positionComponent.position);
       safeDistance =
-        Math.max(0, target.radiusMetres ?? 0) +
-        this.config.arrivalSafetyDistance;
+        Math.max(0, target.radiusMetres ?? 0) + this.getAdditionalClearance();
       if (targetOffset.length() <= safeDistance) {
         this.pushOutsideSafetyBoundary(entity, targetOffset, safeDistance);
         this.finishArrival(entity);
@@ -301,6 +305,23 @@ export class CruiseDriveSystem {
           ? PROPULSION_STATES.CRUISE_ACCELERATION
           : PROPULSION_STATES.CRUISE_TRAVEL;
     }
+    const forward = FORWARD.clone()
+      .applyQuaternion(transform.rotation)
+      .normalize();
+    const approachingBody = safetyBodies.find(
+      (body) =>
+        body.id !== targetState?.destinationId &&
+        this.isWithinBrakingDistance(
+          body,
+          positionComponent.position,
+          forward,
+          drive.cruiseSpeed,
+          delta,
+        ),
+    );
+    if (approachingBody && !targetState?.cancelling) {
+      this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+    }
     const previousSpeed = drive.cruiseSpeed;
     const acceleration =
       drive.state === PROPULSION_STATES.CRUISE_DECELERATION
@@ -312,19 +333,44 @@ export class CruiseDriveSystem {
       this.config.maximumSpeed,
     );
     flight.speed = drive.cruiseSpeed;
-    const forward = FORWARD.clone()
-      .applyQuaternion(transform.rotation)
-      .normalize();
     if (targetState?.cancelling && drive.cruiseSpeed === 0) {
       this.finishDisengage(entity);
       return;
     }
     const distance = ((previousSpeed + drive.cruiseSpeed) / 2) * delta;
-    const boundedDistance = targetOffset
+    let boundedDistance = targetOffset
       ? safeTravelDistance(targetOffset, forward, distance, safeDistance)
       : distance;
+    let hitSafetyBoundary = false;
+    let hitDestinationBoundary = false;
+    for (const body of safetyBodies) {
+      const relativeStart = body.position.relativeTo(
+        positionComponent.position,
+      );
+      const bodyDisplacement = body.nextPosition.relativeTo(body.position);
+      const relativeMovement = bodyDisplacement.addScaledVector(
+        forward,
+        -boundedDistance,
+      );
+      const entryFraction = segmentSphereEntryFraction(
+        relativeStart,
+        relativeMovement,
+        body.radiusMetres + this.getAdditionalClearance(),
+      );
+      if (entryFraction === null) continue;
+      boundedDistance *= entryFraction;
+      hitSafetyBoundary = true;
+      hitDestinationBoundary = body.id === targetState?.destinationId;
+      break;
+    }
     if (boundedDistance <= 0) {
-      this.finishArrival(entity);
+      if (hitDestinationBoundary) {
+        this.finishArrival(entity);
+      } else if (hitSafetyBoundary) {
+        this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+      } else {
+        this.finishArrival(entity);
+      }
       return;
     }
     const displacement = forward.multiplyScalar(boundedDistance);
@@ -334,6 +380,10 @@ export class CruiseDriveSystem {
       1 / this.config.metresPerLocalUnit,
     );
     drive.travelledMetres += boundedDistance;
+    if (hitSafetyBoundary) {
+      if (hitDestinationBoundary) this.finishArrival(entity);
+      else this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+    }
     if (target && targetState.startingDistance > 0) {
       drive.progress = THREE.MathUtils.clamp(
         1 -
@@ -400,7 +450,7 @@ export class CruiseDriveSystem {
         this.destinationPosition(target, this.getPosition(entity).frameId),
       ) -
         (target.radiusMetres ?? 0) -
-        this.config.arrivalSafetyDistance,
+        this.getAdditionalClearance(),
     );
     const speed = Math.max(0, drive.cruiseSpeed);
     const acceleration = this.config.acceleration;
@@ -454,6 +504,64 @@ export class CruiseDriveSystem {
       );
     }
     return destination.position;
+  }
+
+  resolveSafetyBodies(delta, positionComponent) {
+    const bodies = this.getSafetyBodies(delta);
+    if (!Array.isArray(bodies)) {
+      throw new TypeError('Cruise safety-body provider must return an array.');
+    }
+    return bodies.map((body) => {
+      if (
+        !body?.id ||
+        !(body.position instanceof SegmentedPosition) ||
+        !(body.nextPosition instanceof SegmentedPosition) ||
+        !Number.isFinite(body.radiusMetres) ||
+        body.radiusMetres < 0
+      ) {
+        throw new TypeError(
+          'Cruise safety bodies require an ID, swept positions and radius.',
+        );
+      }
+      return {
+        id: body.id,
+        radiusMetres: body.radiusMetres,
+        position: this.destinationPosition(
+          { ...body, position: body.position },
+          positionComponent.frameId,
+        ),
+        nextPosition: this.destinationPosition(
+          { ...body, position: body.nextPosition },
+          positionComponent.frameId,
+        ),
+      };
+    });
+  }
+
+  isWithinBrakingDistance(body, shipPosition, forward, speed, delta) {
+    if (speed <= 0 || delta <= 0) return false;
+    const bodyVelocity = body.nextPosition
+      .relativeTo(body.position)
+      .multiplyScalar(1 / delta);
+    const relativePosition = body.position.relativeTo(shipPosition);
+    const relativeVelocity = bodyVelocity.addScaledVector(forward, -speed);
+    const contactTime = timeToSphereEntry(
+      relativePosition,
+      relativeVelocity,
+      body.radiusMetres + this.getAdditionalClearance(),
+    );
+    return (
+      contactTime !== null &&
+      contactTime <= speed / this.config.deceleration + delta
+    );
+  }
+
+  getAdditionalClearance() {
+    return (
+      this.config.arrivalSafetyDistance +
+      this.config.terrainClearanceMetres +
+      this.config.atmosphereClearanceMetres
+    );
   }
 
   getDrive(entity) {
@@ -524,6 +632,31 @@ function safeTravelDistance(targetOffset, forward, distance, safeDistance) {
   const entryDistance =
     projection - Math.sqrt(radiusSquared - perpendicularSquared);
   return Math.min(distance, Math.max(0, entryDistance));
+}
+
+function segmentSphereEntryFraction(start, movement, radius) {
+  const radiusSquared = radius ** 2;
+  const c = start.lengthSq() - radiusSquared;
+  if (c <= 0) return 0;
+  const a = movement.lengthSq();
+  if (a === 0) return null;
+  const b = 2 * start.dot(movement);
+  const discriminant = b ** 2 - 4 * a * c;
+  if (discriminant < 0) return null;
+  const fraction = (-b - Math.sqrt(discriminant)) / (2 * a);
+  return fraction >= 0 && fraction <= 1 ? fraction : null;
+}
+
+function timeToSphereEntry(position, velocity, radius) {
+  const c = position.lengthSq() - radius ** 2;
+  if (c <= 0) return 0;
+  const a = velocity.lengthSq();
+  if (a === 0) return null;
+  const b = 2 * position.dot(velocity);
+  const discriminant = b ** 2 - 4 * a * c;
+  if (discriminant < 0) return null;
+  const time = (-b - Math.sqrt(discriminant)) / (2 * a);
+  return time >= 0 ? time : null;
 }
 
 function validateConfig(config) {
