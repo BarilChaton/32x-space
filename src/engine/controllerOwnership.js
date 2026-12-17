@@ -23,11 +23,17 @@ export class PilotSeatComponent {
     position = new THREE.Vector3(0, 0.8, -1),
     rotation = new THREE.Quaternion(),
     context = 'flight',
+    exitPositions = [
+      new THREE.Vector3(3, -0.25, 0),
+      new THREE.Vector3(-3, -0.25, 0),
+      new THREE.Vector3(0, -0.25, 3),
+    ],
   } = {}) {
     this.position = position.clone();
     this.rotation = rotation.clone();
     this.context = context;
     this.occupant = null;
+    this.exitPositions = exitPositions.map((offset) => offset.clone());
   }
 }
 
@@ -85,7 +91,10 @@ export class ControllerOwnership {
   }
 
   /** Leaves a seat, retaining world pose; optionally remains in a moving interior frame. */
-  exitVehicle(character, { frame = null } = {}) {
+  exitVehicle(
+    character,
+    { frame = null, position = null, isSafePosition = () => true } = {},
+  ) {
     const controller = this.require(character, PlayerControllerComponent);
     if (
       this.character !== character ||
@@ -104,14 +113,60 @@ export class ControllerOwnership {
       ownTarget.owner !== null
     )
       throw new Error('Inconsistent pilot ownership.');
-    if (frame === null) this.frames.detach(character);
-    else this.frames.attach(character, frame);
+    if (position === null && frame !== null) {
+      position = this.require(character, TransformComponent).position.clone();
+    }
+    const exit = this.findSafeExitPosition(character, {
+      position,
+      isSafePosition,
+    });
+    if (!exit) throw new Error('No safe exit position is available.');
+    this.frames.detach(character);
+    const characterTransform = this.require(character, TransformComponent);
+    characterTransform.teleport({
+      position: exit.position,
+      rotation: exit.rotation,
+    });
+    if (frame !== null) this.frames.attach(character, frame);
     seat.occupant = null;
     target.owner = null;
     ownTarget.owner = character;
     controller.target = character;
     controller.seat = null;
     this.input.activateContext(controller.characterContext);
+  }
+
+  /** Returns the first collision-safe seat exit pose, or null when blocked. */
+  findSafeExitPosition(
+    character,
+    { position = null, isSafePosition = () => true } = {},
+  ) {
+    const controller = this.require(character, PlayerControllerComponent);
+    if (controller.seat === null) return null;
+    const vehicle = controller.seat;
+    const seat = this.require(vehicle, PilotSeatComponent);
+    const transform = this.require(vehicle, TransformComponent);
+    const offsets = position
+      ? [position.clone()]
+      : seat.exitPositions.map((offset) =>
+          offset
+            .clone()
+            .applyQuaternion(transform.rotation)
+            .add(transform.position),
+        );
+    for (const candidate of offsets) {
+      if (isSafePosition(candidate, transform.rotation, vehicle)) {
+        return {
+          position: candidate,
+          rotation: transform.rotation.clone(),
+        };
+      }
+    }
+    return null;
+  }
+
+  canExitVehicle(character, options) {
+    return this.findSafeExitPosition(character, options) !== null;
   }
 
   require(entity, type) {
@@ -134,7 +189,7 @@ export class ControllerOwnership {
       this.releaseCharacter(entity, controller);
     const seat = this.world.getComponent(entity, PilotSeatComponent);
     if (seat?.occupant !== null && seat?.occupant !== undefined)
-      this.exitVehicle(seat.occupant);
+      this.releaseFromVehicle(seat.occupant);
   }
 
   onComponentRemoved(entity, type) {
@@ -158,12 +213,31 @@ export class ControllerOwnership {
     ) {
       const seat = this.world.getComponent(entity, PilotSeatComponent);
       if (seat?.occupant !== null && seat?.occupant !== undefined)
-        this.exitVehicle(seat.occupant);
+        this.releaseFromVehicle(seat.occupant);
     }
   }
 
+  releaseFromVehicle(entity) {
+    const controller = this.world.getComponent(
+      entity,
+      PlayerControllerComponent,
+    );
+    if (!controller || controller.seat === null) return;
+    const vehicle = controller.seat;
+    const seat = this.world.getComponent(vehicle, PilotSeatComponent);
+    const target = this.world.getComponent(vehicle, ControlTargetComponent);
+    const ownTarget = this.world.getComponent(entity, ControlTargetComponent);
+    this.frames.detach(entity);
+    if (seat?.occupant === entity) seat.occupant = null;
+    if (target?.owner === entity) target.owner = null;
+    if (ownTarget) ownTarget.owner = entity;
+    controller.target = entity;
+    controller.seat = null;
+    this.input.activateContext(controller.characterContext);
+  }
+
   releaseCharacter(entity, controller) {
-    if (controller.seat !== null) this.exitVehicle(entity);
+    if (controller.seat !== null) this.releaseFromVehicle(entity);
     const target = this.world.getComponent(entity, ControlTargetComponent);
     if (target?.owner === entity) target.owner = null;
     controller.target = null;

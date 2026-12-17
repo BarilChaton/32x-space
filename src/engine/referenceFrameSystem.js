@@ -6,6 +6,13 @@ export class ReferenceFrameComponent {
     this.parent = parent;
     this.position = position.clone();
     this.rotation = rotation.clone();
+    this.previousPosition = this.position.clone();
+    this.previousRotation = this.rotation.clone();
+  }
+
+  capturePreviousPose() {
+    this.previousPosition.copy(this.position);
+    this.previousRotation.copy(this.rotation);
   }
 }
 
@@ -49,6 +56,33 @@ export class ReferenceFrameSystem {
   detach(entity) {
     this.sync();
     return this.world.removeComponent(entity, ReferenceFrameComponent);
+  }
+
+  /** Applies a world-space discontinuous pose while preserving any parent frame. */
+  teleport(entity, { position, rotation, scale } = {}) {
+    this.sync();
+    const transform = this.world.getComponent(entity, TransformComponent);
+    if (!transform) throw new Error('Teleports require a transform.');
+    const worldPosition = position?.clone() ?? transform.position.clone();
+    const worldRotation = rotation?.clone() ?? transform.rotation.clone();
+    transform.teleport({
+      position: worldPosition,
+      rotation: worldRotation,
+      scale,
+    });
+    const frame = this.world.getComponent(entity, ReferenceFrameComponent);
+    if (frame) {
+      const parent = this.world.getComponent(frame.parent, TransformComponent);
+      if (!parent) throw new Error('Reference frames require transforms.');
+      const inverse = parent.rotation.clone().invert();
+      frame.position
+        .copy(worldPosition)
+        .sub(parent.position)
+        .applyQuaternion(inverse);
+      frame.rotation.copy(inverse).multiply(worldRotation);
+      frame.capturePreviousPose();
+    }
+    this.sync();
   }
 
   /** Recomputes world poses parent-first. Frame scale is intentionally unsupported. */

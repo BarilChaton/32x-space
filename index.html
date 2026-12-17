@@ -13,7 +13,7 @@
         <header class="hud-header">
           <div>
             <h1>32X SPACE</h1>
-            <p>ARCADE FLIGHT <span>/</span> PHASE 04</p>
+            <p>ARCADE FLIGHT <span>/</span> PHASE 06</p>
           </div>
           <div class="hud-controls">
             <output id="fps-counter" aria-label="Frames per second"
@@ -21,6 +21,9 @@
             >
             <button id="demo-button" type="button">CUBE DEMO</button>
             <button id="character-button" type="button">CHARACTER DEMO</button>
+            <button id="integrated-button" type="button">
+              INTEGRATED DEMO
+            </button>
             <button
               id="procedural-button"
               type="button"
@@ -48,6 +51,19 @@
             BOOST <span id="boost">OFF</span><br />
             INPUT <span id="device">KEYBOARD/MOUSE</span>
           </div>
+          <div id="integrated-hud" hidden>
+            <div class="crosshair" aria-hidden="true">+</div>
+            <div class="flight-readout">
+              SPEED <span id="integrated-speed">0</span><br />
+              STATE <span id="integrated-state">LANDED</span><br />
+              INPUT <span id="integrated-device">KEYBOARD/MOUSE</span>
+            </div>
+            <output
+              id="integrated-prompt"
+              class="interaction-prompt"
+              aria-live="polite"
+            ></output>
+          </div>
         </div>
         <p id="flight-help" class="hud-footer">
           CLICK TO CAPTURE MOUSE <span>•</span> W/S THRUST/BRAKE
@@ -59,6 +75,12 @@
           CLICK TO CAPTURE MOUSE <span>•</span> WASD MOVE <span>•</span> SPACE
           JUMP <span>•</span> SHIFT SPRINT <span>•</span> CTRL CROUCH
           <span>•</span> ESC RELEASE <span>•</span> F FULLSCREEN
+        </p>
+        <p id="integrated-help" class="hud-footer" hidden>
+          CLICK TO CAPTURE MOUSE <span>•</span> WASD MOVE / THRUST
+          <span>•</span> E BOARD / EXIT <span>•</span> MOUSE STEER
+          <span>•</span> A/D ROLL <span>•</span> L LAND <span>•</span> ESC
+          RELEASE
         </p>
       </section>
       <section

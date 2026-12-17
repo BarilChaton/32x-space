@@ -1,4 +1,5 @@
 import { MeshRendererComponent, TransformComponent } from './components.js';
+import { ReferenceFrameComponent } from './referenceFrameSystem.js';
 
 /** Keeps ECS transforms and their Three.js objects synchronized. */
 export class RenderSystem {
@@ -14,7 +15,18 @@ export class RenderSystem {
     this.world = world;
   }
 
-  update() {
+  fixedUpdate() {
+    for (const entityId of this.world.query(TransformComponent)) {
+      this.world
+        .getComponent(entityId, TransformComponent)
+        .capturePreviousPose();
+      this.world
+        .getComponent(entityId, ReferenceFrameComponent)
+        ?.capturePreviousPose();
+    }
+  }
+
+  update(_delta, _input, interpolationAlpha = 1) {
     const currentEntities = new Set(
       this.world.query(TransformComponent, MeshRendererComponent),
     );
@@ -26,7 +38,6 @@ export class RenderSystem {
     }
 
     for (const entityId of currentEntities) {
-      const transform = this.world.getComponent(entityId, TransformComponent);
       const renderer = this.world.getComponent(entityId, MeshRendererComponent);
       const object = renderer.object;
       if (this.renderedObjects.get(entityId) !== object) {
@@ -44,11 +55,71 @@ export class RenderSystem {
         }
       }
 
-      object.position.copy(transform.position);
-      object.quaternion.copy(transform.rotation);
-      object.scale.copy(transform.scale);
+      const pose = this.getInterpolatedTransform(entityId, interpolationAlpha);
+      object.position.copy(pose.position);
+      object.quaternion.copy(pose.rotation);
+      object.scale.copy(pose.scale);
     }
     this.disposeUnusedResources();
+  }
+
+  /** Returns a render-only world pose without changing authoritative transforms. */
+  getInterpolatedTransform(entityId, alpha = 1) {
+    if (!this.world.entities.has(entityId)) {
+      throw new Error(`Entity ${entityId} does not exist.`);
+    }
+    const cache = new Map();
+    const resolving = new Set();
+    const interpolate = (id) => {
+      if (cache.has(id)) return cache.get(id);
+      if (resolving.has(id)) throw new Error('Reference frame cycle.');
+      resolving.add(id);
+      const transform = this.world.getComponent(id, TransformComponent);
+      if (!transform) throw new Error(`Entity ${id} requires a transform.`);
+      const frame = this.world.getComponent(id, ReferenceFrameComponent);
+      const pose = {
+        position: new transform.position.constructor(),
+        rotation: new transform.rotation.constructor(),
+        scale: new transform.scale.constructor(),
+      };
+      pose.scale.lerpVectors(transform.previousScale, transform.scale, alpha);
+      if (frame) {
+        const parent = interpolate(frame.parent);
+        const localPosition = frame.previousPosition
+          .clone()
+          .lerp(frame.position, alpha);
+        const localRotation = frame.previousRotation
+          .clone()
+          .slerp(frame.rotation, alpha);
+        pose.position.copy(localPosition).applyQuaternion(parent.rotation);
+        pose.position.add(parent.position);
+        pose.rotation.copy(parent.rotation).multiply(localRotation).normalize();
+      } else {
+        pose.position.lerpVectors(
+          transform.previousPosition,
+          transform.position,
+          alpha,
+        );
+        pose.rotation
+          .copy(transform.previousRotation)
+          .slerp(transform.rotation, alpha)
+          .normalize();
+      }
+      resolving.delete(id);
+      cache.set(id, pose);
+      return pose;
+    };
+    return interpolate(entityId);
+  }
+
+  /** Snaps render history to the authoritative pose after a teleport. */
+  resetInterpolation(entityId) {
+    const transform = this.world.getComponent(entityId, TransformComponent);
+    if (!transform) throw new Error(`Entity ${entityId} requires a transform.`);
+    transform.capturePreviousPose();
+    this.world
+      .getComponent(entityId, ReferenceFrameComponent)
+      ?.capturePreviousPose();
   }
 
   onComponentRemoved(entityId, componentType) {

@@ -38,6 +38,7 @@ export const FLIGHT_BINDINGS = {
   releaseMouse: [key('Escape')],
   cruise: [],
   landing: [],
+  interact: [key('KeyE'), button(2)],
   fire: [],
   scan: [],
   sectorMap: [],

@@ -1,6 +1,50 @@
 import * as THREE from 'three';
 import { TransformComponent } from './components.js';
 
+/** Basic vehicle lifecycle states used by the flight and landing loop. */
+export class SpaceshipStateComponent {
+  static LANDED = 'Landed';
+  static TAKING_OFF = 'Taking off';
+  static IN_FLIGHT = 'In flight';
+  static LANDING = 'Landing';
+
+  constructor({
+    state = SpaceshipStateComponent.LANDED,
+    liftoffSpeed = 4,
+    landingSpeed = 1,
+    landingPosition = null,
+    landingRadius = 3,
+  } = {}) {
+    this.state = state;
+    this.liftoffSpeed = liftoffSpeed;
+    this.landingSpeed = landingSpeed;
+    this.landingPosition = landingPosition?.clone() ?? null;
+    this.landingRadius = landingRadius;
+  }
+}
+
+/** Collision bounds for the temporary vehicle physics integration. */
+export class VehicleCollisionComponent {
+  constructor({
+    halfExtents = new THREE.Vector3(2.4, 0.55, 2.1),
+    maxSweepStep = 0.25,
+  } = {}) {
+    if (
+      halfExtents
+        .toArray()
+        .some((extent) => !Number.isFinite(extent) || extent <= 0) ||
+      !Number.isFinite(maxSweepStep) ||
+      maxSweepStep <= 0
+    ) {
+      throw new RangeError(
+        'Vehicle collision bounds must be positive and finite.',
+      );
+    }
+    this.halfExtents = halfExtents.clone();
+    this.maxSweepStep = maxSweepStep;
+  }
+}
+
 /** Arcade flight parameters and device-independent pilot commands, in ship-local axes. */
 export class SpaceshipFlightComponent {
   constructor(options = {}) {
@@ -28,11 +72,16 @@ export class SpaceshipFlightComponent {
     };
     this.steering = new THREE.Vector3();
     this.bank = 0;
+    this.landingRequested = false;
   }
 }
 
 /** Integrates arcade flight at the world's fixed timestep; forward is local -Z. */
 export class FlightSystem {
+  constructor(physics = null) {
+    this.physics = physics;
+  }
+
   initialize(world) {
     this.world = world;
   }
@@ -44,18 +93,41 @@ export class FlightSystem {
     )) {
       const transform = this.world.getComponent(id, TransformComponent);
       const flight = this.world.getComponent(id, SpaceshipFlightComponent);
+      const state = this.world.getComponent(id, SpaceshipStateComponent);
+      const collision = this.world.getComponent(id, VehicleCollisionComponent);
       const { config, controls } = flight;
       const clamp = THREE.MathUtils.clamp;
       const thrust = clamp(controls.thrust, 0, 1);
       const brake = clamp(controls.brake, 0, 1);
+      if (state?.state === SpaceshipStateComponent.LANDED) {
+        if (thrust > 0 && brake === 0)
+          state.state = SpaceshipStateComponent.TAKING_OFF;
+        else {
+          flight.speed = 0;
+          this.physics?.setPose(id, transform.position, transform.rotation);
+          continue;
+        }
+      }
+      if (
+        state &&
+        state.state !== SpaceshipStateComponent.LANDING &&
+        flight.landingRequested
+      ) {
+        state.state = SpaceshipStateComponent.LANDING;
+      }
+      flight.landingRequested = false;
       const target =
-        thrust * (controls.boost ? config.boostSpeed : config.maxSpeed);
+        state?.state === SpaceshipStateComponent.LANDING
+          ? 0
+          : thrust * (controls.boost ? config.boostSpeed : config.maxSpeed);
       const rate =
-        brake > 0
-          ? config.braking * brake
-          : target > flight.speed
-            ? config.acceleration
-            : config.deceleration;
+        state?.state === SpaceshipStateComponent.LANDING
+          ? config.braking
+          : brake > 0
+            ? config.braking * brake
+            : target > flight.speed
+              ? config.acceleration
+              : config.deceleration;
       flight.speed = THREE.MathUtils.lerp(
         flight.speed,
         brake > 0 ? 0 : target,
@@ -103,7 +175,53 @@ export class FlightSystem {
       const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
         transform.rotation,
       );
-      transform.position.addScaledVector(forward, flight.speed * delta);
+      const requested = transform.position
+        .clone()
+        .addScaledVector(forward, flight.speed * delta);
+      if (collision && this.physics) {
+        const result = this.physics.resolveBoxMovement(
+          id,
+          transform.position,
+          requested,
+          transform.rotation,
+          collision.halfExtents,
+          collision.maxSweepStep,
+        );
+        transform.position.copy(result.position);
+        if (result.collided) flight.speed = 0;
+      } else {
+        transform.position.copy(requested);
+      }
+      this.physics?.setPose(id, transform.position, transform.rotation);
+      if (
+        state?.state === SpaceshipStateComponent.TAKING_OFF &&
+        flight.speed >= state.liftoffSpeed
+      ) {
+        state.state = SpaceshipStateComponent.IN_FLIGHT;
+      }
+      if (
+        state?.state === SpaceshipStateComponent.LANDING &&
+        state.landingPosition &&
+        flight.speed <= state.landingSpeed &&
+        transform.position.distanceTo(state.landingPosition) <=
+          state.landingRadius
+      ) {
+        const safe =
+          !collision ||
+          !this.physics ||
+          this.physics.boxClear(
+            id,
+            state.landingPosition,
+            transform.rotation,
+            collision.halfExtents,
+          );
+        if (safe) {
+          transform.teleport({ position: state.landingPosition });
+          flight.speed = 0;
+          state.state = SpaceshipStateComponent.LANDED;
+          this.physics?.setPose(id, transform.position, transform.rotation);
+        }
+      }
     }
   }
 

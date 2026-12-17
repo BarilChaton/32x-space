@@ -4,6 +4,7 @@ import { CubeDemo } from './game/cubeDemo.js';
 import { ProceduralDemo } from './game/proceduralDemo.js';
 import { FlightDemo } from './game/flightDemo.js';
 import { CharacterDemo } from './game/characterDemo.js';
+import { IntegratedDemo } from './game/integratedDemo.js';
 import { PhysicsSystem } from './engine/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
@@ -16,7 +17,16 @@ const seedForm = document.querySelector('#seed-form');
 const seedInput = document.querySelector('#seed-input');
 const demoButton = document.querySelector('#demo-button');
 const characterButton = document.querySelector('#character-button');
+const integratedButton = document.querySelector('#integrated-button');
 const characterHud = document.querySelector('#character-hud');
+const integratedHud = document.querySelector('#integrated-hud');
+const integratedHelp = document.querySelector('#integrated-help');
+const integratedStatus = {
+  speed: document.querySelector('#integrated-speed'),
+  state: document.querySelector('#integrated-state'),
+  device: document.querySelector('#integrated-device'),
+  prompt: document.querySelector('#integrated-prompt'),
+};
 const flightHelp = document.querySelector('#flight-help');
 const characterHelp = document.querySelector('#character-help');
 const characterStatus = {
@@ -41,12 +51,16 @@ if (!(fullscreenButton instanceof HTMLButtonElement)) {
 if (
   !(demoButton instanceof HTMLButtonElement) ||
   !(characterButton instanceof HTMLButtonElement) ||
+  !(integratedButton instanceof HTMLButtonElement) ||
   !(characterHud instanceof HTMLElement) ||
+  !(integratedHud instanceof HTMLElement) ||
+  !(integratedHelp instanceof HTMLElement) ||
   !(flightHelp instanceof HTMLElement) ||
   !(characterHelp instanceof HTMLElement) ||
   Object.values(characterStatus).some((element) => !element) ||
   !(flightHud instanceof HTMLElement) ||
-  Object.values(flightStatus).some((element) => !element)
+  Object.values(flightStatus).some((element) => !element) ||
+  Object.values(integratedStatus).some((element) => !element)
 ) {
   throw new Error('Flight demo controls were not found.');
 }
@@ -64,21 +78,27 @@ const engine = new Engine({ canvas, fpsElement });
 let cubeDemo;
 let flightDemo = new FlightDemo(engine, flightStatus);
 let characterDemo;
+let integratedDemo;
 let disposed = false;
 const toggleDemo = () => {
-  if (flightDemo || characterDemo) {
+  if (flightDemo || characterDemo || integratedDemo) {
     flightDemo?.dispose();
     characterDemo?.dispose();
+    integratedDemo?.dispose();
     flightDemo = null;
     characterDemo = null;
+    integratedDemo = null;
     cubeDemo = new CubeDemo(engine.world, engine.scene);
     engine.camera.position.fromArray(engine.config.camera.initialPosition);
     engine.camera.quaternion.identity();
     flightHud.hidden = true;
     characterHud.hidden = true;
+    integratedHud.hidden = true;
     characterHelp.hidden = true;
+    integratedHelp.hidden = true;
     flightHelp.hidden = false;
     characterButton.textContent = 'CHARACTER DEMO';
+    integratedButton.textContent = 'INTEGRATED DEMO';
     demoButton.textContent = 'FLIGHT DEMO';
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   } else {
@@ -101,6 +121,7 @@ const toggleCharacter = async () => {
     characterHelp.hidden = true;
     flightHelp.hidden = false;
     characterButton.textContent = 'CHARACTER DEMO';
+    integratedButton.textContent = 'INTEGRATED DEMO';
     demoButton.textContent = 'CUBE DEMO';
     return;
   }
@@ -122,21 +143,77 @@ const toggleCharacter = async () => {
     return;
   }
   flightDemo?.dispose();
+  integratedDemo?.dispose();
   cubeDemo?.dispose();
   flightDemo = null;
+  integratedDemo = null;
   cubeDemo = null;
   characterDemo = new CharacterDemo(engine, characterStatus, physics);
   characterDemo.characterSystem.enabled = proceduralPanel.hidden;
   flightHud.hidden = true;
   characterHud.hidden = false;
   characterHelp.hidden = false;
+  integratedHud.hidden = true;
+  integratedHelp.hidden = true;
   flightHelp.hidden = true;
   demoButton.textContent = 'CUBE DEMO';
   characterButton.textContent = 'FLIGHT DEMO';
+  integratedButton.textContent = 'INTEGRATED DEMO';
+};
+const toggleIntegrated = async () => {
+  if (integratedDemo) {
+    integratedDemo.dispose();
+    integratedDemo = null;
+    flightDemo = new FlightDemo(engine, flightStatus);
+    flightDemo.enabled = proceduralPanel.hidden;
+    integratedHud.hidden = true;
+    integratedHelp.hidden = true;
+    flightHud.hidden = false;
+    flightHelp.hidden = false;
+    integratedButton.textContent = 'INTEGRATED DEMO';
+    demoButton.textContent = 'CUBE DEMO';
+    return;
+  }
+  integratedButton.disabled = true;
+  demoButton.disabled = true;
+  characterButton.disabled = true;
+  let physics;
+  try {
+    physics = await PhysicsSystem.create();
+  } catch (error) {
+    console.error('Unable to start the integrated demo:', error);
+    integratedButton.textContent = 'INTEGRATED DEMO ERROR';
+    return;
+  } finally {
+    integratedButton.disabled = false;
+    demoButton.disabled = false;
+    characterButton.disabled = false;
+  }
+  if (disposed) {
+    physics.dispose();
+    return;
+  }
+  flightDemo?.dispose();
+  characterDemo?.dispose();
+  cubeDemo?.dispose();
+  flightDemo = null;
+  characterDemo = null;
+  cubeDemo = null;
+  integratedDemo = new IntegratedDemo(engine, integratedStatus, physics);
+  integratedDemo.characterSystem.enabled = proceduralPanel.hidden;
+  flightHud.hidden = true;
+  characterHud.hidden = true;
+  integratedHud.hidden = false;
+  flightHelp.hidden = true;
+  characterHelp.hidden = true;
+  integratedHelp.hidden = false;
+  integratedButton.textContent = 'FLIGHT DEMO';
+  characterButton.textContent = 'CHARACTER DEMO';
+  demoButton.textContent = 'CUBE DEMO';
 };
 const captureMouse = () => {
   if (
-    (flightDemo || characterDemo) &&
+    (flightDemo || characterDemo || integratedDemo) &&
     proceduralPanel.hidden &&
     document.pointerLockElement !== canvas
   ) {
@@ -154,6 +231,10 @@ const openProcedural = () => {
   proceduralPanel.hidden = false;
   if (flightDemo) flightDemo.enabled = false;
   if (characterDemo) characterDemo.characterSystem.enabled = false;
+  if (integratedDemo) {
+    integratedDemo.characterSystem.enabled = false;
+    integratedDemo.enabled = false;
+  }
   if (document.pointerLockElement === canvas) document.exitPointerLock();
   proceduralButton.setAttribute('aria-expanded', 'true');
   seedInput.focus();
@@ -162,6 +243,10 @@ const closeProcedural = () => {
   proceduralPanel.hidden = true;
   if (flightDemo) flightDemo.enabled = true;
   if (characterDemo) characterDemo.characterSystem.enabled = true;
+  if (integratedDemo) {
+    integratedDemo.characterSystem.enabled = true;
+    integratedDemo.enabled = true;
+  }
   proceduralButton.setAttribute('aria-expanded', 'false');
   proceduralButton.focus();
 };
@@ -189,6 +274,7 @@ const dispose = () => {
   fullscreenButton.removeEventListener('click', toggleFullscreen);
   demoButton.removeEventListener('click', toggleDemo);
   characterButton.removeEventListener('click', toggleCharacter);
+  integratedButton.removeEventListener('click', toggleIntegrated);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
   proceduralClose.removeEventListener('click', closeProcedural);
@@ -196,6 +282,7 @@ const dispose = () => {
   window.removeEventListener('keydown', handleKeyDown);
   flightDemo?.dispose();
   characterDemo?.dispose();
+  integratedDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
 };
@@ -203,6 +290,7 @@ const dispose = () => {
 fullscreenButton.addEventListener('click', toggleFullscreen);
 demoButton.addEventListener('click', toggleDemo);
 characterButton.addEventListener('click', toggleCharacter);
+integratedButton.addEventListener('click', toggleIntegrated);
 canvas.addEventListener('click', captureMouse);
 proceduralButton.addEventListener('click', openProcedural);
 proceduralClose.addEventListener('click', closeProcedural);

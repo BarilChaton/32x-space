@@ -18,8 +18,8 @@ Bindings can include `direction: 1` or `-1` to select an axis half, and
 select the strongest value. `getAction(name)` exposes `value`, `held`,
 `pressed`, and `released`; edges last one fixed step. `activeDevice` reports
 `keyboard/mouse` or `gamepad`. Button indices follow the standard Gamepad API,
-including D-pad indices 12-15. Cruise, landing, fire, scan and sector map are
-reserved empty actions only.
+including D-pad indices 12-15. Cruise, fire, scan and sector map are reserved
+empty actions in the original flight demo.
 
 Pass `gamepad: { deadzone, sensitivity, curve, invertY, getGamepads }` and
 `mouseSensitivity` to `InputManager` to configure the device layer. Defaults
@@ -32,11 +32,10 @@ settings UI or persistence is implemented.
 
 ## Player, ownership and reference frames
 
-The demo creates separate player-character and spaceship entities. The player
-starts in the ship's pilot seat; entering and exiting are currently engine APIs,
-not player-facing interactions. The flight demo does not implement player-facing walking, exit animation, or
-interior generation. A separate character test course is available as
-described below.
+The original flight demo creates separate player-character and spaceship
+entities and starts in the ship's pilot seat. A separate character test course
+is available as described below. The interactive, walking-to-pilot flow is
+provided by **INTEGRATED DEMO**.
 
 Register named maps with `InputManager.registerContext(name, bindings)` and
 select them with `activateContext(name)`. Switching maps discards pending action
@@ -54,8 +53,8 @@ Add `PlayerControllerComponent(characterContext)` and
 The optional exit frame can be the vehicle for a future walkable interior;
 omitting it leaves the character in world space. A single ownership manager
 owns one character and its input manager. Seat occupancy and target ownership
-are cleared on exit or relevant entity/component destruction. Transitions are
-programmatic and do not implement proximity checks or safe exit placement.
+are cleared on exit or relevant entity/component destruction. The integrated
+demo also supports physical interactions and safe exit placement.
 
 `ReferenceFrameSystem.attach(entity, parent, localPose?)` creates a rigid local
 pose, preserving the world pose when none is specified. `detach(entity)`
@@ -80,6 +79,49 @@ without changing the flight system.
 movement in the existing fixed update. `FlightCamera` follows an ECS transform
 with exponentially smoothed position and orientation and never changes the
 ship's transform.
+
+## Integrated hangar demonstration
+
+Select **INTEGRATED DEMO** to start on foot in a temporary low-poly hangar. Look
+at the ship and press E (or the gamepad west/interaction button) to board. When
+the ship is landed, use the same interaction action near the seat to exit; exit
+positions are tested against the physics world, and boarding an occupied seat
+is unavailable. W thrusts, S brakes, A/D roll, mouse steers, Shift boosts, and L
+requests landing. The HUD shows speed, ship state, active input device and the
+current interaction prompt. The hangar entrance opens into a deterministic
+starfield with distant visual markers. All scene geometry is temporary demo
+content; the cube, flight, character and procedural demonstrations remain
+available.
+
+`InteractionComponent` defines a prompt, maximum distance, availability
+predicate, behavior, and either camera-ray or proximity selection.
+`InteractionSystem` resolves the actor, publishes the current prompt, and
+activates the target from the `interact` action during the fixed step.
+`ControllerOwnership.exitVehicle()` selects a configured local seat exit pose
+and checks it with the supplied `isSafePosition` callback in the integrated
+demo; it throws without changing ownership when every exit is blocked. Reusable
+callers should provide their own collision-world validator. The optional
+`frame` argument preserves a character's current pose when returning to an
+interior reference frame.
+
+`SpaceshipStateComponent` provides Landed, Taking off, In flight and Landing
+states. `VehicleCollisionComponent` supplies a swept box to `FlightSystem`
+through the physics system; collider poses are synchronized after flight
+integration. Landing is an explicit action and uses the configured landing
+position/radius. This is a basic translation collision check, not rigid-body
+dynamics, collision response, or a full takeoff/landing simulation.
+
+## Render interpolation
+
+`Engine` passes its fixed-step accumulator fraction to `RenderSystem`. The
+system interpolates render-only transforms between fixed simulation poses,
+without writing to authoritative ECS transforms. Reference-frame children are
+interpolated from their local pose and recursively interpolated parent pose;
+camera targets can use `RenderSystem.getInterpolatedTransform(entity, alpha)`.
+Use `TransformComponent.teleport()` or `RenderSystem.resetInterpolation()` for
+root entities and `ReferenceFrameSystem.teleport()` for a world-space
+discontinuity on an attached entity. Interpolation does not add inherited scale
+to rigid reference frames.
 
 ## Character test course
 
@@ -123,7 +165,6 @@ The rotational checks are discrete, not continuous angular collision detection.
 Fast-moving or rotating obstacles, frame geometry pressing the character into
 another object, and initial overlaps are not solved as full rigid-body or
 crushing interactions. Reference-frame rotations use the shortest quaternion
-arc, so rotations over 180 degrees per fixed step are ambiguous. Rendering
-samples the latest fixed-step poses without interpolation, which can produce
-visible stepping at render rates above the simulation rate. Interaction,
-procedural interiors and terrain are not implemented.
+arc, so rotations over 180 degrees per fixed step are ambiguous. The hangar is
+only a test environment; procedural interiors, terrain, and fully continuous
+vehicle collision/landing behavior are not implemented.

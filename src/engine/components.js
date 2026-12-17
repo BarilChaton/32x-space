@@ -10,6 +10,26 @@ export class TransformComponent {
     this.position = position.clone();
     this.rotation = rotation.clone();
     this.scale = scale.clone();
+    this.previousPosition = this.position.clone();
+    this.previousRotation = this.rotation.clone();
+    this.previousScale = this.scale.clone();
+  }
+
+  /** Resets render history after an intentional discontinuous pose change. */
+  teleport({ position, rotation, scale } = {}) {
+    if (position) this.position.copy(position);
+    if (rotation) this.rotation.copy(rotation);
+    if (scale) this.scale.copy(scale);
+    this.previousPosition.copy(this.position);
+    this.previousRotation.copy(this.rotation);
+    this.previousScale.copy(this.scale);
+  }
+
+  /** Marks the current pose as the start of the next render interpolation. */
+  capturePreviousPose() {
+    this.previousPosition.copy(this.position);
+    this.previousRotation.copy(this.rotation);
+    this.previousScale.copy(this.scale);
   }
 }
 

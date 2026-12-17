@@ -128,7 +128,11 @@ export class Engine {
       }
     }
 
-    this.world.update(elapsed, this.input);
+    this.world.update(
+      elapsed,
+      this.input,
+      this.accumulator / this.config.fixedTimeStep,
+    );
     this.renderer.render(this.scene);
     this.fpsCounter.update(timestamp);
     this.frameRequest = requestAnimationFrame(this.frame);

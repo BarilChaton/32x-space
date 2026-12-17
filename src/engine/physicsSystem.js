@@ -135,12 +135,63 @@ export class PhysicsSystem {
       },
       undefined,
       undefined,
-      this.requireCollider(entity),
+      this.colliders.get(entity),
       undefined,
       (candidate) =>
         !excludedEntities.has(this.colliderOwners.get(candidate.handle)),
     );
     return clear;
+  }
+
+  /** Tests a vehicle-sized box against the current collision world. */
+  boxClear(
+    entity,
+    position,
+    rotation,
+    halfExtents,
+    excludedEntities = new Set(),
+  ) {
+    let clear = true;
+    this.physics.intersectionsWithShape(
+      position,
+      rotation,
+      new RAPIER.Cuboid(halfExtents.x, halfExtents.y, halfExtents.z),
+      () => {
+        clear = false;
+        return false;
+      },
+      undefined,
+      undefined,
+      this.colliders.get(entity),
+      undefined,
+      (candidate) =>
+        !excludedEntities.has(this.colliderOwners.get(candidate.handle)),
+    );
+    return clear;
+  }
+
+  /** Sweeps a box along a requested translation, stopping at its last clear pose. */
+  resolveBoxMovement(
+    entity,
+    start,
+    end,
+    rotation,
+    halfExtents,
+    maxStep = 0.25,
+  ) {
+    const distance = start.distanceTo(end);
+    const steps = Math.max(1, Math.ceil(distance / maxStep));
+    const position = start.clone();
+    let collided = false;
+    for (let index = 1; index <= steps; index++) {
+      const candidate = start.clone().lerp(end, index / steps);
+      if (!this.boxClear(entity, candidate, rotation, halfExtents)) {
+        collided = true;
+        break;
+      }
+      position.copy(candidate);
+    }
+    return { position, collided };
   }
 
   /** Changes an existing capsule's straight half-height. */

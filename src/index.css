@@ -109,6 +109,20 @@ button:focus-visible {
   display: none;
 }
 
+#integrated-hud[hidden] {
+  display: none;
+}
+
+.interaction-prompt {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 28px);
+  transform: translateX(-50%);
+  color: #f0fcff;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+}
+
 .crosshair {
   position: absolute;
   left: 50%;

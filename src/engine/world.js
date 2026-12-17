@@ -158,10 +158,10 @@ export class World {
   }
 
   /** Updates systems once per rendered frame. */
-  update(delta, input) {
+  update(delta, input, interpolationAlpha = 1) {
     this.assertActive();
     for (const system of this.systems) {
-      system.update?.(delta, input);
+      system.update?.(delta, input, interpolationAlpha);
     }
   }
 
