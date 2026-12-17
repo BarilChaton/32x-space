@@ -139,6 +139,8 @@ export class IntegratedDemo {
   }
 
   createHangar() {
+    this.hangarDecorations = new THREE.Group();
+    this.environment.add(this.hangarDecorations);
     this.box('Hangar floor', [0, -0.25, 0], [32, 0.5, 44], 'floor');
     this.box('West wall', [-16, 5, 0], [0.5, 10, 44], 'wall');
     this.box('East wall', [16, 5, 0], [0.5, 10, 44], 'wall');
@@ -154,14 +156,14 @@ export class IntegratedDemo {
       this.materials.accent,
     );
     landingPad.position.set(0, 0.025, 0);
-    this.environment.add(landingPad);
+    this.hangarDecorations.add(landingPad);
     for (const x of [-5, 5]) {
       const strip = new THREE.Mesh(
         new THREE.BoxGeometry(0.12, 0.045, 12),
         this.materials.canopy,
       );
       strip.position.set(x, 0.05, 0);
-      this.environment.add(strip);
+      this.hangarDecorations.add(strip);
     }
 
     const entranceGlow = new THREE.Mesh(
@@ -169,7 +171,7 @@ export class IntegratedDemo {
       this.materials.canopy,
     );
     entranceGlow.position.set(0, 8.9, -21.7);
-    this.environment.add(entranceGlow);
+    this.hangarDecorations.add(entranceGlow);
   }
 
   createSpaceEnvironment() {

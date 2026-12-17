@@ -9,6 +9,8 @@ import { ResourceManager } from './resourceManager.js';
 import { AssetManager } from './assetManager.js';
 import { ProceduralAssetRegistry } from './proceduralAssetRegistry.js';
 import { WorkerPool } from './workerPool.js';
+import { EnvironmentManager } from './environmentManager.js';
+import { TransitionManager } from './transitionManager.js';
 
 /**
  * Reusable Three.js runtime for fixed-step simulation and independent rendering.
@@ -46,6 +48,11 @@ export class Engine {
     this.scene.background = new THREE.Color(0x05070d);
     this.world = new World();
     this.resourceManager = new ResourceManager();
+    this.environments = new EnvironmentManager({
+      world: this.world,
+      resourceManager: this.resourceManager,
+    });
+    this.transitions = new TransitionManager(this.environments);
     this.assetManager = new AssetManager(this.resourceManager, assetOptions);
     this.proceduralAssets = new ProceduralAssetRegistry(
       this.resourceManager,
@@ -178,6 +185,7 @@ export class Engine {
     attempt(() => this.stop());
     attempt(() => window.removeEventListener('resize', this.handleResize));
     attempt(() => this.input.dispose());
+    attempt(() => this.environments?.dispose());
     attempt(() => this.world.dispose());
     attempt(() => this.workerPool?.dispose());
     attempt(() => this.assetManager.dispose());

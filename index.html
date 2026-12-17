@@ -24,6 +24,9 @@
             <button id="integrated-button" type="button">
               INTEGRATED DEMO
             </button>
+            <button id="environment-button" type="button">
+              ENVIRONMENT DEMO
+            </button>
             <button id="resource-button" type="button">RESOURCE DEMO</button>
             <button id="streaming-button" type="button">STREAMING DEMO</button>
             <button
@@ -53,19 +56,19 @@
             BOOST <span id="boost">OFF</span><br />
             INPUT <span id="device">KEYBOARD/MOUSE</span>
           </div>
-          <div id="integrated-hud" hidden>
-            <div class="crosshair" aria-hidden="true">+</div>
-            <div class="flight-readout">
-              SPEED <span id="integrated-speed">0</span><br />
-              STATE <span id="integrated-state">LANDED</span><br />
-              INPUT <span id="integrated-device">KEYBOARD/MOUSE</span>
-            </div>
-            <output
-              id="integrated-prompt"
-              class="interaction-prompt"
-              aria-live="polite"
-            ></output>
+        </div>
+        <div id="integrated-hud" hidden>
+          <div class="crosshair" aria-hidden="true">+</div>
+          <div class="flight-readout">
+            SPEED <span id="integrated-speed">0</span><br />
+            STATE <span id="integrated-state">LANDED</span><br />
+            INPUT <span id="integrated-device">KEYBOARD/MOUSE</span>
           </div>
+          <output
+            id="integrated-prompt"
+            class="interaction-prompt"
+            aria-live="polite"
+          ></output>
         </div>
         <p id="flight-help" class="hud-footer">
           CLICK TO CAPTURE MOUSE <span>•</span> W/S THRUST/BRAKE
@@ -89,6 +92,12 @@
           <span>•</span> A/D ROLL <span>•</span> L LAND <span>•</span> ESC
           RELEASE
         </p>
+        <p id="environment-help" class="hud-footer" hidden>
+          CLICK TO CAPTURE MOUSE <span>•</span> WASD WALK / FLIGHT
+          <span>•</span> E BOARD / EXIT <span>•</span> GOLD: TERRAIN / CYAN:
+          HANGAR <span>•</span> S BRAKE <span>•</span> L LAND LOW OR AT HANGAR
+          PAD <span>•</span> TURN AROUND TO RETURN <span>•</span> ESC RELEASE
+        </p>
         <section id="resource-debug" class="resource-debug" hidden>
           <pre id="resource-stats" aria-live="polite"></pre>
           <button id="resource-dynamic-toggle" type="button">
@@ -97,6 +106,9 @@
         </section>
         <section id="streaming-debug" class="resource-debug" hidden>
           <pre id="streaming-stats" aria-live="polite"></pre>
+        </section>
+        <section id="environment-debug" class="resource-debug" hidden>
+          <pre id="environment-stats" aria-live="polite"></pre>
         </section>
       </section>
       <section
