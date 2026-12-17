@@ -50,6 +50,7 @@ export class StarSystemGenerator {
       proceduralId: options.proceduralId,
       name: options.name ?? `System ${index + 1}`,
       seed,
+      solarSystemSeed: deriveSeed(seed, 'solar-system'),
       positionLy: [...position],
       coordinates: {
         frame: 'sector',

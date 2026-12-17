@@ -27,7 +27,7 @@ src/
   demos/            Selectable technical demonstrations and demo-only helpers
   game/
     config/         Game-specific tuning and probability configuration
-    universe/       Universe, sector, system, star and query data generation
+    universe/       Universe, sector, star-system and solar-system data generation
     navigation/     Star targeting, destination state, navigation HUD and sector map
   main.js           Electron main-process entry point
   main/             Main-process-only helpers, including save storage
@@ -67,9 +67,9 @@ content rather than engine samples.
 - `procedural/` contains deterministic seed, random, noise, math, and terrain
   generation. It must not depend on rendering, ECS, Electron, or game modules.
 - `game/config/` contains game-specific tuning and probability configuration.
-- `game/universe/` contains universe, sector, star-system, stellar and query
-  generation. It may depend on reusable engine APIs but must not depend on
-  Three.js, ECS, Electron, demos or rendering runtime objects.
+- `game/universe/` contains universe, sector, star-system, stellar, solar-system
+  and query generation. It may depend on reusable engine APIs but must not
+  depend on Three.js, ECS, Electron, demos or rendering runtime objects.
 - `game/navigation/` owns navigation rules and UI composition for the generated
   sector. It may use the astronomical coordinate system and reusable rendering
   APIs; `engine/rendering/` must receive game-specific direction data through
@@ -168,6 +168,13 @@ is reusable and accepts a direction callback; game-specific angular targeting
 and map selection remain under `src/game/navigation/`. See
 [docs/game/NAVIGATION.md](./game/NAVIGATION.md) for action bindings, lifecycle,
 and persistence contracts.
+
+Phase 14's solar-system generation is on-demand and data-only. The
+`SolarSystemDemo` composes those descriptors with the existing flight controls,
+astronomical coordinates, and retro renderer; it does not add planetary
+collision or surface simulation. See
+[docs/game/SOLAR_SYSTEMS.md](./game/SOLAR_SYSTEMS.md) for generation, targeting,
+and visualization contracts.
 
 The Forge and Vite entry configuration remains in the repository root. Do not
 move or rename entry files without updating their configured paths and testing

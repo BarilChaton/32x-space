@@ -6,6 +6,10 @@ import { SectorGenerator } from './sectorGenerator.js';
 import { UniverseQuery } from './universeQuery.js';
 import { deriveSeed } from '../../engine/procedural/index.js';
 import { createUniverseManifest } from '../../engine/persistence/saveManager.js';
+import {
+  PlanetarySystemGenerator,
+  SOLAR_SYSTEM_GENERATOR_VERSION,
+} from './planetarySystemGenerator.js';
 
 export class UniverseGenerator {
   constructor(config = {}) {
@@ -30,6 +34,7 @@ export class UniverseGenerator {
         universe: UNIVERSE_GENERATOR_VERSION,
         sector: UNIVERSE_GENERATOR_VERSION,
         stars: UNIVERSE_GENERATOR_VERSION,
+        solarSystems: SOLAR_SYSTEM_GENERATOR_VERSION,
       },
       configuration: config.toJSON(),
     });
@@ -56,6 +61,17 @@ export class UniverseGenerator {
 
   generateUniverse(seed, overrides) {
     return this.generate(seed, overrides);
+  }
+
+  /** Generates one system's local celestial descriptors on demand by stable ID. */
+  generateSolarSystem(universe, systemIdentifier) {
+    const system =
+      typeof systemIdentifier === 'string'
+        ? universe?.query?.findByIdentifier(systemIdentifier)
+        : systemIdentifier;
+    if (!system)
+      throw new RangeError('Unknown star system for solar-system generation.');
+    return new PlanetarySystemGenerator(universe.config).generate(system);
   }
 
   serialize(universe) {

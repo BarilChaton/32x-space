@@ -90,6 +90,14 @@ moves local colliders. Keep the camera near/far planes suitable for local
 geometry; the default camera range remains 0.1–1,000 metres rather than being
 expanded to astronomical distances.
 
+The Phase 14 Solar System Generation Demo positions the selected star system in
+the existing `stellar` frame and evaluates generated AU orbits using segmented
+astronomical coordinates before local presentation. Its display scale and
+oversized low-poly spheres are render-only; they do not change the authoritative
+system origin or orbital elements. The visualization registers with an active
+floating origin so its scene group shifts with the local ship, while generated
+descriptors and interstellar directions remain unchanged.
+
 ## Streaming and lifecycle
 
 Streaming IDs, seeds, descriptors, and generation payloads are authoritative

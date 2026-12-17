@@ -158,3 +158,16 @@ and materials are explicitly disposed.
   per-component star markers are not simulated.
 - Physical controller hardware was not tested; standard Gamepad API actions
   are covered through the existing input abstraction.
+
+## Local celestial targeting
+
+The Phase 14 Solar System Generation Demo uses
+`LocalCelestialTargetingSystem` in
+`src/game/navigation/localCelestialTargetingSystem.js`. It selects the nearest
+local star, planet or moon within the angular acquisition tolerance by comparing
+the ship's world forward vector with each body's current local direction.
+Candidate hysteresis prevents flicker. The solar-system demo reports local
+classification, distance, radius, temperature, atmosphere and surface gravity
+where those properties apply. These local targets are independent of
+`NavigationState` and distant star-system destinations; no local navigation menu
+is added to the sector navigation demo.

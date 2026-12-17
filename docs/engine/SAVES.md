@@ -36,6 +36,9 @@ Each file is a versioned envelope:
 `gameState` is optional application-owned plain JSON. The environment
 demonstration stores its active environment there so loading can restore
 streaming and collision resources before fixed-step simulation resumes.
+The solar-system demo can merge its simulation time, selected system ID and
+stable selected body ID into the same field; generated bodies and their render
+resources are regenerated rather than serialized.
 
 `world.entities` contains only entities with a `PersistentEntityComponent`.
 Every entity and relationship uses its stable string ID, never the transient

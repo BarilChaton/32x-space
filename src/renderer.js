@@ -11,6 +11,7 @@ import { EnvironmentDemo } from './demos/environmentDemo.js';
 import { AstronomicalDemo } from './demos/astronomicalDemo.js';
 import { SectorDemo } from './demos/sectorDemo.js';
 import { SectorNavigationDemo } from './demos/sectorNavigationDemo.js';
+import { SolarSystemDemo } from './demos/solarSystemDemo.js';
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
@@ -30,6 +31,9 @@ const streamingButton = document.querySelector('#streaming-button');
 const astronomicalButton = document.querySelector('#astronomical-button');
 const sectorButton = document.querySelector('#sector-button');
 const navigationButton = document.querySelector('#navigation-button');
+const solarSystemButton = document.querySelector('#solar-system-button');
+const solarSystemPanel = document.querySelector('#solar-system-panel');
+const solarSystemExit = document.querySelector('#solar-system-exit');
 const sectorPanel = document.querySelector('#sector-demo');
 const resourceDebug = document.querySelector('#resource-debug');
 const streamingDebug = document.querySelector('#streaming-debug');
@@ -190,6 +194,9 @@ if (
   !(streamingButton instanceof HTMLButtonElement) ||
   !(astronomicalButton instanceof HTMLButtonElement) ||
   !(navigationButton instanceof HTMLButtonElement) ||
+  !(solarSystemButton instanceof HTMLButtonElement) ||
+  !(solarSystemPanel instanceof HTMLElement) ||
+  !(solarSystemExit instanceof HTMLButtonElement) ||
   !(resourceDebug instanceof HTMLElement) ||
   !(streamingDebug instanceof HTMLElement) ||
   !(environmentDebug instanceof HTMLElement) ||
@@ -250,6 +257,7 @@ let resourceDemo;
 let streamingDemo;
 let astronomicalDemo;
 let navigationDemo;
+let solarSystemDemo;
 let resourceReturnMode = 'flight';
 let disposed = false;
 const toggleAstronomical = async () => {
@@ -683,6 +691,7 @@ const captureMouse = () => {
   if (
     (flightDemo ||
       navigationDemo ||
+      solarSystemDemo ||
       characterDemo ||
       integratedDemo ||
       streamingDemo ||
@@ -752,6 +761,77 @@ const toggleNavigation = () => {
     navigationButton.textContent = 'SECTOR NAV DEMO ERROR';
   } finally {
     navigationButton.disabled = false;
+  }
+};
+const toggleSolarSystem = () => {
+  const otherButtons = [
+    demoButton,
+    characterButton,
+    integratedButton,
+    environmentButton,
+    resourceButton,
+    streamingButton,
+    astronomicalButton,
+    navigationButton,
+    sectorButton,
+    proceduralButton,
+  ];
+  if (solarSystemDemo) {
+    solarSystemDemo.dispose();
+    solarSystemDemo = null;
+    solarSystemPanel.hidden = true;
+    flightDemo = new FlightDemo(engine, flightStatus);
+    flightHud.hidden = false;
+    flightHelp.hidden = false;
+    solarSystemButton.textContent = 'SOLAR SYSTEM DEMO';
+    for (const button of otherButtons) button.disabled = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    return;
+  }
+  if (
+    characterDemo ||
+    integratedDemo ||
+    environmentDemo ||
+    resourceDemo ||
+    streamingDemo ||
+    astronomicalDemo ||
+    navigationDemo ||
+    cubeDemo ||
+    !sectorPanel.hidden ||
+    !proceduralPanel.hidden
+  ) {
+    return;
+  }
+  solarSystemButton.disabled = true;
+  for (const button of otherButtons) button.disabled = true;
+  flightDemo?.dispose();
+  flightDemo = null;
+  try {
+    solarSystemDemo = new SolarSystemDemo(engine, {
+      seedInput: document.querySelector('#solar-system-seed'),
+      seedForm: document.querySelector('#solar-system-seed-form'),
+      systemSelect: document.querySelector('#solar-system-select'),
+      bodySelect: document.querySelector('#solar-body-select'),
+      timeScale: document.querySelector('#solar-time-scale'),
+      orbits: document.querySelector('#solar-orbits'),
+      target: document.querySelector('#solar-system-target'),
+      details: document.querySelector('#solar-system-details'),
+      stats: document.querySelector('#solar-system-stats'),
+    });
+    solarSystemPanel.hidden = false;
+    flightHud.hidden = true;
+    flightHelp.hidden = true;
+    solarSystemButton.textContent = 'EXIT SOLAR SYSTEM DEMO';
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  } catch (error) {
+    console.error('Unable to start the solar-system demo:', error);
+    solarSystemDemo?.dispose();
+    solarSystemDemo = null;
+    flightDemo = new FlightDemo(engine, flightStatus);
+    solarSystemButton.textContent = 'SOLAR SYSTEM DEMO ERROR';
+    for (const button of otherButtons) button.disabled = false;
+  } finally {
+    solarSystemButton.disabled = false;
   }
 };
 const openSector = () => {
@@ -858,6 +938,8 @@ const dispose = () => {
   streamingButton.removeEventListener('click', toggleStreamingDemo);
   astronomicalButton.removeEventListener('click', toggleAstronomical);
   navigationButton.removeEventListener('click', toggleNavigation);
+  solarSystemButton.removeEventListener('click', toggleSolarSystem);
+  solarSystemExit.removeEventListener('click', toggleSolarSystem);
   sectorButton.removeEventListener('click', toggleSector);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
@@ -872,6 +954,7 @@ const dispose = () => {
   streamingDemo?.dispose();
   astronomicalDemo?.dispose();
   navigationDemo?.dispose();
+  solarSystemDemo?.dispose();
   sectorDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
@@ -886,6 +969,8 @@ resourceButton.addEventListener('click', toggleResourceDemo);
 streamingButton.addEventListener('click', toggleStreamingDemo);
 astronomicalButton.addEventListener('click', toggleAstronomical);
 navigationButton.addEventListener('click', toggleNavigation);
+solarSystemButton.addEventListener('click', toggleSolarSystem);
+solarSystemExit.addEventListener('click', toggleSolarSystem);
 sectorButton.addEventListener('click', toggleSector);
 document.querySelector('#sector-close').addEventListener('click', closeSector);
 document

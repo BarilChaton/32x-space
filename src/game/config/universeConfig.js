@@ -4,6 +4,14 @@ export class UniverseConfig {
   constructor(overrides = {}) {
     if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides))
       throw new TypeError('Universe configuration must be a plain object.');
+    if (
+      overrides.solarSystem !== undefined &&
+      (!overrides.solarSystem ||
+        typeof overrides.solarSystem !== 'object' ||
+        Array.isArray(overrides.solarSystem))
+    ) {
+      throw new TypeError('Solar-system configuration must be a plain object.');
+    }
     const defaults = {
       starSystemCount: 250,
       sectorDiameterLy: 100,
@@ -29,6 +37,20 @@ export class UniverseConfig {
         blackHole: 0.0003,
       },
       stellarAgeDistribution: { minByr: 0.01, maxByr: 13.8 },
+      solarSystem: {
+        minimumPlanetCount: 0,
+        maximumPlanetCount: 12,
+        planetCountWeights: [
+          0.03, 0.08, 0.12, 0.14, 0.15, 0.14, 0.12, 0.09, 0.06, 0.035, 0.02,
+          0.01, 0.005,
+        ],
+        planetCategoryWeights: {
+          rocky: 0.62,
+          gasGiant: 0.16,
+          iceGiant: 0.16,
+          dwarfPlanet: 0.06,
+        },
+      },
       naming: {
         prefixes: [
           'Ar',
@@ -75,6 +97,18 @@ export class UniverseConfig {
       ...defaults.stellarAgeDistribution,
       ...overrides.stellarAgeDistribution,
     };
+    this.solarSystem = {
+      ...defaults.solarSystem,
+      ...overrides.solarSystem,
+      planetCountWeights: [
+        ...(overrides.solarSystem?.planetCountWeights ??
+          defaults.solarSystem.planetCountWeights),
+      ],
+      planetCategoryWeights: {
+        ...defaults.solarSystem.planetCategoryWeights,
+        ...overrides.solarSystem?.planetCategoryWeights,
+      },
+    };
     this.naming = {
       prefixes: [...(overrides.naming?.prefixes ?? defaults.naming.prefixes)],
       syllables: [
@@ -103,6 +137,39 @@ export class UniverseConfig {
       throw new RangeError('clusterDensity must be between zero and one.');
     if (!['uniform', 'clustered', 'sparse'].includes(this.spatialDistribution))
       throw new RangeError('Unknown spatial distribution.');
+    const { minimumPlanetCount, maximumPlanetCount, planetCountWeights } =
+      this.solarSystem;
+    if (
+      !Number.isInteger(minimumPlanetCount) ||
+      !Number.isInteger(maximumPlanetCount) ||
+      minimumPlanetCount < 0 ||
+      maximumPlanetCount > 12 ||
+      minimumPlanetCount > maximumPlanetCount ||
+      !Array.isArray(planetCountWeights) ||
+      planetCountWeights.length !== 13 ||
+      planetCountWeights.some(
+        (weight) => !Number.isFinite(weight) || weight < 0,
+      ) ||
+      !planetCountWeights
+        .slice(minimumPlanetCount, maximumPlanetCount + 1)
+        .some((weight) => weight > 0)
+    ) {
+      throw new RangeError(
+        'Solar-system planet-count configuration is invalid.',
+      );
+    }
+    const categoryWeights = Object.values(
+      this.solarSystem.planetCategoryWeights,
+    );
+    if (
+      categoryWeights.length !== 4 ||
+      categoryWeights.some(
+        (weight) => !Number.isFinite(weight) || weight < 0,
+      ) ||
+      categoryWeights.reduce((sum, weight) => sum + weight, 0) <= 0
+    ) {
+      throw new RangeError('Planet category weights must have a positive sum.');
+    }
   }
 
   toJSON() {
@@ -121,6 +188,11 @@ export class UniverseConfig {
       },
       stellarRemnantProbabilities: { ...this.stellarRemnantProbabilities },
       stellarAgeDistribution: { ...this.stellarAgeDistribution },
+      solarSystem: {
+        ...this.solarSystem,
+        planetCountWeights: [...this.solarSystem.planetCountWeights],
+        planetCategoryWeights: { ...this.solarSystem.planetCategoryWeights },
+      },
       naming: {
         prefixes: [...(this.naming.prefixes ?? [])],
         syllables: [...(this.naming.syllables ?? [])],

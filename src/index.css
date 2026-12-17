@@ -486,6 +486,86 @@ button:focus-visible {
   color: #ff9879;
 }
 
+.solar-system-panel {
+  position: absolute;
+  z-index: 18;
+  top: 112px;
+  left: 24px;
+  width: min(390px, calc(100vw - 48px));
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 86%);
+  color: #87a9bb;
+  font-size: 9px;
+  line-height: 1.65;
+  letter-spacing: 0.1em;
+  pointer-events: auto;
+}
+
+.solar-system-panel[hidden] {
+  display: none;
+}
+
+.solar-system-panel header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.solar-system-panel h2 {
+  margin: 0 0 12px;
+  color: #d3faff;
+  font-size: 11px;
+}
+
+.solar-system-panel label {
+  display: block;
+  margin: 10px 0 4px;
+}
+
+.solar-system-panel input[type='text'],
+.solar-system-panel select {
+  width: 100%;
+  min-height: 30px;
+  padding: 6px;
+  border: 1px solid #347184;
+  background: #080f1c;
+  color: #d3faff;
+  font: inherit;
+}
+
+.solar-system-panel form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.solar-system-panel form label {
+  grid-column: 1 / -1;
+}
+
+.solar-system-panel pre {
+  margin: 10px 0 0;
+  padding: 8px;
+  border: 1px solid rgb(52 113 132 / 60%);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.solar-system-panel p {
+  margin-bottom: 0;
+  font-size: 8px;
+}
+
+.solar-system-checkbox {
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+}
+
 .navigation-map {
   position: absolute;
   z-index: 30;

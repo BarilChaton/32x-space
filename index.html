@@ -13,7 +13,7 @@
         <header class="hud-header">
           <div>
             <h1>32X SPACE</h1>
-            <p>ARCADE FLIGHT <span>/</span> PHASE 13</p>
+            <p>ARCADE FLIGHT <span>/</span> PHASE 14</p>
           </div>
           <div class="hud-controls">
             <output id="fps-counter" aria-label="Frames per second"
@@ -34,6 +34,9 @@
             </button>
             <button id="navigation-button" type="button">
               SECTOR NAV DEMO
+            </button>
+            <button id="solar-system-button" type="button">
+              SOLAR SYSTEM DEMO
             </button>
             <button
               id="sector-button"
@@ -122,6 +125,39 @@
           <span>•</span> A/D ROLL <span>•</span> ENTER TARGET <span>•</span> X
           CLEAR <span>•</span> M SECTOR MAP <span>•</span> F6 DEBUG RELOCATE
         </p>
+        <section id="solar-system-panel" class="solar-system-panel" hidden>
+          <header>
+            <h2>SOLAR SYSTEM GENERATION LAB</h2>
+            <button id="solar-system-exit" type="button">EXIT DEMO</button>
+          </header>
+          <form id="solar-system-seed-form">
+            <label for="solar-system-seed">UNIVERSE SEED</label>
+            <input id="solar-system-seed" type="text" maxlength="128" />
+            <button type="submit">REGENERATE</button>
+          </form>
+          <label for="solar-system-select">INSPECT STAR SYSTEM</label>
+          <select id="solar-system-select"></select>
+          <label for="solar-body-select">INSPECT CELESTIAL BODY</label>
+          <select id="solar-body-select"></select>
+          <label for="solar-time-scale">SIMULATION RATE</label>
+          <select id="solar-time-scale">
+            <option value="0">PAUSED</option>
+            <option value="1">1 SECOND / SECOND</option>
+            <option value="86400" selected>1 DAY / SECOND</option>
+            <option value="31557600">1 YEAR / SECOND</option>
+          </select>
+          <label class="solar-system-checkbox">
+            <input id="solar-orbits" type="checkbox" checked /> SHOW ORBITAL
+            PATHS
+          </label>
+          <pre id="solar-system-target" aria-live="polite"></pre>
+          <pre id="solar-system-details"></pre>
+          <pre id="solar-system-stats"></pre>
+          <p>
+            CLICK VIEW TO CAPTURE MOUSE / WASD FLIGHT / V COCKPIT OR CHASE / AIM
+            TO TARGET LOCAL CELESTIAL BODIES
+          </p>
+        </section>
         <section id="resource-debug" class="resource-debug" hidden>
           <pre id="resource-stats" aria-live="polite"></pre>
           <button id="resource-dynamic-toggle" type="button">

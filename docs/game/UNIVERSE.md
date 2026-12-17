@@ -42,7 +42,8 @@ parameter ranges rather than full stellar evolution models.
 Scientific simplifications include:
 
 - Stellar ages and remnant states are not simulated with a full evolution model.
-- Binary and trinary stars have persistent identifiers but no orbital simulation.
+- Binary and trinary stars have simplified deterministic stellar orbits in the
+  solar-system descriptor; their full hierarchical dynamics are not simulated.
 - Black-hole radius is represented as a simplified stellar-sized mass marker.
 - Neutron-star temperatures and luminosities are approximate display values.
 - Surface temperatures, metallicities and rotations are procedural constraints,
@@ -56,9 +57,16 @@ versions and serialized configuration. System seeds derive from the universe
 seed through the existing `deriveSeed` API. Each system and star has a
 persistent identifier and independent seed.
 
-Generated data can be expanded later for planets, moons, stations and
-civilizations. Render objects and runtime resources must remain excluded from
-save data.
+`UniverseGenerator.generateSolarSystem(universe, systemId)` lazily generates a
+local stellar neighborhood from that system's seed. Each star-system descriptor
+includes its derived `solarSystemSeed`; planetary systems, planets, moons,
+rings, belts, and orbit elements derive seeds from stable parent IDs and
+indices. Re-requesting a system produces the same data regardless of the order
+in which other systems were visited. See
+[SOLAR_SYSTEMS.md](./SOLAR_SYSTEMS.md) for the solar-system API and model.
+
+Generated data can be expanded later for stations and civilizations. Render
+objects and runtime resources must remain excluded from save data.
 
 ## Configuration
 
