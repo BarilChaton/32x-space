@@ -35,6 +35,9 @@ The callback receives `(scope, signal)`. Its synchronous registration methods:
 - `scope.addSystem(system)` registers a world system whose update callbacks run
   only while the environment is Active. The system itself must restrict its
   queries to its intended entities.
+- A `FloatingOriginSystem` can be environment-owned with `scope.addSystem()`;
+  register standalone render objects/cameras as participants and release
+  external registrations with `scope.defer()`.
 - `await scope.retainLease(promise)` retains an asset or procedural lease and
   releases it on cleanup, including if it resolves after cancellation.
 - `scope.assertCurrent()` checks for cancellation or stale work.

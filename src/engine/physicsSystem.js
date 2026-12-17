@@ -233,16 +233,20 @@ export class PhysicsSystem {
   }
 
   fixedUpdate(delta) {
+    this.syncColliderPoses();
+    this.physics.timestep = delta;
+    this.physics.step();
+  }
+
+  /** Synchronizes all colliders from current ECS transforms after an origin shift. */
+  syncColliderPoses() {
     for (const [entity, collider] of this.colliders) {
-      if (this.controllers.has(entity)) continue;
       const transform = this.world.getComponent(entity, TransformComponent);
       if (transform) {
         collider.setTranslation(transform.position);
         collider.setRotation(transform.rotation);
       }
     }
-    this.physics.timestep = delta;
-    this.physics.step();
   }
 
   /** Removes the collider and any associated character controller. */

@@ -143,6 +143,21 @@ button:focus-visible {
   font: inherit;
 }
 
+.resource-debug label,
+.resource-debug select {
+  display: block;
+  margin-bottom: 8px;
+}
+
+.resource-debug select {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #347184;
+  background: #080f1c;
+  color: #d3faff;
+  font: inherit;
+}
+
 .interaction-prompt {
   position: absolute;
   left: 50%;

@@ -4,10 +4,9 @@ The streaming layer separates CPU generation, spatial policy, main-thread
 construction, and resource lifetime. It does not interpret world coordinates or
 require a particular terrain, planet, interior, or reference-frame shape. A
 spatial adapter maps an observer and candidate descriptors to distances and,
-optionally, motion and directional-alignment scores. Scene coordinates are
-temporary render-space values; applications should map stable environment
-identifiers through their own adapter rather than storing permanent universe
-positions in a chunk.
+optionally, motion and directional-alignment scores. Use the segmented
+astronomical coordinate API in [SPACE.md](./SPACE.md) for persistent positions;
+scene coordinates remain temporary render-space values.
 
 ## Worker pool
 
@@ -65,6 +64,14 @@ The adapter contract can represent Cartesian cells, quadtree nodes, asteroids,
 station rooms, settlements, or chunks attached to moving frames. The reusable
 streamer only asks the adapter for candidates and distances; it neither converts
 coordinates nor treats the Three.js scene as permanent world space.
+
+Keep candidate IDs, seeds, and serialized astronomical position data stable
+across origin rebases. Rebase only local transforms and render-space
+participants; do not rewrite a queued worker payload or use a Three.js transform
+as a chunk's persistent coordinate. Segmented positions support `toJSON()` /
+`fromJSON()` so worker messages can use plain structured-cloneable data.
+Observers with a `.clone()` method are snapshotted automatically; adapters can
+provide `cloneObserver` when they need a custom immutable snapshot.
 
 ## Levels of detail and resource ownership
 

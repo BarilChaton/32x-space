@@ -11,6 +11,7 @@ import { ProceduralAssetRegistry } from './proceduralAssetRegistry.js';
 import { WorkerPool } from './workerPool.js';
 import { EnvironmentManager } from './environmentManager.js';
 import { TransitionManager } from './transitionManager.js';
+import { AstronomicalCoordinateSystem } from './astronomicalCoordinates.js';
 
 /**
  * Reusable Three.js runtime for fixed-step simulation and independent rendering.
@@ -46,6 +47,7 @@ export class Engine {
     };
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05070d);
+    this.coordinates = new AstronomicalCoordinateSystem();
     this.world = new World();
     this.resourceManager = new ResourceManager();
     this.environments = new EnvironmentManager({

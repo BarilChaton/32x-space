@@ -64,7 +64,10 @@ fixed update, after the systems moving their parents; frame cycles are rejected.
 Frames currently support translation and quaternion rotation, not inherited
 scale, astronomical precision, or full rigid-body dynamics. Systems that
 move attached entities must update their local frame pose. Destroying a parent
-detaches its direct children while preserving their world poses.
+detaches its direct children while preserving their world poses. Phase 10's
+segmented coordinate system stores authoritative astronomical positions
+separately; do not copy absolute astronomical translations into local frame
+poses.
 
 The demo resolves the controlled flight component and camera target from the
 player's current ownership every step rather than storing a permanent ship

@@ -109,6 +109,11 @@ object attached to a `ReferenceFrameSystem` frame, and keep instance positions
 local to that frame to preserve precision before conversion to GPU float
 buffers.
 
+Frame-parented batches follow floating-origin shifts through their parent.
+Standalone batches can be registered as origin participants and implement
+`rebase(shift)` by translating the batch object; do not shift both a batch and
+its already-shifted parent.
+
 ## Demonstration and limitations
 
 Select **RESOURCE DEMO** for 5,600 seeded low-poly instances, shared materials,

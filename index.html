@@ -29,6 +29,9 @@
             </button>
             <button id="resource-button" type="button">RESOURCE DEMO</button>
             <button id="streaming-button" type="button">STREAMING DEMO</button>
+            <button id="astronomical-button" type="button">
+              ASTRONOMICAL DEMO
+            </button>
             <button
               id="procedural-button"
               type="button"
@@ -98,6 +101,11 @@
           HANGAR <span>•</span> S BRAKE <span>•</span> L LAND LOW OR AT HANGAR
           PAD <span>•</span> TURN AROUND TO RETURN <span>•</span> ESC RELEASE
         </p>
+        <p id="astronomical-help" class="hud-footer" hidden>
+          CLICK TO CAPTURE MOUSE <span>•</span> W/S THRUST/BRAKE
+          <span>•</span> E WALK / BOARD <span>•</span> V CAMERA
+          <span>•</span> SELECT TRAVEL SCALE <span>•</span> ESC RELEASE
+        </p>
         <section id="resource-debug" class="resource-debug" hidden>
           <pre id="resource-stats" aria-live="polite"></pre>
           <button id="resource-dynamic-toggle" type="button">
@@ -106,6 +114,22 @@
         </section>
         <section id="streaming-debug" class="resource-debug" hidden>
           <pre id="streaming-stats" aria-live="polite"></pre>
+        </section>
+        <section id="astronomical-debug" class="resource-debug" hidden>
+          <pre id="astronomical-stats" aria-live="polite"></pre>
+          <label for="astronomical-travel-scale">TRAVEL SCALE</label>
+          <select id="astronomical-travel-scale">
+            <option value="local">LOCAL / METRES</option>
+            <option value="kilometre">KILOMETRES PER SECOND</option>
+            <option value="au">ASTRONOMICAL UNITS PER SECOND</option>
+            <option value="lightYear">LIGHT-YEARS PER SECOND</option>
+          </select>
+          <button id="astronomical-auto-rebase" type="button">
+            AUTO REBASE: ON
+          </button>
+          <button id="astronomical-manual-rebase" type="button">
+            REBASE ORIGIN NOW
+          </button>
         </section>
         <section id="environment-debug" class="resource-debug" hidden>
           <pre id="environment-stats" aria-live="polite"></pre>

@@ -151,6 +151,15 @@ export class InstancedMeshManager {
     }
   }
 
+  /** Re-bases a standalone batch; frame-parented batches should follow their parent instead. */
+  rebase(shift) {
+    if (!this.mesh) throw new Error('Instanced mesh manager is disposed.');
+    if (!shift?.isVector3 || !shift.toArray().every(Number.isFinite)) {
+      throw new TypeError('Instance origin shifts must be a finite Vector3.');
+    }
+    this.mesh.position.sub(shift);
+  }
+
   requireIndex(id) {
     const index = this.instances.get(id);
     if (index === undefined) throw new Error(`Unknown instance ID: ${id}`);

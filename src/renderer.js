@@ -8,6 +8,7 @@ import { IntegratedDemo } from './game/integratedDemo.js';
 import { ResourceDemo } from './game/resourceDemo.js';
 import { StreamingDemo } from './game/streamingDemo.js';
 import { EnvironmentDemo } from './game/environmentDemo.js';
+import { AstronomicalDemo } from './game/astronomicalDemo.js';
 import { PhysicsSystem } from './engine/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
@@ -24,12 +25,25 @@ const integratedButton = document.querySelector('#integrated-button');
 const environmentButton = document.querySelector('#environment-button');
 const resourceButton = document.querySelector('#resource-button');
 const streamingButton = document.querySelector('#streaming-button');
+const astronomicalButton = document.querySelector('#astronomical-button');
 const resourceDebug = document.querySelector('#resource-debug');
 const streamingDebug = document.querySelector('#streaming-debug');
 const environmentDebug = document.querySelector('#environment-debug');
 const environmentStats = document.querySelector('#environment-stats');
 const resourceStats = document.querySelector('#resource-stats');
 const streamingStats = document.querySelector('#streaming-stats');
+const astronomicalDebug = document.querySelector('#astronomical-debug');
+const astronomicalStats = document.querySelector('#astronomical-stats');
+const astronomicalTravelScale = document.querySelector(
+  '#astronomical-travel-scale',
+);
+const astronomicalAutoRebase = document.querySelector(
+  '#astronomical-auto-rebase',
+);
+const astronomicalManualRebase = document.querySelector(
+  '#astronomical-manual-rebase',
+);
+const astronomicalHelp = document.querySelector('#astronomical-help');
 const resourceDynamicToggle = document.querySelector(
   '#resource-dynamic-toggle',
 );
@@ -55,6 +69,7 @@ const toggleResourceDemo = async () => {
     integratedButton.disabled = false;
     environmentButton.disabled = false;
     proceduralButton.disabled = false;
+    astronomicalButton.disabled = false;
     if (resourceReturnMode === 'cube') {
       cubeDemo = new CubeDemo(engine.world, engine.scene);
       flightHelp.hidden = false;
@@ -84,6 +99,7 @@ const toggleResourceDemo = async () => {
   integratedButton.disabled = true;
   environmentButton.disabled = true;
   proceduralButton.disabled = true;
+  astronomicalButton.disabled = true;
   try {
     const nextDemo = await ResourceDemo.create(engine, {
       stats: resourceStats,
@@ -117,6 +133,7 @@ const toggleResourceDemo = async () => {
     integratedButton.disabled = true;
     environmentButton.disabled = true;
     proceduralButton.disabled = true;
+    astronomicalButton.disabled = true;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   } catch (error) {
     console.error('Unable to start the resource demo:', error);
@@ -126,6 +143,7 @@ const toggleResourceDemo = async () => {
     integratedButton.disabled = false;
     environmentButton.disabled = false;
     proceduralButton.disabled = false;
+    astronomicalButton.disabled = false;
   } finally {
     resourceButton.disabled = false;
   }
@@ -158,6 +176,7 @@ if (
   !(environmentButton instanceof HTMLButtonElement) ||
   !(resourceButton instanceof HTMLButtonElement) ||
   !(streamingButton instanceof HTMLButtonElement) ||
+  !(astronomicalButton instanceof HTMLButtonElement) ||
   !(resourceDebug instanceof HTMLElement) ||
   !(streamingDebug instanceof HTMLElement) ||
   !(environmentDebug instanceof HTMLElement) ||
@@ -165,6 +184,12 @@ if (
   !(environmentHelp instanceof HTMLElement) ||
   !(resourceStats instanceof HTMLElement) ||
   !(streamingStats instanceof HTMLElement) ||
+  !(astronomicalDebug instanceof HTMLElement) ||
+  !(astronomicalStats instanceof HTMLElement) ||
+  !(astronomicalTravelScale instanceof HTMLSelectElement) ||
+  !(astronomicalAutoRebase instanceof HTMLButtonElement) ||
+  !(astronomicalManualRebase instanceof HTMLButtonElement) ||
+  !(astronomicalHelp instanceof HTMLElement) ||
   !(resourceDynamicToggle instanceof HTMLButtonElement) ||
   !(characterHud instanceof HTMLElement) ||
   !(integratedHud instanceof HTMLElement) ||
@@ -197,8 +222,106 @@ let integratedDemo;
 let environmentDemo;
 let resourceDemo;
 let streamingDemo;
+let astronomicalDemo;
 let resourceReturnMode = 'flight';
 let disposed = false;
+const toggleAstronomical = async () => {
+  if (astronomicalDemo) {
+    astronomicalDemo.dispose();
+    astronomicalDemo = null;
+    astronomicalDebug.hidden = true;
+    astronomicalHelp.hidden = true;
+    astronomicalButton.textContent = 'ASTRONOMICAL DEMO';
+    flightDemo = new FlightDemo(engine, flightStatus);
+    flightHud.hidden = false;
+    flightHelp.hidden = false;
+    demoButton.disabled = false;
+    characterButton.disabled = false;
+    integratedButton.disabled = false;
+    environmentButton.disabled = false;
+    resourceButton.disabled = false;
+    streamingButton.disabled = false;
+    proceduralButton.disabled = false;
+    astronomicalButton.disabled = false;
+    return;
+  }
+
+  const otherButtons = [
+    demoButton,
+    characterButton,
+    integratedButton,
+    environmentButton,
+    resourceButton,
+    streamingButton,
+    proceduralButton,
+  ];
+  astronomicalButton.disabled = true;
+  for (const button of otherButtons) button.disabled = true;
+  let started = false;
+  flightDemo?.dispose();
+  flightDemo = null;
+  cubeDemo?.dispose();
+  cubeDemo = null;
+  try {
+    const nextDemo = await AstronomicalDemo.create(engine, {
+      stats: astronomicalStats,
+      travelScaleSelect: astronomicalTravelScale,
+      automaticButton: astronomicalAutoRebase,
+      manualButton: astronomicalManualRebase,
+    });
+    if (disposed) {
+      nextDemo.dispose();
+      return;
+    }
+    characterDemo?.dispose();
+    integratedDemo?.dispose();
+    environmentDemo?.dispose();
+    resourceDemo?.dispose();
+    streamingDemo?.dispose();
+    characterDemo = null;
+    integratedDemo = null;
+    environmentDemo = null;
+    resourceDemo = null;
+    streamingDemo = null;
+    cubeDemo = null;
+    astronomicalDemo = nextDemo;
+    flightHud.hidden = true;
+    characterHud.hidden = true;
+    integratedHud.hidden = true;
+    flightHelp.hidden = true;
+    characterHelp.hidden = true;
+    integratedHelp.hidden = true;
+    environmentHelp.hidden = true;
+    streamingHelp.hidden = true;
+    astronomicalHelp.hidden = false;
+    resourceDebug.hidden = true;
+    streamingDebug.hidden = true;
+    environmentDebug.hidden = true;
+    astronomicalDebug.hidden = false;
+    proceduralPanel.hidden = true;
+    proceduralButton.setAttribute('aria-expanded', 'false');
+    demoButton.textContent = 'CUBE DEMO';
+    characterButton.textContent = 'CHARACTER DEMO';
+    integratedButton.textContent = 'INTEGRATED DEMO';
+    environmentButton.textContent = 'ENVIRONMENT DEMO';
+    resourceButton.textContent = 'RESOURCE DEMO';
+    streamingButton.textContent = 'STREAMING DEMO';
+    astronomicalButton.textContent = 'EXIT ASTRONOMICAL DEMO';
+    started = true;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  } catch (error) {
+    console.error('Unable to start the astronomical demo:', error);
+    astronomicalButton.textContent = 'ASTRONOMICAL DEMO ERROR';
+    if (!disposed) {
+      flightDemo = new FlightDemo(engine, flightStatus);
+      flightHud.hidden = false;
+      flightHelp.hidden = false;
+    }
+  } finally {
+    astronomicalButton.disabled = false;
+    for (const button of otherButtons) button.disabled = started;
+  }
+};
 const toggleStreamingDemo = async () => {
   if (streamingDemo) {
     streamingDemo.dispose();
@@ -219,6 +342,7 @@ const toggleStreamingDemo = async () => {
     environmentButton.disabled = false;
     resourceButton.disabled = false;
     proceduralButton.disabled = false;
+    astronomicalButton.disabled = false;
     resourceButton.textContent = 'RESOURCE DEMO';
     return;
   }
@@ -228,6 +352,7 @@ const toggleStreamingDemo = async () => {
   integratedButton.disabled = true;
   environmentButton.disabled = true;
   resourceButton.disabled = true;
+  astronomicalButton.disabled = true;
   proceduralButton.disabled = true;
   let started = false;
   try {
@@ -272,6 +397,7 @@ const toggleStreamingDemo = async () => {
     streamingButton.textContent = 'STREAMING DEMO ERROR';
   } finally {
     streamingButton.disabled = false;
+    astronomicalButton.disabled = started;
     demoButton.disabled = started;
     characterButton.disabled = started;
     integratedButton.disabled = started;
@@ -323,11 +449,13 @@ const toggleCharacter = async () => {
     characterButton.textContent = 'CHARACTER DEMO';
     integratedButton.textContent = 'INTEGRATED DEMO';
     demoButton.textContent = 'CUBE DEMO';
+    astronomicalButton.disabled = false;
     return;
   }
   characterButton.disabled = true;
   demoButton.disabled = true;
   environmentButton.disabled = true;
+  astronomicalButton.disabled = true;
   let physics;
   try {
     physics = await PhysicsSystem.create();
@@ -339,6 +467,7 @@ const toggleCharacter = async () => {
     characterButton.disabled = false;
     demoButton.disabled = false;
     environmentButton.disabled = false;
+    astronomicalButton.disabled = false;
   }
   if (disposed) {
     physics.dispose();
@@ -351,6 +480,7 @@ const toggleCharacter = async () => {
   integratedDemo = null;
   cubeDemo = null;
   characterDemo = new CharacterDemo(engine, characterStatus, physics);
+  astronomicalButton.disabled = true;
   characterDemo.characterSystem.enabled = proceduralPanel.hidden;
   flightHud.hidden = true;
   characterHud.hidden = false;
@@ -374,12 +504,14 @@ const toggleIntegrated = async () => {
     flightHelp.hidden = false;
     integratedButton.textContent = 'INTEGRATED DEMO';
     demoButton.textContent = 'CUBE DEMO';
+    astronomicalButton.disabled = false;
     return;
   }
   integratedButton.disabled = true;
   demoButton.disabled = true;
   characterButton.disabled = true;
   environmentButton.disabled = true;
+  astronomicalButton.disabled = true;
   let physics;
   try {
     physics = await PhysicsSystem.create();
@@ -392,6 +524,7 @@ const toggleIntegrated = async () => {
     demoButton.disabled = false;
     characterButton.disabled = false;
     environmentButton.disabled = false;
+    astronomicalButton.disabled = false;
   }
   if (disposed) {
     physics.dispose();
@@ -404,6 +537,7 @@ const toggleIntegrated = async () => {
   characterDemo = null;
   cubeDemo = null;
   integratedDemo = new IntegratedDemo(engine, integratedStatus, physics);
+  astronomicalButton.disabled = true;
   integratedDemo.characterSystem.enabled = proceduralPanel.hidden;
   flightHud.hidden = true;
   characterHud.hidden = true;
@@ -433,6 +567,7 @@ const toggleEnvironment = async () => {
       resourceButton,
       streamingButton,
       proceduralButton,
+      astronomicalButton,
     ])
       button.disabled = false;
     return;
@@ -444,6 +579,7 @@ const toggleEnvironment = async () => {
     resourceButton,
     streamingButton,
     proceduralButton,
+    astronomicalButton,
   ];
   environmentButton.disabled = true;
   for (const button of otherButtons) button.disabled = true;
@@ -514,7 +650,8 @@ const captureMouse = () => {
       characterDemo ||
       integratedDemo ||
       streamingDemo ||
-      environmentDemo) &&
+      environmentDemo ||
+      astronomicalDemo) &&
     proceduralPanel.hidden &&
     document.pointerLockElement !== canvas
   ) {
@@ -531,6 +668,7 @@ const openProcedural = () => {
   }
   proceduralPanel.hidden = false;
   if (flightDemo) flightDemo.enabled = false;
+  if (astronomicalDemo) astronomicalDemo.enabled = false;
   if (characterDemo) characterDemo.characterSystem.enabled = false;
   if (integratedDemo) {
     integratedDemo.characterSystem.enabled = false;
@@ -543,6 +681,7 @@ const openProcedural = () => {
 const closeProcedural = () => {
   proceduralPanel.hidden = true;
   if (flightDemo) flightDemo.enabled = true;
+  if (astronomicalDemo) astronomicalDemo.enabled = true;
   if (characterDemo) characterDemo.characterSystem.enabled = true;
   if (integratedDemo) {
     integratedDemo.characterSystem.enabled = true;
@@ -579,6 +718,7 @@ const dispose = () => {
   environmentButton.removeEventListener('click', toggleEnvironment);
   resourceButton.removeEventListener('click', toggleResourceDemo);
   streamingButton.removeEventListener('click', toggleStreamingDemo);
+  astronomicalButton.removeEventListener('click', toggleAstronomical);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
   proceduralClose.removeEventListener('click', closeProcedural);
@@ -590,6 +730,7 @@ const dispose = () => {
   environmentDemo?.dispose();
   resourceDemo?.dispose();
   streamingDemo?.dispose();
+  astronomicalDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
 };
@@ -601,6 +742,7 @@ integratedButton.addEventListener('click', toggleIntegrated);
 environmentButton.addEventListener('click', toggleEnvironment);
 resourceButton.addEventListener('click', toggleResourceDemo);
 streamingButton.addEventListener('click', toggleStreamingDemo);
+astronomicalButton.addEventListener('click', toggleAstronomical);
 canvas.addEventListener('click', captureMouse);
 proceduralButton.addEventListener('click', openProcedural);
 proceduralClose.addEventListener('click', closeProcedural);

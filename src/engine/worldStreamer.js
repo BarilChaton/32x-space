@@ -101,7 +101,7 @@ export class WorldStreamer {
         : null;
     this.previousObserver = this.spatialAdapter.cloneObserver
       ? this.spatialAdapter.cloneObserver(observer)
-      : observer;
+      : (observer?.clone?.() ?? observer);
     this.lastObserver = observer;
 
     const candidates = this.spatialAdapter.getCandidates(
