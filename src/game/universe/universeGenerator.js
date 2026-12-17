@@ -1,0 +1,73 @@
+import {
+  UniverseConfig,
+  UNIVERSE_GENERATOR_VERSION,
+} from '../config/universeConfig.js';
+import { SectorGenerator } from './sectorGenerator.js';
+import { UniverseQuery } from './universeQuery.js';
+import { deriveSeed } from '../../engine/procedural/index.js';
+import { createUniverseManifest } from '../../engine/persistence/saveManager.js';
+
+export class UniverseGenerator {
+  constructor(config = {}) {
+    this.config =
+      config instanceof UniverseConfig ? config : new UniverseConfig(config);
+  }
+
+  generate(seed, overrides) {
+    if (seed === undefined) throw new TypeError('Universe seed is required.');
+    const config =
+      overrides instanceof UniverseConfig
+        ? overrides
+        : overrides && typeof overrides === 'object'
+          ? new UniverseConfig({ ...this.config.toJSON(), ...overrides })
+          : this.config;
+    const sector = new SectorGenerator(config).generate(seed);
+    const universeId = `universe-${deriveSeed(seed, 'universe-id').toString(16).padStart(8, '0')}`;
+    const manifest = createUniverseManifest({
+      universeId,
+      masterSeed: seed,
+      generatorVersions: {
+        universe: UNIVERSE_GENERATOR_VERSION,
+        sector: UNIVERSE_GENERATOR_VERSION,
+        stars: UNIVERSE_GENERATOR_VERSION,
+      },
+      configuration: config.toJSON(),
+    });
+    const universe = {
+      universeId,
+      seed,
+      masterSeed: seed,
+      generatorVersion: UNIVERSE_GENERATOR_VERSION,
+      generatorVersions: manifest.generatorVersions,
+      config,
+      configuration: config.toJSON(),
+      manifest,
+      sector: { diameterLy: config.sectorDiameterLy, systems: sector.systems },
+      systems: sector.systems,
+      connectivity: new SectorGenerator(config).getConnectivity(
+        sector.systems,
+        config.baselineJumpRangeLy,
+      ),
+      query: null,
+    };
+    universe.query = new UniverseQuery(universe);
+    return universe;
+  }
+
+  generateUniverse(seed, overrides) {
+    return this.generate(seed, overrides);
+  }
+
+  serialize(universe) {
+    return {
+      universeId: universe.universeId,
+      seed: universe.seed,
+      generatorVersion: universe.generatorVersion,
+      generatorVersions: { ...universe.generatorVersions },
+      configuration: universe.configuration,
+      manifest: universe.manifest,
+      systems: structuredClone(universe.systems),
+      connectivity: structuredClone(universe.connectivity),
+    };
+  }
+}

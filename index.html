@@ -33,6 +33,14 @@
               ASTRONOMICAL DEMO
             </button>
             <button
+              id="sector-button"
+              type="button"
+              aria-controls="sector-demo"
+              aria-expanded="false"
+            >
+              SECTOR DEMO
+            </button>
+            <button
               id="procedural-button"
               type="button"
               aria-controls="procedural-demo"
@@ -193,6 +201,61 @@
             </figure>
           </div>
         </div>
+      </section>
+      <section
+        id="sector-demo"
+        class="sector-demo"
+        aria-label="250 star sector generation laboratory"
+        hidden
+      >
+        <div class="sector-toolbar">
+          <header>
+            <h2>SECTOR GENERATION LAB</h2>
+            <p>250 SYSTEMS / CONNECTIVITY DEBUG</p>
+            <button id="sector-close" type="button">CLOSE</button>
+          </header>
+          <form id="sector-seed-form">
+            <label for="sector-seed">UNIVERSE SEED</label>
+            <input
+              id="sector-seed"
+              type="text"
+              value="32x-sector"
+              maxlength="128"
+            />
+            <button type="submit">REGENERATE</button>
+            <button id="sector-random" type="button">RANDOM SEED</button>
+            <button id="sector-copy" type="button">COPY SEED</button>
+            <button id="sector-reset" type="button">RESET VIEW</button>
+            <button id="sector-focus" type="button">FOCUS SYSTEM</button>
+            <label for="sector-brightness">BRIGHTNESS</label>
+            <input
+              id="sector-brightness"
+              type="range"
+              min="0.2"
+              max="2"
+              step="0.1"
+              value="1"
+            />
+            <label for="sector-marker-size">MARKER SIZE</label>
+            <input
+              id="sector-marker-size"
+              type="range"
+              min="0.2"
+              max="2"
+              step="0.1"
+              value="0.55"
+            />
+            <label
+              ><input id="sector-network" type="checkbox" /> CONNECTIVITY</label
+            >
+          </form>
+        </div>
+        <canvas
+          id="sector-canvas"
+          aria-label="Interactive three-dimensional sector visualization"
+        ></canvas>
+        <pre id="sector-selected" class="sector-selected"></pre>
+        <pre id="sector-stats" class="sector-stats"></pre>
       </section>
     </main>
     <script type="module" src="/src/renderer.js"></script>

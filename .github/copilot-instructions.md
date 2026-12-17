@@ -78,6 +78,9 @@ of the Sega 32X era.
 
 ## Coding conventions
 
+- Never use MAI Code 2 for any task or subagent.
+- Keep game-specific universe and gameplay generation under `src/game/`;
+  reusable deterministic math remains in `src/engine/procedural/`.
 - One responsibility per class or module.
 - Use clear, descriptive names.
 - Avoid unnecessary dependencies.

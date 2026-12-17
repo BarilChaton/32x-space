@@ -9,6 +9,7 @@ import { ResourceDemo } from './demos/resourceDemo.js';
 import { StreamingDemo } from './demos/streamingDemo.js';
 import { EnvironmentDemo } from './demos/environmentDemo.js';
 import { AstronomicalDemo } from './demos/astronomicalDemo.js';
+import { SectorDemo } from './demos/sectorDemo.js';
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 
 const canvas = document.querySelector('#game-canvas');
@@ -26,6 +27,8 @@ const environmentButton = document.querySelector('#environment-button');
 const resourceButton = document.querySelector('#resource-button');
 const streamingButton = document.querySelector('#streaming-button');
 const astronomicalButton = document.querySelector('#astronomical-button');
+const sectorButton = document.querySelector('#sector-button');
+const sectorPanel = document.querySelector('#sector-demo');
 const resourceDebug = document.querySelector('#resource-debug');
 const streamingDebug = document.querySelector('#streaming-debug');
 const environmentDebug = document.querySelector('#environment-debug');
@@ -224,6 +227,12 @@ if (
   !(seedInput instanceof HTMLInputElement)
 ) {
   throw new Error('Procedural demo controls were not found.');
+}
+if (
+  !(sectorButton instanceof HTMLButtonElement) ||
+  !(sectorPanel instanceof HTMLElement)
+) {
+  throw new Error('Sector demo controls were not found.');
 }
 
 const engine = new Engine({ canvas, fpsElement });
@@ -681,6 +690,51 @@ const captureMouse = () => {
   }
 };
 let proceduralDemo;
+let sectorDemo;
+const openSector = () => {
+  sectorPanel.hidden = false;
+  if (!sectorDemo) {
+    sectorDemo = new SectorDemo(engine, {
+      canvas: document.querySelector('#sector-canvas'),
+      stats: document.querySelector('#sector-stats'),
+      selected: document.querySelector('#sector-selected'),
+      seedInput: document.querySelector('#sector-seed'),
+      brightness: document.querySelector('#sector-brightness'),
+      markerSize: document.querySelector('#sector-marker-size'),
+      networkToggle: document.querySelector('#sector-network'),
+      copyButton: document.querySelector('#sector-copy'),
+      randomButton: document.querySelector('#sector-random'),
+    });
+  }
+  const seedInput = document.querySelector('#sector-seed');
+  sectorDemo.regenerate(seedInput.value);
+  sectorButton.setAttribute('aria-expanded', 'true');
+  if (flightDemo) flightDemo.enabled = false;
+  if (astronomicalDemo) astronomicalDemo.enabled = false;
+  if (characterDemo) characterDemo.characterSystem.enabled = false;
+  if (integratedDemo) {
+    integratedDemo.characterSystem.enabled = false;
+    integratedDemo.enabled = false;
+  }
+  proceduralPanel.hidden = true;
+};
+const closeSector = () => {
+  sectorPanel.hidden = true;
+  sectorButton.setAttribute('aria-expanded', 'false');
+  sectorDemo?.disposeUniverse();
+  if (flightDemo) flightDemo.enabled = true;
+  if (astronomicalDemo) astronomicalDemo.enabled = true;
+  if (characterDemo) characterDemo.characterSystem.enabled = true;
+  if (integratedDemo) {
+    integratedDemo.characterSystem.enabled = true;
+    integratedDemo.enabled = true;
+  }
+  sectorButton.focus();
+};
+const toggleSector = () => {
+  if (sectorPanel.hidden) openSector();
+  else closeSector();
+};
 const openProcedural = () => {
   if (!proceduralDemo) {
     proceduralDemo = new ProceduralDemo();
@@ -739,6 +793,7 @@ const dispose = () => {
   resourceButton.removeEventListener('click', toggleResourceDemo);
   streamingButton.removeEventListener('click', toggleStreamingDemo);
   astronomicalButton.removeEventListener('click', toggleAstronomical);
+  sectorButton.removeEventListener('click', toggleSector);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
   proceduralClose.removeEventListener('click', closeProcedural);
@@ -751,6 +806,7 @@ const dispose = () => {
   resourceDemo?.dispose();
   streamingDemo?.dispose();
   astronomicalDemo?.dispose();
+  sectorDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
 };
@@ -763,6 +819,49 @@ environmentButton.addEventListener('click', toggleEnvironment);
 resourceButton.addEventListener('click', toggleResourceDemo);
 streamingButton.addEventListener('click', toggleStreamingDemo);
 astronomicalButton.addEventListener('click', toggleAstronomical);
+sectorButton.addEventListener('click', toggleSector);
+document.querySelector('#sector-close').addEventListener('click', closeSector);
+document
+  .querySelector('#sector-seed-form')
+  .addEventListener('submit', (event) => {
+    event.preventDefault();
+    sectorDemo?.regenerate(document.querySelector('#sector-seed').value);
+  });
+document.querySelector('#sector-random').addEventListener('click', () => {
+  const value = new Uint32Array(1);
+  crypto.getRandomValues(value);
+  const seed = `sector-${value[0].toString(16).padStart(8, '0')}`;
+  sectorDemo?.regenerate(seed);
+});
+document.querySelector('#sector-copy').addEventListener('click', async () => {
+  await navigator.clipboard?.writeText(
+    document.querySelector('#sector-seed').value,
+  );
+});
+document
+  .querySelector('#sector-reset')
+  .addEventListener('click', () => sectorDemo?.resetView());
+document
+  .querySelector('#sector-focus')
+  .addEventListener('click', () => sectorDemo?.focusSelected());
+document.querySelector('#sector-brightness').addEventListener('input', () => {
+  sectorDemo?.disposeUniverse();
+  sectorDemo?.buildMarkers();
+  sectorDemo?.buildNetwork();
+  sectorDemo?.selectSystem(sectorDemo.selectedSystem);
+});
+document.querySelector('#sector-marker-size').addEventListener('input', () => {
+  sectorDemo?.disposeUniverse();
+  sectorDemo?.buildMarkers();
+  sectorDemo?.buildNetwork();
+  sectorDemo?.selectSystem(sectorDemo.selectedSystem);
+});
+document.querySelector('#sector-network').addEventListener('change', () => {
+  sectorDemo?.disposeUniverse();
+  sectorDemo?.buildMarkers();
+  sectorDemo?.buildNetwork();
+  sectorDemo?.selectSystem(sectorDemo.selectedSystem);
+});
 canvas.addEventListener('click', captureMouse);
 proceduralButton.addEventListener('click', openProcedural);
 proceduralClose.addEventListener('click', closeProcedural);

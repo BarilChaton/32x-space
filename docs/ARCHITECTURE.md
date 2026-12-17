@@ -25,7 +25,9 @@ src/
     procedural/     Seeded random, noise, math, and terrain generation
     debug/          Diagnostics such as the FPS counter
   demos/            Selectable technical demonstrations and demo-only helpers
-  game/             Reserved for game-specific rules, content, and systems
+  game/
+    config/         Game-specific tuning and probability configuration
+    universe/       Universe, sector, system, star and query data generation
   main.js           Electron main-process entry point
   main/             Main-process-only helpers, including save storage
   preload.js        Restricted Electron context bridge
@@ -63,6 +65,10 @@ content rather than engine samples.
   remain owned by their systems and are reconstructed by applications.
 - `procedural/` contains deterministic seed, random, noise, math, and terrain
   generation. It must not depend on rendering, ECS, Electron, or game modules.
+- `game/config/` contains game-specific tuning and probability configuration.
+- `game/universe/` contains universe, sector, star-system, stellar and query
+  generation. It may depend on reusable engine APIs but must not depend on
+  Three.js, ECS, Electron, demos or rendering runtime objects.
 - `debug/` contains reusable diagnostics. `demos/` assembles these systems into
   the scenes selected by the existing application interface.
 - `src/main.js` and `src/preload.js` remain the Electron entry points referenced
