@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 
 export class RetroRenderer {
-  constructor({ canvas, camera, retro }) {
+  constructor({ canvas, camera, retro, logarithmicDepthBuffer = true }) {
     this.camera = camera;
     this.retro = retro;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: false,
+      logarithmicDepthBuffer,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(1);

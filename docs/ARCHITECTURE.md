@@ -56,6 +56,12 @@ content rather than engine samples.
 - `ecs/` defines the `World`, components, and general-purpose ECS systems.
 - `rendering/`, `input/`, `cameras/`, and `physics/` isolate presentation and
   device/runtime integration from game rules.
+- Normal gameplay rendering preserves physical scale: local transforms and
+  ship dimensions use metres, generated body radii are converted from
+  kilometres or solar radii, and orbital positions retain authoritative AU
+  distances. Astronomical views use logarithmic depth and system-sized camera
+  ranges; only clearly labeled technical inspection views may exaggerate body
+  radii.
 - `controllers/`, `interactions/`, and `coordinates/` provide reusable player,
   vehicle, interaction, and spatial systems.
 - `assets/` manages asset loading and explicit resource ownership;

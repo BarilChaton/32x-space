@@ -50,6 +50,10 @@ of the Sega 32X era.
 
 - Low-poly models.
 - Flat shading.
+- Keep normal gameplay rendering physically scaled: local transforms use metres,
+  celestial radii are converted from kilometres or solar radii, and orbital
+  positions retain authoritative AU distances. Only clearly labeled technical
+  inspection views may exaggerate body sizes.
 - Configurable low internal rendering resolution.
 - Nearest-neighbor upscaling.
 - Custom retro shaders.

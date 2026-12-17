@@ -120,8 +120,10 @@ export class NavigationState {
       snapshot.version !== 1 ||
       snapshot.universeId !== this.universe.universeId ||
       snapshot.masterSeed !== (this.universe.masterSeed ?? null) ||
-      JSON.stringify(sortKeys(snapshot.generatorVersions ?? {})) !==
-        JSON.stringify(sortKeys(this.universe.generatorVersions ?? {})) ||
+      !compatibleNavigationGenerators(
+        snapshot.generatorVersions ?? {},
+        this.universe.generatorVersions ?? {},
+      ) ||
       JSON.stringify(
         sortKeys(
           snapshot.configuration ?? this.universe.config.toJSON?.() ?? {},
@@ -163,6 +165,17 @@ export class NavigationState {
     if (!system) throw new RangeError(`Unknown star system: ${systemId}`);
     return system;
   }
+}
+
+function compatibleNavigationGenerators(saved, current) {
+  const withoutSolarSystems = (versions) =>
+    Object.fromEntries(
+      Object.entries(versions).filter(([name]) => name !== 'solarSystems'),
+    );
+  return (
+    JSON.stringify(sortKeys(withoutSolarSystems(saved))) ===
+    JSON.stringify(sortKeys(withoutSolarSystems(current)))
+  );
 }
 
 function clonePlain(value) {

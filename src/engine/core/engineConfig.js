@@ -9,6 +9,9 @@ export const DEFAULT_ENGINE_CONFIG = Object.freeze({
     farPlane: 1000,
     initialPosition: Object.freeze([0, 0, 6]),
   }),
+  renderer: Object.freeze({
+    logarithmicDepthBuffer: true,
+  }),
   retro: Object.freeze({
     enabled: true,
     internalHeight: 270,

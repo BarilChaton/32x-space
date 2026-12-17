@@ -26,7 +26,12 @@ function createUniverse() {
   const universe = {
     universeId: 'navigation-test-universe',
     masterSeed: 'navigation-test-seed',
-    generatorVersions: { universe: '1' },
+    generatorVersions: {
+      universe: '1',
+      sector: '1',
+      stars: '1',
+      solarSystems: '1',
+    },
     configuration: { starSystemCount: systems.length },
     systems,
     config: { baselineJumpRangeLy: 5, sectorDiameterLy: 20 },
@@ -195,6 +200,24 @@ test('binary and trinary stellar systems each have one navigable starfield point
   assert.equal(starfield.systemIds.filter((id) => id === 'forward').length, 1);
   assert.equal(starfield.points.geometry.getAttribute('position').count, 3);
   assert.equal(starfield.decoration.userData.selectable, false);
+  const oldDecoration = starfield.decoration;
+  let decorationGeometryDisposed = false;
+  oldDecoration.geometry.addEventListener(
+    'dispose',
+    () => (decorationGeometryDisposed = true),
+  );
+  starfield.setRadius(25_000);
+  assert.equal(starfield.radius, 25_000);
+  assert.equal(decorationGeometryDisposed, true);
+  assert.ok(
+    Math.abs(
+      Math.hypot(
+        starfield.decoration.geometry.getAttribute('position').getX(0),
+        starfield.decoration.geometry.getAttribute('position').getY(0),
+        starfield.decoration.geometry.getAttribute('position').getZ(0),
+      ) - 25_000,
+    ) < 0.01,
+  );
   starfield.setCurrentSystem('forward');
   assert.equal(starfield.systemIds.length, universe.systems.length - 1);
   assert.equal(starfield.systemIds.includes('home'), true);
@@ -225,6 +248,13 @@ test('navigation state persists in gameState and safely rejects invalid identifi
   assert.equal(restored.destinationId, 'far');
   assert.deepEqual([...restored.discoveredIds].sort(), ['forward', 'home']);
   assert.equal(restored.candidateId, null);
+
+  const solarGeneratorUpgrade = JSON.parse(JSON.stringify(saveState));
+  universe.generatorVersions.solarSystems = '2';
+  assert.equal(restored.restoreGameState(solarGeneratorUpgrade), true);
+  universe.generatorVersions.sector = '2';
+  assert.equal(restored.restoreGameState(solarGeneratorUpgrade), false);
+  universe.generatorVersions.sector = '1';
 
   saveState.navigation.destinationId = 'outdated-system';
   saveState.navigation.currentSystemId = 'outdated-current';

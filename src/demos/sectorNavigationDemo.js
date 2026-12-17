@@ -22,7 +22,10 @@ import { InterstellarSystemEnvironment } from './interstellarSystemEnvironment.j
 import { RetroTravelEffects } from './retroTravelEffects.js';
 import { NavigableStarfield } from '../engine/rendering/navigableStarfield.js';
 import { UniverseGenerator } from '../game/universe/universeGenerator.js';
-import { FlightDemo } from './flightDemo.js';
+import {
+  FlightDemo,
+  FLIGHT_DEMO_SHIP_DIMENSIONS_METRES,
+} from './flightDemo.js';
 import { NavigationState } from '../game/navigation/navigationState.js';
 import { NavigationHud } from '../game/navigation/navigationHud.js';
 import {
@@ -30,6 +33,11 @@ import {
   StarTargetingSystem,
 } from '../game/navigation/starTargetingSystem.js';
 import { SectorMap } from '../game/navigation/sectorMap.js';
+import {
+  apparentAngularDiameterRadians,
+  METRES_PER_AU,
+  systemRenderFarPlane,
+} from './celestialScale.js';
 
 const key = (code, scale = 1, modifiers = []) => ({
   type: 'key',
@@ -65,8 +73,6 @@ const MAP_BINDINGS = {
   mapClose: [key('Escape'), button(1)],
 };
 
-const METRES_PER_AU = 149_597_870_700;
-const DISPLAY_UNITS_PER_AU = 12;
 let demoInstance = 0;
 
 /** Integrated procedural solar-system, cruise, and interstellar travel demo. */
@@ -108,11 +114,11 @@ export class SectorNavigationDemo {
       {
         includeTemporaryStarfield: false,
         flightConfig: {
-          maxSpeed: 0.03,
-          boostSpeed: 0.06,
-          acceleration: 0.03,
-          deceleration: 0.025,
-          braking: 0.06,
+          maxSpeed: 20_000,
+          boostSpeed: 50_000,
+          acceleration: 15_000,
+          deceleration: 10_000,
+          braking: 30_000,
         },
       },
     );
@@ -122,6 +128,7 @@ export class SectorNavigationDemo {
       position: this.initialStellarFrame.position.clone(),
       rotation: this.initialStellarFrame.rotation.clone(),
     };
+    this.previousCameraFar = engine.camera.far;
     this.previousEnvironmentFrames = engine.environments.frames;
     engine.environments.frames = this.flight.frames;
     this.previousFloatingOrigin = engine.floatingOrigin;
@@ -141,11 +148,7 @@ export class SectorNavigationDemo {
     this.systemEnvironments = new Map();
     this.environmentIds = new Map();
     this.simulationRate = 86_400;
-    this.metresPerLocalUnit = METRES_PER_AU / DISPLAY_UNITS_PER_AU;
-    const shipPosition = new THREE.Vector3(0, 0, DISPLAY_UNITS_PER_AU * 0.5);
-    this.world.getComponent(this.flight.entity, TransformComponent).teleport({
-      position: shipPosition,
-    });
+    this.metresPerLocalUnit = 1;
     this.world.addComponent(
       this.flight.player,
       new PersistentEntityComponent(`${this.universe.universeId}:player`),
@@ -270,11 +273,8 @@ export class SectorNavigationDemo {
     this.currentEnvironmentId = currentEnvironment;
     this.currentPresentation = this.systemEnvironments.get(current.id);
     this.currentPresentation.presentation.setVisible(true);
-    this.astronomicalSync.synchronize(
-      SegmentedPosition.from([0, 0, 0.5], DISTANCE_UNITS.ASTRONOMICAL_UNITS, {
-        segmentSize: this.engine.coordinates.segmentSize,
-      }),
-    );
+    this.setSystemRenderRange(current.id);
+    this.applyArrival(this.flight.entity, this.getArrival(current));
     this.updateLocalTargeting();
   }
 
@@ -399,7 +399,7 @@ export class SectorNavigationDemo {
       towardStar,
     );
     const astronomicalPosition = SegmentedPosition.from(
-      position.toArray().map((value) => value / DISPLAY_UNITS_PER_AU),
+      position.toArray().map((value) => value / METRES_PER_AU),
       DISTANCE_UNITS.ASTRONOMICAL_UNITS,
       { segmentSize: this.engine.coordinates.segmentSize },
     );
@@ -481,9 +481,31 @@ export class SectorNavigationDemo {
     const destination = this.cruise?.getDestination
       ? this.getCruiseDestination(propulsion.destinationId)
       : null;
-    const authoritative = this.world
-      .getComponent(this.flight.entity, AstronomicalPositionComponent)
-      .position.toVector3();
+    const astronomicalPosition = this.world.getComponent(
+      this.flight.entity,
+      AstronomicalPositionComponent,
+    );
+    const authoritative = astronomicalPosition.position.toVector3();
+    const distanceMetres = destination
+      ? astronomicalPosition.position.distanceTo(destination.position)
+      : null;
+    const radiusMetres = destination?.radiusMetres ?? null;
+    const scaleDiagnostic = {
+      shipLengthMetres: FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.length,
+      shipWidthMetres: FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.width,
+      shipHeightMetres: FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.height,
+      bodyRadiusKm: radiusMetres === null ? null : radiusMetres / 1_000,
+      distanceToCenterMetres: distanceMetres,
+      altitudeMetres:
+        distanceMetres === null ? null : distanceMetres - radiusMetres,
+      angularDiameterDegrees:
+        distanceMetres === null
+          ? null
+          : THREE.MathUtils.radToDeg(
+              apparentAngularDiameterRadians(radiusMetres, distanceMetres),
+            ),
+      referenceFrame: astronomicalPosition.frameId,
+    };
     const environmentStats = this.engine.environments.getStats();
     const activeCount = environmentStats.environments.filter(
       (environment) =>
@@ -501,11 +523,7 @@ export class SectorNavigationDemo {
         this.navigation.destination?.name ??
         destination?.name ??
         null,
-      distanceMetres: destination
-        ? this.world
-            .getComponent(this.flight.entity, AstronomicalPositionComponent)
-            .position.distanceTo(destination.position)
-        : null,
+      distanceMetres,
       etaSeconds: isCruiseState(propulsion.state)
         ? this.cruise.getEstimatedArrivalSeconds(this.flight.entity)
         : this.navigation.destination
@@ -519,6 +537,7 @@ export class SectorNavigationDemo {
         ? this.navigation.distanceTo(this.navigation.destination.id)
         : null,
       localDestination: destination,
+      scaleDiagnostic,
       currentSystemName: this.navigation.currentSystem.name,
       authoritativePosition: `${(authoritative.x / METRES_PER_AU).toFixed(3)}, ${(authoritative.y / METRES_PER_AU).toFixed(3)}, ${(authoritative.z / METRES_PER_AU).toFixed(3)} AU`,
       activeEnvironments: activeCount,
@@ -567,6 +586,10 @@ export class SectorNavigationDemo {
       new THREE.Vector3(),
     );
     this.starfield.update(cameraPosition);
+    this.currentPresentation?.presentation.updateProjectedSizes(
+      this.engine.camera,
+      this.renderHeightPixels(),
+    );
     if (this.mapOpen) this.map.update();
     const shipTransform = this.world.getComponent(
       this.flight.entity,
@@ -647,8 +670,28 @@ export class SectorNavigationDemo {
       presentation.presentation.setVisible(true);
       this.currentPresentation = presentation;
       this.currentEnvironmentId = this.environmentIds.get(systemId);
+      this.setSystemRenderRange(systemId);
       this.localCandidate = null;
     }
+  }
+
+  setSystemRenderRange(systemId) {
+    const record = this.systemEnvironments.get(systemId);
+    if (!record) return;
+    const farPlane = systemRenderFarPlane(record.solarSystem);
+    this.engine.camera.far = farPlane;
+    this.engine.camera.updateProjectionMatrix();
+    this.starfield.setRadius(farPlane * 0.98);
+    record.presentation.updateProjectedSizes(
+      this.engine.camera,
+      this.renderHeightPixels(),
+    );
+  }
+
+  renderHeightPixels() {
+    return this.engine.config.retro.enabled
+      ? Math.max(1, this.engine.config.retro.internalHeight)
+      : window.innerHeight;
   }
 
   debugNextSystem() {
@@ -689,6 +732,8 @@ export class SectorNavigationDemo {
       unit: DISTANCE_UNITS.METRES,
       rotation: this.previousStellarFrame.rotation,
     });
+    this.engine.camera.far = this.previousCameraFar;
+    this.engine.camera.updateProjectionMatrix();
   }
 
   saveGameState(existing = {}) {

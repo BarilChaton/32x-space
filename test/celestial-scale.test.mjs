@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import { AstronomicalCoordinateSystem } from '../src/engine/coordinates/astronomicalCoordinates.js';
+import { World } from '../src/engine/ecs/world.js';
+import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
+import {
+  apparentAngularDiameterRadians,
+  celestialRadiusMetres,
+  METRES_PER_AU,
+  systemRenderFarPlane,
+} from '../src/demos/celestialScale.js';
+import { InterstellarSystemEnvironment } from '../src/demos/interstellarSystemEnvironment.js';
+
+function createSolarSystem() {
+  return {
+    systemId: 'scale-system',
+    stars: [
+      {
+        id: 'scale-star',
+        name: 'Scale Star',
+        radiusSolar: 1,
+        color: '#fff0bd',
+        orbit: null,
+      },
+    ],
+    planets: [
+      {
+        id: 'scale-planet',
+        name: 'Scale Planet',
+        radiusKm: 6_371,
+        classification: 'rocky',
+        baseColorPalette: ['#81715e'],
+        orbit: {
+          semiMajorAxisAu: 1,
+          eccentricity: 0,
+          inclinationRad: 0,
+          ascendingNodeRad: 0,
+          argumentOfPeriapsisRad: 0,
+          meanAnomalyAtEpochRad: 0,
+          periodSeconds: 31_557_600,
+        },
+      },
+    ],
+    moons: [],
+    rings: [],
+    asteroidBelts: [],
+  };
+}
+
+test('celestial radii and angular diameters use physical metres', () => {
+  assert.equal(celestialRadiusMetres({ radiusKm: 6_371 }), 6_371_000);
+  assert.equal(celestialRadiusMetres({ radiusSolar: 1 }), 695_700_000);
+  assert.ok(
+    Math.abs(apparentAngularDiameterRadians(5, 10) - Math.PI / 3) < 1e-12,
+  );
+  assert.equal(apparentAngularDiameterRadians(5, 5), Math.PI);
+  assert.throws(() => apparentAngularDiameterRadians(-1, 10), RangeError);
+});
+
+test('normal-flight body meshes and destinations preserve AU and kilometre scale', () => {
+  const solarSystem = createSolarSystem();
+  const scene = new THREE.Scene();
+  const coordinates = new AstronomicalCoordinateSystem();
+  const environment = new InterstellarSystemEnvironment({
+    scene,
+    solarSystem,
+    coordinates,
+  });
+  const planet = environment.meshes.get('scale-planet');
+  assert.equal(planet.geometry.parameters.radius, 6_371_000);
+  assert.ok(
+    Math.abs(planet.position.x - METRES_PER_AU) < 1,
+    'one AU should render as 149,597,870,700 metres',
+  );
+  assert.equal(
+    environment.destination('scale-planet', 0).radiusMetres,
+    6_371_000,
+  );
+  assert.ok(systemRenderFarPlane(solarSystem) > METRES_PER_AU);
+  assert.ok(
+    systemRenderFarPlane({
+      ...solarSystem,
+      planets: [
+        {
+          ...solarSystem.planets[0],
+          orbit: { ...solarSystem.planets[0].orbit, semiMajorAxisAu: 10 },
+        },
+      ],
+    }) >
+      METRES_PER_AU * 10,
+  );
+  const camera = new THREE.PerspectiveCamera(70, 1, 0.1, METRES_PER_AU * 2);
+  const point = environment.points.get('scale-planet');
+  for (const distanceAu of [10, 1]) {
+    planet.position.set(distanceAu * METRES_PER_AU, 0, 0);
+    point.position.copy(planet.position);
+    camera.position.set(0, 0, 0);
+    camera.lookAt(planet.position);
+    environment.updateProjectedSizes(camera, 270);
+    assert.equal(planet.visible, false);
+    assert.equal(point.visible, true);
+  }
+
+  for (const altitudeMetres of [700_000, 1_000]) {
+    camera.position.set(METRES_PER_AU, 0, -(6_371_000 + altitudeMetres));
+    camera.lookAt(planet.position);
+    environment.updateProjectedSizes(camera, 1_080);
+    assert.equal(planet.visible, true);
+    assert.equal(point.visible, false);
+  }
+  environment.dispose();
+});
+
+test('floating-origin rebasing preserves celestial positions relative to the camera', () => {
+  const solarSystem = createSolarSystem();
+  const world = new World();
+  const origin = new FloatingOriginSystem(world, { automatic: false });
+  const environment = new InterstellarSystemEnvironment({
+    scene: new THREE.Scene(),
+    solarSystem,
+    coordinates: new AstronomicalCoordinateSystem(),
+    floatingOrigin: origin,
+  });
+  const cameraPosition = new THREE.Vector3(10, 0, 0);
+  const before = environment
+    .renderPosition('scale-planet', 0)
+    .sub(cameraPosition);
+  const shift = new THREE.Vector3(100, -25, 50);
+  origin.rebase(shift);
+  cameraPosition.sub(shift);
+  const after = environment
+    .renderPosition('scale-planet', 0)
+    .sub(cameraPosition);
+  assert.ok(before.distanceTo(after) < 1e-9);
+  environment.dispose();
+  origin.dispose();
+  world.dispose();
+});

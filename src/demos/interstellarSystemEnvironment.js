@@ -4,10 +4,9 @@ import {
   SegmentedPosition,
 } from '../engine/coordinates/astronomicalCoordinates.js';
 import { calculateSolarSystemPositions } from '../game/universe/solarSystemPositions.js';
+import { celestialRadiusMetres, METRES_PER_AU } from './celestialScale.js';
 
-const DISPLAY_UNITS_PER_AU = 12;
-const METRES_PER_AU = 149_597_870_700;
-const METRES_PER_SOLAR_RADIUS = 695_700_000;
+const MESH_MINIMUM_DIAMETER_PIXELS = 1.5;
 
 /** Builds temporary low-poly solar-system views owned by an environment scope. */
 export class InterstellarSystemEnvironment {
@@ -19,6 +18,8 @@ export class InterstellarSystemEnvironment {
     this.group.name = `System ${solarSystem.systemId}`;
     this.meshes = new Map();
     this.bodies = new Map();
+    this.points = new Map();
+    this.bodyRadiiMetres = new Map();
     this.disposed = false;
     this.build();
     scene.add(this.group);
@@ -28,41 +29,32 @@ export class InterstellarSystemEnvironment {
 
   build() {
     for (const star of this.solarSystem.stars) {
-      const radius = THREE.MathUtils.clamp(
-        0.65 + Math.log10(star.radiusSolar + 1) * 0.7,
-        0.55,
-        3.2,
-      );
+      const radius = celestialRadiusMetres(star);
       this.addBody(
         star,
         new THREE.IcosahedronGeometry(radius, 1),
         new THREE.MeshBasicMaterial({
           color: new THREE.Color(star.color ?? '#fff0bd'),
-          flatShading: true,
         }),
       );
     }
     for (const planet of this.solarSystem.planets) {
-      const radius = presentationRadius(planet.radiusKm);
+      const radius = celestialRadiusMetres(planet);
       const color =
         planet.baseColorPalette?.[0] ??
         (planet.classification === 'iceGiant' ? '#85aeb7' : '#81715e');
       this.addBody(
         planet,
         new THREE.IcosahedronGeometry(radius, 2),
-        new THREE.MeshBasicMaterial({ color, flatShading: true }),
+        new THREE.MeshBasicMaterial({ color }),
       );
     }
     for (const moon of this.solarSystem.moons) {
       this.addBody(
         moon,
-        new THREE.IcosahedronGeometry(
-          Math.max(0.14, presentationRadius(moon.radiusKm) * 0.7),
-          1,
-        ),
+        new THREE.IcosahedronGeometry(celestialRadiusMetres(moon), 1),
         new THREE.MeshBasicMaterial({
           color: moon.composition === 'icy' ? 0x92cad4 : 0x9b8c76,
-          flatShading: true,
         }),
       );
     }
@@ -71,7 +63,7 @@ export class InterstellarSystemEnvironment {
         (planet) => planet.id === ring.parentPlanetId,
       );
       if (!parent) continue;
-      const radius = presentationRadius(parent.radiusKm);
+      const radius = celestialRadiusMetres(parent);
       const mesh = new THREE.Mesh(
         new THREE.RingGeometry(
           radius * ring.innerRadiusPlanetRadii,
@@ -91,8 +83,8 @@ export class InterstellarSystemEnvironment {
     for (const belt of this.solarSystem.asteroidBelts) {
       const mesh = new THREE.Mesh(
         new THREE.RingGeometry(
-          belt.innerRadiusAu * DISPLAY_UNITS_PER_AU,
-          belt.outerRadiusAu * DISPLAY_UNITS_PER_AU,
+          belt.innerRadiusAu * METRES_PER_AU,
+          belt.outerRadiusAu * METRES_PER_AU,
           48,
         ),
         new THREE.MeshBasicMaterial({
@@ -114,11 +106,28 @@ export class InterstellarSystemEnvironment {
     mesh.userData.bodyId = body.id;
     this.group.add(mesh);
     this.meshes.set(body.id, mesh);
-    if (
-      body.orbit ||
-      this.solarSystem.stars.some((star) => star.id === body.id)
-    ) {
+    const celestial =
+      body.orbit || this.solarSystem.stars.some((star) => star.id === body.id);
+    if (celestial) {
       this.bodies.set(body.id, body);
+      const radiusMetres = celestialRadiusMetres(body);
+      const point = new THREE.Points(
+        new THREE.BufferGeometry(),
+        new THREE.PointsMaterial({
+          color: material?.color ?? 0xffffff,
+          size: radiusMetres * 2,
+          sizeAttenuation: true,
+          depthWrite: true,
+        }),
+      );
+      point.geometry.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute([0, 0, 0], 3),
+      );
+      point.frustumCulled = false;
+      this.group.add(point);
+      this.points.set(body.id, point);
+      this.bodyRadiiMetres.set(body.id, radiusMetres);
     }
   }
 
@@ -140,8 +149,7 @@ export class InterstellarSystemEnvironment {
           if (parentPosition) mesh.position.fromArray(scaleAu(parentPosition));
         } else if (belt) {
           mesh.position.set(
-            ((belt.innerRadiusAu + belt.outerRadiusAu) / 2) *
-              DISPLAY_UNITS_PER_AU,
+            ((belt.innerRadiusAu + belt.outerRadiusAu) / 2) * METRES_PER_AU,
             0,
             0,
           );
@@ -149,7 +157,35 @@ export class InterstellarSystemEnvironment {
         continue;
       }
       const position = positions.get(body.id);
-      if (position) mesh.position.fromArray(scaleAu(position));
+      if (position) {
+        mesh.position.fromArray(scaleAu(position));
+        const point = this.points.get(id);
+        if (point) point.position.copy(mesh.position);
+      }
+    }
+  }
+
+  updateProjectedSizes(camera, viewportHeight) {
+    if (this.disposed || !camera || viewportHeight <= 0) return;
+    camera.updateMatrixWorld(true);
+    this.group.updateMatrixWorld(true);
+    const cameraPosition = camera.getWorldPosition(new THREE.Vector3());
+    const cameraDirection = camera.getWorldDirection(new THREE.Vector3());
+    const focalPixels =
+      viewportHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+    for (const [id, mesh] of this.meshes) {
+      const point = this.points.get(id);
+      if (!point) continue;
+      const bodyPosition = mesh.getWorldPosition(new THREE.Vector3());
+      const offset = bodyPosition.sub(cameraPosition);
+      const depth = offset.dot(cameraDirection);
+      const radius = this.bodyRadiiMetres.get(id);
+      const diameterPixels = depth > 0 ? (2 * radius * focalPixels) / depth : 0;
+      mesh.visible = diameterPixels >= MESH_MINIMUM_DIAMETER_PIXELS;
+      point.visible = depth > 0 && !mesh.visible;
+      if (point.visible) {
+        point.material.size = Math.max(2 * radius, depth / focalPixels);
+      }
     }
   }
 
@@ -170,9 +206,7 @@ export class InterstellarSystemEnvironment {
         DISTANCE_UNITS.ASTRONOMICAL_UNITS,
         { segmentSize: this.coordinates.segmentSize },
       ),
-      radiusMetres: body.radiusSolar
-        ? body.radiusSolar * METRES_PER_SOLAR_RADIUS
-        : Math.max(0, body.radiusKm ?? 0) * 1_000,
+      radiusMetres: celestialRadiusMetres(body),
       positionAu,
     };
   }
@@ -197,8 +231,7 @@ export class InterstellarSystemEnvironment {
     let radius = 0.5;
     for (const star of this.solarSystem.stars) {
       const position = positions.get(star.id) ?? [0, 0, 0];
-      const bodyRadiusAu =
-        ((star.radiusSolar ?? 1) * METRES_PER_SOLAR_RADIUS) / METRES_PER_AU;
+      const bodyRadiusAu = celestialRadiusMetres(star) / METRES_PER_AU;
       radius = Math.max(
         radius,
         new THREE.Vector3(...position).length() + bodyRadiusAu,
@@ -206,7 +239,7 @@ export class InterstellarSystemEnvironment {
     }
     for (const moon of this.solarSystem.moons) {
       const position = positions.get(moon.id) ?? [0, 0, 0];
-      const bodyRadiusAu = ((moon.radiusKm ?? 0) * 1_000) / METRES_PER_AU;
+      const bodyRadiusAu = celestialRadiusMetres(moon) / METRES_PER_AU;
       radius = Math.max(
         radius,
         new THREE.Vector3(...position).length() + bodyRadiusAu,
@@ -214,7 +247,7 @@ export class InterstellarSystemEnvironment {
     }
     for (const planet of this.solarSystem.planets) {
       const position = positions.get(planet.id) ?? [0, 0, 0];
-      const bodyRadiusAu = ((planet.radiusKm ?? 0) * 1_000) / METRES_PER_AU;
+      const bodyRadiusAu = celestialRadiusMetres(planet) / METRES_PER_AU;
       radius = Math.max(
         radius,
         new THREE.Vector3(...position).length() + bodyRadiusAu,
@@ -228,17 +261,15 @@ export class InterstellarSystemEnvironment {
         const clear = [
           ...this.solarSystem.stars.map((body) => ({
             body,
-            radius:
-              ((body.radiusSolar ?? 1) * METRES_PER_SOLAR_RADIUS) /
-              METRES_PER_AU,
+            radius: celestialRadiusMetres(body) / METRES_PER_AU,
           })),
           ...this.solarSystem.planets.map((body) => ({
             body,
-            radius: ((body.radiusKm ?? 0) * 1_000) / METRES_PER_AU,
+            radius: celestialRadiusMetres(body) / METRES_PER_AU,
           })),
           ...this.solarSystem.moons.map((body) => ({
             body,
-            radius: ((body.radiusKm ?? 0) * 1_000) / METRES_PER_AU,
+            radius: celestialRadiusMetres(body) / METRES_PER_AU,
           })),
         ].every(({ body, radius: bodyRadius }) => {
           const bodyPosition = positions.get(body.id) ?? [0, 0, 0];
@@ -247,10 +278,10 @@ export class InterstellarSystemEnvironment {
             bodyRadius + 0.02
           );
         });
-        if (clear) return candidate.multiplyScalar(DISPLAY_UNITS_PER_AU);
+        if (clear) return candidate.multiplyScalar(METRES_PER_AU);
       }
     }
-    return new THREE.Vector3(0, 0, (radius + 3) * DISPLAY_UNITS_PER_AU);
+    return new THREE.Vector3(0, 0, (radius + 3) * METRES_PER_AU);
   }
 
   setVisible(visible) {
@@ -276,15 +307,13 @@ export class InterstellarSystemEnvironment {
     for (const material of materials) material.dispose();
     this.meshes.clear();
     this.bodies.clear();
+    this.points.clear();
+    this.bodyRadiiMetres.clear();
   }
 }
 
-function presentationRadius(radiusKm) {
-  return Math.max(0.18, Math.min(1.7, Math.log10(radiusKm + 1) * 0.28));
-}
-
 function scaleAu(position) {
-  return position.map((component) => component * DISPLAY_UNITS_PER_AU);
+  return position.map((component) => component * METRES_PER_AU);
 }
 
 function deterministicDirections(count) {

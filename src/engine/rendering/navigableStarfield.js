@@ -25,6 +25,8 @@ export class NavigableStarfield {
     this.universe = universe;
     this.directionForSystem = directionForSystem;
     this.radius = radius;
+    this.decorativeStarCount = decorativeStarCount;
+    this.seed = seed;
     this.group = new THREE.Group();
     this.group.name = 'Navigable starfield';
     this.geometry = new THREE.BufferGeometry();
@@ -75,6 +77,26 @@ export class NavigableStarfield {
     );
     this.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     this.geometry.computeBoundingSphere();
+  }
+
+  setRadius(radius) {
+    if (!Number.isFinite(radius) || radius <= 0) {
+      throw new RangeError('Navigable starfield radius must be positive.');
+    }
+    if (radius === this.radius) return;
+    this.radius = radius;
+    const currentSystemId = this.currentSystemId;
+    this.currentSystemId = null;
+    if (currentSystemId) this.setCurrentSystem(currentSystemId);
+    this.group.remove(this.decoration);
+    this.decoration.geometry.dispose();
+    this.decoration.material.dispose();
+    this.decoration = createDecorativeStars(
+      this.decorativeStarCount,
+      this.seed,
+      radius,
+    );
+    this.group.add(this.decoration);
   }
 
   /** Centers the field on the render camera; a floating-origin shift changes no direction. */

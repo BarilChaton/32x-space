@@ -469,6 +469,22 @@ button:focus-visible {
   white-space: pre-line;
 }
 
+.navigation-hud__scale {
+  position: absolute;
+  left: 34px;
+  bottom: 112px;
+  min-width: 280px;
+  max-width: min(390px, calc(100vw - 48px));
+  padding: 10px 12px;
+  border: 1px solid rgb(52 113 132 / 72%);
+  background: rgb(5 12 20 / 78%);
+  color: #71f6dc;
+  font-size: 9px;
+  line-height: 1.65;
+  letter-spacing: 0.1em;
+  white-space: pre-line;
+}
+
 .navigation-hud__device {
   right: 34px;
   bottom: 58px;

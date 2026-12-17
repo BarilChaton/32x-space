@@ -46,6 +46,7 @@ export class Engine {
       ...DEFAULT_ENGINE_CONFIG,
       ...config,
       camera: { ...DEFAULT_ENGINE_CONFIG.camera, ...config.camera },
+      renderer: { ...DEFAULT_ENGINE_CONFIG.renderer, ...config.renderer },
       retro: { ...DEFAULT_ENGINE_CONFIG.retro, ...config.retro },
     };
     this.scene = new THREE.Scene();
@@ -88,6 +89,7 @@ export class Engine {
       canvas,
       camera: this.camera,
       retro: this.config.retro,
+      logarithmicDepthBuffer: this.config.renderer.logarithmicDepthBuffer,
     });
     this.input = new InputManager(canvas, config.input);
     this.fpsCounter = new FpsCounter(fpsElement, this.config.fpsUpdateInterval);

@@ -30,6 +30,7 @@ export class NavigationHud {
       <output class="navigation-hud__readout" aria-live="polite"></output>
       <output class="navigation-hud__travel" aria-live="polite"></output>
       <output class="navigation-hud__debug" aria-live="polite"></output>
+      <output class="navigation-hud__scale" aria-live="polite"></output>
       <output class="navigation-hud__device"></output>
       <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / Q CANCEL / M SECTOR MAP</output>
     `;
@@ -37,6 +38,7 @@ export class NavigationHud {
     this.device = this.root.querySelector('.navigation-hud__device');
     this.travelReadout = this.root.querySelector('.navigation-hud__travel');
     this.debugReadout = this.root.querySelector('.navigation-hud__debug');
+    this.scaleReadout = this.root.querySelector('.navigation-hud__scale');
     this.candidateMarker = this.root.querySelector('[data-marker="candidate"]');
     this.destinationMarker = this.root.querySelector(
       '[data-marker="destination"]',
@@ -122,6 +124,17 @@ export class NavigationHud {
       `ACTIVE ENVIRONMENTS ${travel.activeEnvironments ?? '--'}`,
       `RESOURCES ${travel.resourceUsage ?? '--'} / FPS ${travel.fps ?? '--'}`,
     ].join('\n');
+    const scale = travel.scaleDiagnostic;
+    this.scaleReadout.textContent = scale
+      ? [
+          `SHIP ${scale.shipLengthMetres}M L / ${scale.shipWidthMetres}M W / ${scale.shipHeightMetres}M H`,
+          `BODY RADIUS ${Number.isFinite(scale.bodyRadiusKm) ? `${formatNumber(scale.bodyRadiusKm)} KM` : '--'}`,
+          `CENTER DISTANCE ${Number.isFinite(scale.distanceToCenterMetres) ? formatDistance(scale.distanceToCenterMetres) : '--'}`,
+          `SURFACE ALTITUDE ${Number.isFinite(scale.altitudeMetres) ? formatDistance(scale.altitudeMetres) : '--'}`,
+          `ANGULAR DIAMETER ${Number.isFinite(scale.angularDiameterDegrees) ? formatAngularDiameter(scale.angularDiameterDegrees) : '--'}`,
+          `RENDER FRAME ${scale.referenceFrame ?? '--'}`,
+        ].join('\n')
+      : '';
   }
 
   positionMarker(marker, system, camera) {
@@ -178,6 +191,14 @@ function formatDuration(seconds) {
   if (seconds < 60) return `${seconds.toFixed(1)} S`;
   if (seconds < 3_600) return `${(seconds / 60).toFixed(1)} MIN`;
   return `${(seconds / 3_600).toFixed(1)} HR`;
+}
+
+function formatAngularDiameter(degrees) {
+  if (degrees >= 1) return `${degrees.toFixed(2)} DEG`;
+  const arcseconds = degrees * 3_600;
+  return arcseconds >= 1
+    ? `${arcseconds.toFixed(1)} ARCSEC`
+    : `${(arcseconds * 1_000).toFixed(1)} MAS`;
 }
 
 /** Projects the same world direction into the active viewport and camera FOV. */

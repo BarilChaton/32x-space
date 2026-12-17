@@ -11,8 +11,9 @@ import { UniverseGenerator } from '../game/universe/universeGenerator.js';
 import { calculateSolarSystemPositions } from '../game/universe/solarSystemPositions.js';
 import { SolarSystemState } from '../game/universe/solarSystemState.js';
 import { FlightDemo } from './flightDemo.js';
+import { METRES_PER_AU, systemRenderFarPlane } from './celestialScale.js';
 
-const DISPLAY_UNITS_PER_AU = 12;
+const TECHNICAL_METRES_PER_DISPLAY_UNIT = METRES_PER_AU / 200;
 
 /** Interactive technical visualization and cockpit targeting sample. */
 export class SolarSystemDemo {
@@ -37,6 +38,7 @@ export class SolarSystemDemo {
       position: stellarFrame.position.clone(),
       rotation: stellarFrame.rotation.clone(),
     };
+    this.previousCameraFar = engine.camera.far;
     this.releaseFloatingOrigin = engine.floatingOrigin?.registerParticipant(
       (shift) => this.group.position.sub(shift),
     );
@@ -86,6 +88,12 @@ export class SolarSystemDemo {
     this.selectSystem(this.universe.systems[0].id);
   }
 
+  setSystemRenderRange() {
+    if (!this.solarSystem) return;
+    this.engine.camera.far = systemRenderFarPlane(this.solarSystem);
+    this.engine.camera.updateProjectionMatrix();
+  }
+
   populateSystems() {
     this.elements.systemSelect.replaceChildren(
       ...this.universe.systems.map((system, index) => {
@@ -124,6 +132,7 @@ export class SolarSystemDemo {
       this.universe,
       system.id,
     );
+    this.setSystemRenderRange();
     this.generationMs = performance.now() - start;
     this.state.setSimulationTime(0);
     this.state.systemId = system.id;
@@ -140,7 +149,7 @@ export class SolarSystemDemo {
       TransformComponent,
     );
     transform.teleport({
-      position: new THREE.Vector3(0, 0, DISPLAY_UNITS_PER_AU * 0.5),
+      position: new THREE.Vector3(0, 0, METRES_PER_AU * 0.5),
       rotation: new THREE.Quaternion(),
     });
     this.engine.renderSystem.resetInterpolation(this.flight.entity);
@@ -191,13 +200,14 @@ export class SolarSystemDemo {
         1.25,
         0.7 + Math.log10(star.luminositySolar + 1) * 0.18,
       );
-      const radius = Math.max(
-        0.55,
-        Math.min(
-          3.2,
-          Math.log10(star.radiusSolar + 1) * 1.4 * luminosityFactor,
-        ),
-      );
+      const radius =
+        Math.max(
+          0.55,
+          Math.min(
+            3.2,
+            Math.log10(star.radiusSolar + 1) * 1.4 * luminosityFactor,
+          ),
+        ) * TECHNICAL_METRES_PER_DISPLAY_UNIT;
       const material = new THREE.MeshBasicMaterial({
         color: new THREE.Color(star.color ?? '#fff0bd').multiplyScalar(
           luminosityFactor,
@@ -212,7 +222,8 @@ export class SolarSystemDemo {
 
   buildPlanets() {
     for (const planet of this.solarSystem.planets) {
-      const radius = presentationRadius(planet.radiusKm);
+      const radius =
+        presentationRadius(planet.radiusKm) * TECHNICAL_METRES_PER_DISPLAY_UNIT;
       const geometry = new THREE.IcosahedronGeometry(radius, 2);
       applySurfaceColors(
         geometry,
@@ -222,7 +233,6 @@ export class SolarSystemDemo {
       );
       const material = new THREE.MeshBasicMaterial({
         vertexColors: true,
-        flatShading: true,
       });
       this.addMesh(new THREE.Mesh(geometry, material), planet.id);
     }
@@ -230,13 +240,14 @@ export class SolarSystemDemo {
 
   buildMoons() {
     for (const moon of this.solarSystem.moons) {
-      const radius = Math.max(0.16, presentationRadius(moon.radiusKm) * 0.72);
+      const radius =
+        Math.max(0.16, presentationRadius(moon.radiusKm) * 0.72) *
+        TECHNICAL_METRES_PER_DISPLAY_UNIT;
       this.addMesh(
         new THREE.Mesh(
           new THREE.IcosahedronGeometry(radius, 1),
           new THREE.MeshBasicMaterial({
             color: moon.composition === 'icy' ? 0x92cad4 : 0x9b8c76,
-            flatShading: true,
           }),
         ),
         moon.id,
@@ -250,7 +261,8 @@ export class SolarSystemDemo {
         (planet) => planet.id === ring.parentPlanetId,
       );
       if (!parent) throw new Error(`Ring ${ring.id} has no parent planet.`);
-      const planetRadius = presentationRadius(parent.radiusKm);
+      const planetRadius =
+        presentationRadius(parent.radiusKm) * TECHNICAL_METRES_PER_DISPLAY_UNIT;
       const geometry = new THREE.RingGeometry(
         planetRadius * ring.innerRadiusPlanetRadii,
         planetRadius * ring.outerRadiusPlanetRadii,
@@ -274,8 +286,8 @@ export class SolarSystemDemo {
     for (const belt of this.solarSystem.asteroidBelts) {
       const mesh = new THREE.Mesh(
         new THREE.RingGeometry(
-          belt.innerRadiusAu * DISPLAY_UNITS_PER_AU,
-          belt.outerRadiusAu * DISPLAY_UNITS_PER_AU,
+          belt.innerRadiusAu * METRES_PER_AU,
+          belt.outerRadiusAu * METRES_PER_AU,
           64,
         ),
         new THREE.MeshBasicMaterial({
@@ -303,9 +315,7 @@ export class SolarSystemDemo {
           ? moonPositionAu(this.solarSystem, body, time)
           : this.positionForBodyAu(body, time);
         points.push(
-          new THREE.Vector3(
-            ...position.map((value) => value * DISPLAY_UNITS_PER_AU),
-          ),
+          new THREE.Vector3(...position.map((value) => value * METRES_PER_AU)),
         );
       }
       const geometry = new THREE.BufferGeometry().setFromPoints(points);
@@ -352,9 +362,7 @@ export class SolarSystemDemo {
       .relativeTo(this.stellarFrameOrigin)
       .toArray()
       .map((metres) => fromMetres(metres, DISTANCE_UNITS.ASTRONOMICAL_UNITS));
-    return new THREE.Vector3(
-      ...localAu.map((value) => value * DISPLAY_UNITS_PER_AU),
-    );
+    return new THREE.Vector3(...localAu.map((value) => value * METRES_PER_AU));
   }
 
   worldPresentationPosition(body, time) {
@@ -433,7 +441,7 @@ export class SolarSystemDemo {
     const distanceAu = ship
       ? this.presentationPositionFromAu(position)
           .add(this.group.position)
-          .distanceTo(ship) / DISPLAY_UNITS_PER_AU
+          .distanceTo(ship) / METRES_PER_AU
       : 0;
     const classification =
       body.classification ??
@@ -532,6 +540,8 @@ export class SolarSystemDemo {
       unit: DISTANCE_UNITS.METRES,
       rotation: this.previousStellarFrame.rotation,
     });
+    this.engine.camera.far = this.previousCameraFar;
+    this.engine.camera.updateProjectionMatrix();
     this.flight.dispose();
   }
 }
@@ -560,8 +570,7 @@ function presentationRadius(radiusKm) {
 }
 
 function formatTarget(body, angle, shipPosition, bodyPosition) {
-  const distanceAu =
-    shipPosition.distanceTo(bodyPosition) / DISPLAY_UNITS_PER_AU;
+  const distanceAu = shipPosition.distanceTo(bodyPosition) / METRES_PER_AU;
   const classification =
     body.classification ??
     body.spectralClassification ??

@@ -5,7 +5,7 @@ import { PlanetGenerator } from './planetGenerator.js';
 import { PlanetaryRingGenerator } from './planetaryRingGenerator.js';
 import { createOrbitalConfiguration } from './orbitalConfiguration.js';
 
-export const SOLAR_SYSTEM_GENERATOR_VERSION = '1';
+export const SOLAR_SYSTEM_GENERATOR_VERSION = '2';
 
 export class PlanetarySystemGenerator {
   constructor(config = {}) {
@@ -69,15 +69,19 @@ export class PlanetarySystemGenerator {
         planet,
         new SeededRandom(deriveSeed(bodySeed, 'moon-count')),
       );
+      let previousMoon = null;
       for (let moonIndex = 0; moonIndex < moonCount; moonIndex += 1) {
-        moons.push(
-          this.moonGenerator.generate({
-            system,
-            planet,
-            index: moonIndex,
-            seed: deriveSeed(bodySeed, 'moon', moonIndex),
-          }),
-        );
+        const moon = this.moonGenerator.generate({
+          system,
+          planet,
+          index: moonIndex,
+          seed: deriveSeed(bodySeed, 'moon', moonIndex),
+          previousMoon,
+          centralMassSolar,
+        });
+        if (!moon) break;
+        moons.push(moon);
+        previousMoon = moon;
       }
 
       const ring = this.ringGenerator.generate({

@@ -4,6 +4,11 @@ import { createOrbitalConfiguration } from './orbitalConfiguration.js';
 import { EARTH_MASS_KG, EARTH_RADIUS_KM } from './planetGenerator.js';
 
 const GRAVITY = 9.80665;
+const SOLAR_MASS_KG = 1.98847e30;
+const METRES_PER_AU = 149_597_870_700;
+const MAX_MOON_ECCENTRICITY = 0.12;
+const MAX_STABLE_HILL_FRACTION = 0.4;
+const MIN_ORBITAL_GAP_PLANET_RADII = 0.1;
 
 export class MoonGenerator {
   generate({
@@ -11,6 +16,8 @@ export class MoonGenerator {
     planet,
     index,
     seed = deriveSeed(planet.seed, 'moon', index),
+    previousMoon = null,
+    centralMassSolar = sum(system?.stars ?? [], 'massSolar'),
   }) {
     if (!system?.id || !planet?.id || !Number.isInteger(index) || index < 0) {
       throw new TypeError(
@@ -27,15 +34,22 @@ export class MoonGenerator {
     const massKg = (4 / 3) * Math.PI * (radiusKm * 1000) ** 3 * densityKgM3;
     const radiusEarth = radiusKm / EARTH_RADIUS_KM;
     const massEarth = massKg / EARTH_MASS_KG;
-    const semiMajorAxisPlanetRadii = random.float(5, 65);
-    const semiMajorAxisAu =
-      (planet.radiusKm * semiMajorAxisPlanetRadii) / 149_597_870.7;
-    const parentMassSolar = planet.massKg / 1.98847e30;
+    const radiusPlanetRadii = radiusKm / planet.radiusKm;
+    const stableOrbit = this.createStableOrbit({
+      random,
+      planet,
+      radiusPlanetRadii,
+      previousMoon,
+      centralMassSolar,
+    });
+    if (!stableOrbit) return null;
+    const { semiMajorAxisPlanetRadii, semiMajorAxisAu } = stableOrbit;
+    const parentMassSolar = planet.massKg / SOLAR_MASS_KG;
     const orbit = createOrbitalConfiguration({
       random,
       semiMajorAxisAu,
       centralMassSolar: parentMassSolar,
-      eccentricityMaximum: 0.12,
+      eccentricityMaximum: MAX_MOON_ECCENTRICITY,
       inclinationMaximumRad: 0.25,
     });
     const composition = random.weighted([
@@ -70,6 +84,63 @@ export class MoonGenerator {
     };
   }
 
+  createStableOrbit({
+    random,
+    planet,
+    radiusPlanetRadii,
+    previousMoon,
+    centralMassSolar,
+  }) {
+    if (
+      !Number.isFinite(centralMassSolar) ||
+      centralMassSolar <= 0 ||
+      !planet.orbit
+    ) {
+      return null;
+    }
+    const hillRadiusPlanetRadii =
+      (planet.orbit.semiMajorAxisAu *
+        (1 - planet.orbit.eccentricity) *
+        METRES_PER_AU *
+        Math.cbrt(planet.massKg / (3 * centralMassSolar * SOLAR_MASS_KG))) /
+      (planet.radiusKm * 1_000);
+    const maximumSemiMajorAxisPlanetRadii = Math.min(
+      65,
+      (hillRadiusPlanetRadii * MAX_STABLE_HILL_FRACTION - radiusPlanetRadii) /
+        (1 + MAX_MOON_ECCENTRICITY),
+    );
+    const previousOuterRadius = previousMoon
+      ? previousMoon.semiMajorAxisPlanetRadii *
+          (1 + previousMoon.orbit.eccentricity) +
+        previousMoon.radiusKm / planet.radiusKm
+      : 0;
+    const minimumSemiMajorAxisPlanetRadii = previousMoon
+      ? Math.max(
+          5,
+          (previousOuterRadius +
+            radiusPlanetRadii +
+            MIN_ORBITAL_GAP_PLANET_RADII) /
+            (1 - MAX_MOON_ECCENTRICITY),
+        )
+      : 5;
+    if (maximumSemiMajorAxisPlanetRadii < minimumSemiMajorAxisPlanetRadii) {
+      return null;
+    }
+    const upperOrbit = Math.min(
+      maximumSemiMajorAxisPlanetRadii,
+      minimumSemiMajorAxisPlanetRadii * 1.35,
+    );
+    const semiMajorAxisPlanetRadii = random.float(
+      minimumSemiMajorAxisPlanetRadii,
+      upperOrbit,
+    );
+    return {
+      semiMajorAxisPlanetRadii,
+      semiMajorAxisAu:
+        (planet.radiusKm * semiMajorAxisPlanetRadii * 1_000) / METRES_PER_AU,
+    };
+  }
+
   static positionAt(moon, simulationTimeSeconds, planetPositionAu) {
     const relative = calculateOrbitalPosition(
       moon.orbit,
@@ -77,4 +148,8 @@ export class MoonGenerator {
     );
     return relative.map((value, axis) => value + planetPositionAu[axis]);
   }
+}
+
+function sum(items, property) {
+  return items.reduce((total, item) => total + (item[property] ?? 0), 0);
 }

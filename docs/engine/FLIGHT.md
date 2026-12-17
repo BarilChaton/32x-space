@@ -82,9 +82,9 @@ without changing the flight system.
 `maxSpeed`, `boostSpeed`, `acceleration`, `deceleration`, `braking`,
 `maneuverability`, `steeringSmoothing`, `steeringLimit`, `steeringCurve`, and
 `autoBank`. `FlightSystem` integrates local quaternion steering and forward
-movement in the existing fixed update. `FlightCamera` follows an ECS transform
-with exponentially smoothed position and orientation and never changes the
-ship's transform.
+movement in the existing fixed update. `FlightCamera` follows the interpolated
+render pose, tracking translation directly while smoothing its offset and
+orientation. It never changes the ship's authoritative transform.
 
 ## Integrated hangar demonstration
 

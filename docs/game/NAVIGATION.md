@@ -77,9 +77,11 @@ navigation.restoreGameState(result.save.gameState);
 
 In the `load()` result the document is available as `result.save`; pass
 `result.save.gameState` to `restoreGameState()`. A different universe ID, seed,
-generator version, or configuration is rejected. Unknown current IDs fall back
-to the generated starting system, unknown destinations are cleared, and unknown
-discovered IDs are discarded.
+non-solar generator version, or configuration is rejected. A solar-system
+generator version change remains compatible because it does not change stable
+star-system IDs. Unknown current IDs fall back to the generated starting
+system, unknown destinations are cleared, and unknown discovered IDs are
+discarded.
 The map candidate is transient and is not serialized. The demo has no save-slot
 UI; applications with save slots must call these APIs as part of their existing
 save/load flow.

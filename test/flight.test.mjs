@@ -13,6 +13,7 @@ import { FlightCamera } from '../src/engine/cameras/flightCamera.js';
 import {
   FlightSystem,
   SpaceshipFlightComponent,
+  VehicleCollisionComponent,
 } from '../src/engine/controllers/flightSystem.js';
 import {
   GamepadManager,
@@ -21,11 +22,15 @@ import {
 import { InputManager } from '../src/engine/input/inputManager.js';
 import { World } from '../src/engine/ecs/world.js';
 import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
+import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
 import {
   ReferenceFrameComponent,
   ReferenceFrameSystem,
 } from '../src/engine/coordinates/referenceFrameSystem.js';
-import { FlightDemo } from '../src/demos/flightDemo.js';
+import {
+  FlightDemo,
+  FLIGHT_DEMO_SHIP_DIMENSIONS_METRES,
+} from '../src/demos/flightDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
 function pad(axes = [0, 0, 0, 0], buttons = []) {
@@ -529,15 +534,27 @@ test('flight demo routes a separate character between flight and character camer
   const fixture = setupInput({}, () => []);
   const world = new World();
   const scene = new THREE.Scene();
-  world.addSystem(new RenderSystem(scene));
+  const renderSystem = world.addSystem(new RenderSystem(scene));
   const engine = {
     world,
     scene,
+    renderSystem,
     camera: new THREE.PerspectiveCamera(),
     input: fixture.input,
   };
   const hud = { speed: {}, thrust: {}, boost: {}, device: {} };
   const demo = new FlightDemo(engine, hud);
+  assert.deepEqual(FLIGHT_DEMO_SHIP_DIMENSIONS_METRES, {
+    length: 20,
+    width: 12,
+    height: 5,
+  });
+  assert.deepEqual(
+    world
+      .getComponent(demo.entity, VehicleCollisionComponent)
+      .halfExtents.toArray(),
+    [6, 2.5, 10],
+  );
   world.initialize();
   fixture.input.beginStep();
   world.fixedUpdate(1 / 60, fixture.input);
@@ -547,6 +564,31 @@ test('flight demo routes a separate character between flight and character camer
     world.getComponent(demo.player, PlayerControllerComponent).target,
     demo.entity,
   );
+  const shipTransform = world.getComponent(demo.entity, TransformComponent);
+  shipTransform.previousPosition.set(0, 0, 0);
+  shipTransform.position.set(0, 0, -1_000);
+  world.update(1 / 60, fixture.input, 0.25);
+  assert.ok(
+    engine.camera.position
+      .clone()
+      .sub(demo.ship.position)
+      .distanceTo(demo.camera.chaseOffset) < 1e-8,
+  );
+  const origin = new FloatingOriginSystem(world, {
+    automatic: false,
+    frames: demo.frames,
+    renderSystem,
+  });
+  origin.registerCamera(engine.camera);
+  origin.rebase(new THREE.Vector3(0, 0, -1_000));
+  world.update(1 / 60, fixture.input, 0.5);
+  assert.ok(
+    engine.camera.position
+      .clone()
+      .sub(demo.ship.position)
+      .distanceTo(demo.camera.chaseOffset) < 1e-8,
+  );
+  origin.dispose();
   demo.ownership.exitVehicle(demo.player, { frame: demo.entity });
   fixture.input.beginStep();
   world.fixedUpdate(1 / 60, fixture.input);
@@ -562,6 +604,89 @@ test('flight demo routes a separate character between flight and character camer
   world.fixedUpdate(1 / 60, fixture.input);
   world.update(1 / 60, fixture.input);
   assert.equal(fixture.input.activeContext, 'demo.flight');
+  demo.dispose();
+  world.dispose();
+  fixture.cleanup();
+});
+
+test('flight camera follows high-speed translation in chase and cockpit modes', () => {
+  const camera = new THREE.PerspectiveCamera();
+  const controller = new FlightCamera(camera);
+  const transform = new TransformComponent();
+  controller.update(0, transform);
+  for (const z of [-1_000, -100_000, -5_000_000_000, 0]) {
+    transform.position.z = z;
+    controller.update(1 / 60, transform);
+    assert.ok(
+      camera.position
+        .clone()
+        .sub(transform.position)
+        .distanceTo(controller.chaseOffset) < 1e-6,
+    );
+  }
+  controller.toggle();
+  controller.update(1 / 60, transform);
+  transform.position.z -= 100_000;
+  controller.update(1 / 60, transform);
+  assert.ok(
+    camera.position
+      .clone()
+      .sub(transform.position)
+      .distanceTo(controller.cockpitOffset) < 1e-6,
+  );
+});
+
+test('flight demo chase camera tracks the rendered ship during thrust and boost', () => {
+  const fixture = setupInput({}, () => []);
+  const world = new World();
+  const scene = new THREE.Scene();
+  const renderSystem = world.addSystem(new RenderSystem(scene));
+  const engine = {
+    world,
+    scene,
+    renderSystem,
+    camera: new THREE.PerspectiveCamera(),
+    input: fixture.input,
+  };
+  const demo = new FlightDemo(
+    engine,
+    { speed: {}, thrust: {}, boost: {}, device: {} },
+    {
+      flightConfig: {
+        maxSpeed: 20_000,
+        boostSpeed: 50_000,
+        acceleration: 30_000,
+      },
+    },
+  );
+  world.initialize();
+  fixture.key('keydown', 'KeyW');
+  for (const boost of [false, true]) {
+    if (boost) fixture.key('keydown', 'ShiftLeft');
+    for (let i = 0; i < 120; i++) {
+      fixture.input.beginStep();
+      world.fixedUpdate(1 / 60, fixture.input);
+      fixture.input.endStep();
+      world.update(1 / 60, fixture.input, 0.4);
+      assert.ok(
+        engine.camera.position
+          .clone()
+          .sub(demo.ship.position)
+          .distanceTo(demo.camera.chaseOffset) < 1e-8,
+      );
+    }
+    if (!boost) {
+      assert.ok(
+        world.getComponent(demo.entity, SpaceshipFlightComponent).speed >
+          18_000,
+      );
+    } else {
+      assert.ok(
+        world.getComponent(demo.entity, SpaceshipFlightComponent).speed >
+          20_000,
+      );
+    }
+  }
   demo.dispose();
   world.dispose();
   fixture.cleanup();

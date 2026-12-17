@@ -15,6 +15,9 @@ by the technical demo; generated descriptors contain no runtime handles.
   planets, moons, rings and optional asteroid belts.
 - `PlanetGenerator`, `MoonGenerator`, `PlanetaryRingGenerator` and
   `AsteroidBeltGenerator` own their corresponding body descriptor generation.
+- The current generator constrains moon orbital shells to avoid overlap and
+  remain inside 0.4 of each parent planet's Hill radius. Systems without enough
+  stable orbital space generate fewer moons.
 - `orbitalConfiguration.js` produces deterministic orbital elements.
   `orbitalMechanics.js` and `solarSystemPositions.js` calculate positions from
   absolute simulation time rather than frame-to-frame integration.
@@ -46,6 +49,9 @@ Persistent IDs are namespaced under stable system and parent IDs, for example
 `<system-id>:planet-2` and `<planet-id>:moon-0`. They do not use ECS IDs,
 streaming order or render-object identity. The solar-system algorithm version
 is recorded separately in the universe manifest's `generatorVersions`.
+Version 2 corrects moon orbital spacing without changing universe seeds,
+star-system IDs, planet IDs or planet orbits. Older saved moon selections that
+no longer resolve are cleared during restore.
 
 ## Planet classes and physical properties
 
@@ -91,15 +97,22 @@ simulated.
 
 ## Coordinates and rendering integration
 
-The technical demo places the selected system in the existing `stellar`
-astronomical frame. Authoritative system coordinates remain in light-years and
-body orbits remain in AU; `SegmentedPosition` and `AstronomicalCoordinateSystem`
-convert those values before local, camera-relative presentation. A fixed
-display scale and deliberately exaggerated spherical radii improve technical
-visibility without modifying generated orbital data. The demo's scene meshes
-are render-only; no distant body is added to collision physics.
+The integrated travel renderer places the selected system in the existing
+`stellar` astronomical frame. Authoritative system coordinates remain in
+light-years and body orbits remain in AU; local transforms and rendering use
+metres, while generated planet/moon radii in kilometres are multiplied by
+1,000. Star radii in solar units use the physical solar-radius conversion.
+Normal flight preserves true body radii, orbital directions, apparent angular
+sizes and depth. Sub-pixel bodies are rendered as points with size derived from
+angular diameter; logarithmic depth and a system-dependent camera far plane
+support astronomical distances.
 
-The Solar System Generation Demo allows inspection of any of the generated 250
+The Solar System Generation Lab is explicitly a technical inspection view:
+orbital positions and displayed distances remain physical, while its low-poly
+body radii are exaggerated for readability. Its meshes remain render-only and
+do not add distant-body collision physics.
+
+The Solar System Generation Lab allows inspection of any of the generated 250
 systems, shows optional orbital paths, advances a controllable simulation clock,
 and renders low-poly stars, planets, moons, rings and belt bands through the
 engine's retro renderer. Stellar color, radius and luminosity influence their
@@ -122,7 +135,7 @@ flight targets.
 - `UniverseGenerator.generateSolarSystem(universe, systemId)`
 - `PlanetarySystemGenerator.generate(starSystem)`
 - `PlanetGenerator.generate({ system, index, seed, orbit, habitableZoneAu })`
-- `MoonGenerator.generate({ system, planet, index, seed })`
+- `MoonGenerator.generate({ system, planet, index, seed, previousMoon, centralMassSolar })`
 - `PlanetaryRingGenerator.generate({ planet, index, seed })`
 - `AsteroidBeltGenerator.generate({ system, index, seed, innerRadiusAu, outerRadiusAu })`
 - `calculateOrbitalPeriodSeconds(semiMajorAxisAu, centralMassSolar)`

@@ -15,6 +15,7 @@ import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem
 import {
   FlightSystem,
   SpaceshipFlightComponent,
+  VehicleCollisionComponent,
 } from '../engine/controllers/flightSystem.js';
 import { SeededRandom } from '../engine/procedural/index.js';
 
@@ -49,6 +50,12 @@ export const FLIGHT_BINDINGS = {
   sectorMap: [key('KeyM'), button(3)],
   debugNextSystem: [key('F6')],
 };
+
+export const FLIGHT_DEMO_SHIP_DIMENSIONS_METRES = Object.freeze({
+  length: 20,
+  width: 12,
+  height: 5,
+});
 
 /** Temporary flight scene and input adapter; flight physics itself has no device dependencies. */
 export class FlightDemo {
@@ -101,7 +108,20 @@ export class FlightDemo {
     this.world.addComponent(this.entity, new ControlTargetComponent());
     this.world.addComponent(
       this.entity,
-      new PilotSeatComponent({ context: 'demo.flight' }),
+      new PilotSeatComponent({
+        context: 'demo.flight',
+        position: new THREE.Vector3(0, 1.8, -7),
+      }),
+    );
+    this.world.addComponent(
+      this.entity,
+      new VehicleCollisionComponent({
+        halfExtents: new THREE.Vector3(
+          FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.width / 2,
+          FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.height / 2,
+          FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.length / 2,
+        ),
+      }),
     );
     this.ownership.claimCharacter(this.player);
     this.ownership.enterVehicle(this.player, this.entity);
@@ -116,14 +136,21 @@ export class FlightDemo {
       flatShading: true,
       roughness: 1,
     });
-    const hull = new THREE.Mesh(new THREE.ConeGeometry(1, 4, 4), hullMaterial);
+    const hull = new THREE.Mesh(
+      new THREE.ConeGeometry(
+        FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.height / 2,
+        FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.length,
+        6,
+      ),
+      hullMaterial,
+    );
     hull.rotation.x = -Math.PI / 2;
     ship.add(hull);
     const wings = new THREE.Mesh(
-      new THREE.BoxGeometry(5, 0.22, 1.4),
+      new THREE.BoxGeometry(FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.width, 0.35, 6),
       wingMaterial,
     );
-    wings.position.z = 0.5;
+    wings.position.z = 1.5;
     ship.add(wings);
     this.ship = ship;
     this.world.addComponent(this.entity, new MeshRendererComponent(ship));
@@ -174,7 +201,7 @@ export class FlightDemo {
     engine.scene.add(this.environment);
     this.controlSystem = {
       fixedUpdate: (delta, input) => this.fixedUpdate(delta, input),
-      update: (delta, input) => this.update(delta, input),
+      update: (delta, input, alpha) => this.update(delta, input, alpha),
     };
     this.world.addSystem(this.controlSystem);
     this.flightSystem = this.world.addSystem(new FlightSystem());
@@ -302,14 +329,17 @@ export class FlightDemo {
     controls.boost = action('boost').held;
   }
 
-  update(delta, input) {
+  update(delta, input, alpha = 1) {
     const controller = this.world.getComponent(
       this.player,
       PlayerControllerComponent,
     );
     const piloting = controller.seat !== null;
     const target = piloting ? controller.target : this.player;
-    const transform = this.world.getComponent(target, TransformComponent);
+    const transform = this.engine.renderSystem.getInterpolatedTransform(
+      target,
+      alpha,
+    );
     const flight = piloting
       ? this.world.getComponent(target, SpaceshipFlightComponent)
       : null;

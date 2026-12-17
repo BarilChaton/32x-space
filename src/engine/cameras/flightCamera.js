@@ -5,8 +5,8 @@ export class FlightCamera {
   constructor(
     camera,
     {
-      chaseOffset = [0, 3, 10],
-      cockpitOffset = [0, 0.8, -1],
+      chaseOffset = [0, 6, 36],
+      cockpitOffset = [0, 1.8, -7],
       positionSmoothing = 5,
       rotationSmoothing = 8,
     } = {},
@@ -16,6 +16,7 @@ export class FlightCamera {
     this.cockpitOffset = new THREE.Vector3(...cockpitOffset);
     this.positionSmoothing = positionSmoothing;
     this.rotationSmoothing = rotationSmoothing;
+    this.smoothedOffset = new THREE.Vector3();
     this.mode = 'chase';
     this.look = { yaw: 0, pitch: 0 };
     this.initialized = false;
@@ -33,10 +34,7 @@ export class FlightCamera {
       this.mode === 'chase'
         ? this.chaseOffset
         : (cockpitPose?.position ?? this.cockpitOffset);
-    const targetPosition = offset
-      .clone()
-      .applyQuaternion(transform.rotation)
-      .add(transform.position);
+    const targetOffset = offset.clone().applyQuaternion(transform.rotation);
     const look = new THREE.Quaternion().setFromEuler(
       new THREE.Euler(this.look.pitch, this.look.yaw, 0, 'YXZ'),
     );
@@ -45,12 +43,12 @@ export class FlightCamera {
       targetRotation.multiply(cockpitPose.rotation);
     targetRotation.multiply(look);
     if (!this.initialized) {
-      this.camera.position.copy(targetPosition);
+      this.smoothedOffset.copy(targetOffset);
       this.camera.quaternion.copy(targetRotation);
       this.initialized = true;
     } else {
-      this.camera.position.lerp(
-        targetPosition,
+      this.smoothedOffset.lerp(
+        targetOffset,
         1 - Math.exp(-this.positionSmoothing * delta),
       );
       this.camera.quaternion.slerp(
@@ -58,5 +56,6 @@ export class FlightCamera {
         1 - Math.exp(-this.rotationSmoothing * delta),
       );
     }
+    this.camera.position.copy(transform.position).add(this.smoothedOffset);
   }
 }

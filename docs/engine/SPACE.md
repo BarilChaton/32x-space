@@ -86,17 +86,34 @@ scaled camera-relative vector without flattening absolute positions.
 `CameraRelativeRenderer` writes that vector to a render-only Three.js object.
 Choose `renderScale` and `maxDistance` for distant visual markers independently
 of local object scale. Distant rendering is visual only: it never creates or
-moves local colliders. Keep the camera near/far planes suitable for local
-geometry; the default camera range remains 0.1–1,000 metres rather than being
-expanded to astronomical distances.
+moves local colliders. Astronomical local-system scenes use physical metre
+coordinates, the engine's logarithmic depth buffer, and a camera far plane
+derived from the generated system's outer orbital extent. Celestial meshes use
+their physical radii; sub-pixel bodies switch to point rendering with screen
+coverage derived from their angular diameter. Camera ranges are restored when
+the system view is unloaded.
 
-The Phase 14 Solar System Generation Demo positions the selected star system in
-the existing `stellar` frame and evaluates generated AU orbits using segmented
-astronomical coordinates before local presentation. Its display scale and
-oversized low-poly spheres are render-only; they do not change the authoritative
-system origin or orbital elements. The visualization registers with an active
-floating origin so its scene group shifts with the local ship, while generated
-descriptors and interstellar directions remain unchanged.
+Normal gameplay rendering positions the selected star system in the existing
+`stellar` frame and evaluates generated AU orbits as metre coordinates using
+segmented astronomical positions. Ship dimensions, local transforms and
+celestial radii use metres; generated planet/moon radii convert from kilometres
+and stars from solar radii. Point fallbacks preserve direction and depth while
+keeping apparent angular size tied to physical radius and camera distance. The
+visualization registers with the active floating origin so its scene group
+shifts with the local ship, while generated descriptors and interstellar
+directions remain unchanged.
+
+The Solar System Generation Lab is a separate, clearly labeled technical
+inspection view. It retains a fixed exaggerated body display scale for
+readability, but orbital centers, targeting distances and orbital paths remain
+at authoritative AU separations.
+
+The Phase 15.1 scale error came from mapping one AU to 12 render units,
+combining that compressed orbit scale with a several-unit ship model and
+logarithmically exaggerated celestial radii. Normal travel now uses one metre
+per local unit, a documented 20-by-12-by-5 metre temporary ship, physical
+celestial radii, and the system's actual AU distances. Gameplay accessibility
+is provided by configurable cruise speeds rather than compressed astronomy.
 
 ## Streaming and lifecycle
 

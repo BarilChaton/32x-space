@@ -263,7 +263,9 @@ test('all 250 systems across multiple universe seeds support deterministic solar
     for (const system of universe.systems) {
       const solar = generator.generateSolarSystem(universe, system.id);
       assert.equal(solar.systemId, system.id);
+      assert.equal(solar.generatorVersion, '2');
       assert.ok(solar.planets.length <= 12);
+      assertGeneratedOrbitalShells(solar);
       assert.equal(
         generator.generateSolarSystem(universe, system.id).seed,
         solar.seed,
@@ -271,6 +273,65 @@ test('all 250 systems across multiple universe seeds support deterministic solar
     }
   }
 });
+
+function assertGeneratedOrbitalShells(solar) {
+  const metresPerAu = 149_597_870_700;
+  const kilometresPerAu = metresPerAu / 1_000;
+  const solarMassKg = 1.98847e30;
+  const centralMassSolar = solar.stars.reduce(
+    (total, star) => total + star.massSolar,
+    0,
+  );
+  const planets = [...solar.planets].sort(
+    (left, right) => left.orbit.semiMajorAxisAu - right.orbit.semiMajorAxisAu,
+  );
+  for (let index = 1; index < planets.length; index += 1) {
+    const previous = planets[index - 1];
+    const current = planets[index];
+    const previousOuterAu =
+      previous.orbit.semiMajorAxisAu * (1 + previous.orbit.eccentricity) +
+      previous.radiusKm / kilometresPerAu;
+    const currentInnerAu =
+      current.orbit.semiMajorAxisAu * (1 - current.orbit.eccentricity) -
+      current.radiusKm / kilometresPerAu;
+    assert.ok(
+      currentInnerAu > previousOuterAu,
+      `${previous.id} and ${current.id} planetary shells overlap`,
+    );
+  }
+
+  const moonsByPlanet = new Map();
+  for (const moon of solar.moons) {
+    const moons = moonsByPlanet.get(moon.parentPlanetId) ?? [];
+    moons.push(moon);
+    moonsByPlanet.set(moon.parentPlanetId, moons);
+  }
+  for (const planet of planets) {
+    const moons = (moonsByPlanet.get(planet.id) ?? []).sort(
+      (left, right) => left.orbit.semiMajorAxisAu - right.orbit.semiMajorAxisAu,
+    );
+    const hillRadiusAu =
+      planet.orbit.semiMajorAxisAu *
+      (1 - planet.orbit.eccentricity) *
+      Math.cbrt(planet.massKg / (3 * centralMassSolar * solarMassKg));
+    let previousOuterAu = -Infinity;
+    for (const moon of moons) {
+      const moonRadiusAu = moon.radiusKm / kilometresPerAu;
+      const innerAu =
+        moon.orbit.semiMajorAxisAu * (1 - moon.orbit.eccentricity) -
+        moonRadiusAu;
+      const outerAu =
+        moon.orbit.semiMajorAxisAu * (1 + moon.orbit.eccentricity) +
+        moonRadiusAu;
+      assert.ok(innerAu > previousOuterAu, `${moon.id} overlaps a moon orbit`);
+      assert.ok(
+        outerAu <= hillRadiusAu * 0.4 + 1e-12,
+        `${moon.id} exceeds the stable Hill-radius limit`,
+      );
+      previousOuterAu = outerAu;
+    }
+  }
+}
 
 test('generation remains valid across different universe seeds', () => {
   const generator = new UniverseGenerator(

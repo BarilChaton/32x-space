@@ -7,6 +7,8 @@ import {
   SegmentedPosition,
 } from '../src/engine/coordinates/astronomicalCoordinates.js';
 import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
+import { FlightCamera } from '../src/engine/cameras/flightCamera.js';
+import { RenderSystem } from '../src/engine/rendering/renderSystem.js';
 import {
   TransformComponent,
   PersistentEntityComponent,
@@ -32,6 +34,7 @@ import {
 import { AstronomicalFlightSyncSystem } from '../src/game/travel/astronomicalFlightSyncSystem.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { RetroTravelEffects } from '../src/demos/retroTravelEffects.js';
+import { SectorNavigationDemo } from '../src/demos/sectorNavigationDemo.js';
 
 function createCruiseFixture({
   world = new World(),
@@ -343,6 +346,49 @@ test('cruise authoritative movement remains stable through floating-origin rebas
   origin.dispose();
 });
 
+test('chase camera follows cruise render poses across floating-origin rebases', () => {
+  const world = new World();
+  const renderSystem = world.addSystem(new RenderSystem(new THREE.Scene()));
+  const origin = new FloatingOriginSystem(world, {
+    automatic: false,
+    renderSystem,
+  });
+  const fixture = createCruiseFixture({
+    world,
+    destination: new SegmentedPosition([0, 0, -1_000_000]),
+    config: { chargingSeconds: 0, acceleration: 20_000, maximumSpeed: 40_000 },
+    floatingOrigin: origin,
+  });
+  const camera = new FlightCamera(new THREE.PerspectiveCamera());
+  origin.registerCamera(camera.camera);
+  const follow = () => {
+    const pose = renderSystem.getInterpolatedTransform(fixture.entity, 0.5);
+    camera.update(1 / 60, pose);
+    assert.ok(
+      camera.camera.position
+        .clone()
+        .sub(pose.position)
+        .distanceTo(camera.chaseOffset) < 1e-8,
+    );
+  };
+  follow();
+  fixture.cruise.engage(fixture.entity, { destinationId: fixture.body.id });
+  world.fixedUpdate(0);
+  world.fixedUpdate(1);
+  follow();
+  origin.rebase(new THREE.Vector3(0, 0, -10_000));
+  fixture.sync.fixedUpdate();
+  follow();
+  world.fixedUpdate(1);
+  follow();
+  assert.ok(
+    world.getComponent(fixture.entity, PropulsionStateComponent)
+      .travelledMetres > 10_000,
+  );
+  world.dispose();
+  origin.dispose();
+});
+
 test('jump validation enforces destination range, safe departure, charging and cancellation', () => {
   let departureDistance = 5;
   const fixture = createJumpFixture({
@@ -418,6 +464,7 @@ test('jump cancellation aborts pending destination preparation without committin
 
 test('repeated jumps transfer persistent entities, update navigation, and release old environments', async () => {
   const world = new World();
+  const renderSystem = world.addSystem(new RenderSystem(new THREE.Scene()));
   const resources = new ResourceManager();
   const environments = new EnvironmentManager({
     world,
@@ -458,6 +505,27 @@ test('repeated jumps transfer persistent entities, update navigation, and releas
   });
   await environments.prepare('system:home');
   await environments.activate('system:home');
+  const origin = new FloatingOriginSystem(world, {
+    automatic: false,
+    renderSystem,
+  });
+  const sync = world.addSystem(
+    new AstronomicalFlightSyncSystem({
+      entity: ship,
+      coordinates: new AstronomicalCoordinateSystem(),
+      floatingOrigin: origin,
+    }),
+  );
+  const camera = new FlightCamera(new THREE.PerspectiveCamera());
+  origin.registerCamera(camera.camera);
+  camera.update(0, renderSystem.getInterpolatedTransform(ship));
+  const demo = {
+    world,
+    engine: { renderSystem },
+    flight: { camera },
+    floatingOrigin: origin,
+    astronomicalSync: sync,
+  };
 
   const transitions = new TransitionManager(environments);
   let starfieldSystemId = 'home';
@@ -491,11 +559,16 @@ test('repeated jumps transfer persistent entities, update navigation, and releas
         environmentIds.set(system.id, id);
         return id;
       },
-      getArrival: () => ({ position: new THREE.Vector3(1, 2, 3) }),
+      getArrival: () => ({
+        position: new THREE.Vector3(1_000_000, 2, 3),
+        rotation: new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(0, 1, 0),
+          Math.PI / 2,
+        ),
+        astronomicalPosition: new SegmentedPosition([1_000_000, 2, 3]),
+      }),
       applyArrival: ({ entity, arrival }) => {
-        world
-          .getComponent(entity, TransformComponent)
-          .position.copy(arrival.position);
+        SectorNavigationDemo.prototype.applyArrival.call(demo, entity, arrival);
         arrivalCount += 1;
       },
       onCommit: ({ destination }) => {
@@ -527,6 +600,15 @@ test('repeated jumps transfer persistent entities, update navigation, and releas
     await waitFor(() => jump.pending?.ready === true);
     jump.fixedUpdate(0);
     await waitFor(() => navigation.currentSystemId === targetId);
+    const pose = renderSystem.getInterpolatedTransform(ship, 0.5);
+    camera.update(1 / 60, pose);
+    assert.ok(
+      camera.camera.position
+        .clone()
+        .sub(pose.position)
+        .distanceTo(camera.chaseOffset.clone().applyQuaternion(pose.rotation)) <
+        1e-8,
+    );
   };
 
   await travelTo('near');
@@ -563,6 +645,7 @@ test('repeated jumps transfer persistent entities, update navigation, and releas
   world.removeSystem(jump);
   environments.dispose();
   world.dispose();
+  origin.dispose();
   resources.dispose();
 });
 

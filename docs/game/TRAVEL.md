@@ -30,6 +30,13 @@ map is not required for either travel system.
 - `InterstellarSystemEnvironment` is a demo-owned low-poly visualization. Each
   generated solar system is prepared in its own environment scope. Its render
   meshes and shader/particle resources are not persistent game state.
+- Normal travel uses metre-scale local transforms, exact planet/moon radii
+  converted from kilometres, and stellar radii converted from solar units.
+  Orbital positions remain at generated AU values. A logarithmic depth buffer
+  and system-dependent camera range support the local astronomical scene;
+  sub-pixel bodies use point rendering sized from physical angular diameter.
+  The separately labeled Solar System Generation Lab is the only view that
+  exaggerates body radii.
 - `RetroTravelEffects` is an original deterministic shader-based pixel-streak
   effect attached to the camera. It supports `intensity` from 0 to 1 and
   `reducedFlashing: true`; pass `travelEffectIntensity` and `reducedFlashing`
@@ -87,7 +94,7 @@ acceleration 25,000 m/s², deceleration 40,000 m/s², maximum speed 250,000 m/s,
 minimum engagement distance 50,000 m, arrival safety distance 20,000 m, and
 cooldown 3 seconds. The integrated demo overrides these values with
 gameplay-scaled travel speeds. `metresPerLocalUnit` must match the renderer's
-local display scale; it is not a physical-world configuration.
+local scale and is `1` for the integrated metre-scale travel renderer.
 
 Cruise APIs:
 
@@ -167,9 +174,12 @@ is separate, so map actions do not activate flight or propulsion actions.
 The navigation overlay reports propulsion mode, velocity, local or interstellar
 destination and distance, approximate arrival time, progress/charging,
 jump-range status, cooldown, and warnings. It also shows system, authoritative
-position, active environments, resource counts, and FPS. Distances use metres,
-kilometres, AU, and light-years as appropriate. The generated marker and
-propulsion readouts are synchronized from navigation and propulsion state.
+position, active environments, resource counts, and FPS. A technical scale
+readout shows the 20 m ship dimensions, selected body radius, center distance,
+surface altitude, apparent angular diameter and astronomical reference frame.
+Distances use metres, kilometres, AU, and light-years as appropriate. The
+generated marker and propulsion readouts are synchronized from navigation and
+propulsion state.
 
 ## Persistence and interruption recovery
 
@@ -213,6 +223,14 @@ systems are released when their environment or demo is unloaded. The existing
 retro renderer and low-resolution nearest-neighbor pipeline are unchanged.
 
 ## Demonstration and limitations
+
+The original scale mismatch came from rendering one AU as only 12 local units,
+while the temporary ship model was several units long and celestial radii were
+logarithmically exaggerated. That made the ship appear comparable to planets
+and compressed interplanetary distances. Normal travel now maps one local unit
+to one metre, renders body centers at authoritative AU distances and uses
+physical radii; the temporary ship is 20 m long, 12 m wide and 5 m high.
+Cruise speeds remain gameplay-tuned rather than compressing the universe.
 
 The integrated demo starts in one of the deterministically generated 250
 systems, renders its local celestial bodies, supports conventional flight and
