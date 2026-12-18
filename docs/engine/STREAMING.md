@@ -23,11 +23,11 @@ continue after cancellation. A replacement is created when more work is
 dispatched.
 
 The worker protocol accepts structured-cloneable inputs and returns plain data.
-It must not import Electron, ECS, or Three.js. `generationWorker.js` currently
-dispatches `terrain.generate`, implemented by the rendering-independent
-`generateTerrain()` function. To add another worker task, add a dispatch branch
-and a plain-data generator. Worker results automatically transfer their unique
-typed-array backing buffers back to the renderer.
+It must not import Electron, ECS, or Three.js. `generationWorker.js` dispatches
+`terrain.generate` and `terrain.spherical.generate`; the spherical task calls
+the rendering-independent `generateSphericalTerrainChunk()` function using a
+plain terrain profile and quadtree address. Worker results automatically
+transfer their unique typed-array backing buffers back to the renderer.
 
 ## Chunk lifecycle and budgets
 

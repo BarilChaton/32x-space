@@ -152,8 +152,10 @@ existing `gameState`, then selecting the matching `systemId` and calling
 and transient resources are never part of this snapshot.
 
 All properties are procedural approximations, not observational predictions.
-This phase does not implement N-body gravity, planetary surfaces, terrain
-streaming, atmospheric entry, landing, ecosystems, stations or civilizations.
+This phase does not implement N-body gravity, atmospheric entry, landing,
+ecosystems, stations or civilizations. Phase 16 adds a separate solid-body
+terrain descriptor and streaming inspection demo; see
+[PLANETARY_TERRAIN.md](./PLANETARY_TERRAIN.md) for its API and limitations.
 Interplanetary cruise and interstellar jumps are composed separately by the
 Phase 15 travel demo; they do not add planetary collision or landing mechanics.
 See [TRAVEL.md](./TRAVEL.md) for those mechanics and their limitations.

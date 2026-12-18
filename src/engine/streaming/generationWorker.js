@@ -1,4 +1,5 @@
 import { generateTerrain } from '../procedural/terrain.js';
+import { generateSphericalTerrainChunk } from '../procedural/sphericalTerrain.js';
 
 const activeTasks = new Map();
 
@@ -32,18 +33,21 @@ self.addEventListener('message', (event) => {
 });
 
 async function runTask(message, signal) {
-  if (message.type !== 'terrain.generate') {
-    throw new Error(`Unknown generation task type: ${message.type}`);
+  if (message.type === 'terrain.generate') {
+    return generateTerrain(message.payload, {
+      signal,
+      onProgress: (progress) =>
+        self.postMessage({
+          kind: 'progress',
+          taskId: message.taskId,
+          progress,
+        }),
+    });
   }
-  return generateTerrain(message.payload, {
-    signal,
-    onProgress: (progress) =>
-      self.postMessage({
-        kind: 'progress',
-        taskId: message.taskId,
-        progress,
-      }),
-  });
+  if (message.type === 'terrain.spherical.generate') {
+    return generateSphericalTerrainChunk(message.payload, { signal });
+  }
+  throw new Error(`Unknown generation task type: ${message.type}`);
 }
 
 function collectTransferables(value, result = new Set()) {

@@ -38,6 +38,9 @@
             <button id="solar-system-button" type="button">
               SOLAR SYSTEM DEMO
             </button>
+            <button id="planetary-terrain-button" type="button">
+              PLANETARY TERRAIN DEMO
+            </button>
             <button
               id="sector-button"
               type="button"
@@ -161,6 +164,47 @@
           <p>
             CLICK VIEW TO CAPTURE MOUSE / WASD FLIGHT / V COCKPIT OR CHASE / AIM
             TO TARGET LOCAL CELESTIAL BODIES
+          </p>
+        </section>
+        <section
+          id="planetary-terrain-panel"
+          class="solar-system-panel"
+          aria-label="Planetary terrain inspection"
+          hidden
+        >
+          <header>
+            <h2>PLANETARY TERRAIN INSPECTION</h2>
+            <button id="planetary-terrain-exit" type="button">EXIT DEMO</button>
+          </header>
+          <p>
+            PHYSICAL BODY SCALE / PROCEDURAL SURFACE / PROGRESSIVE CUBE-SPHERE
+            LOD
+          </p>
+          <form id="planetary-terrain-seed-form">
+            <label for="planetary-terrain-seed">UNIVERSE SEED</label>
+            <input id="planetary-terrain-seed" type="text" maxlength="128" />
+            <button type="submit">REGENERATE</button>
+          </form>
+          <label for="planetary-terrain-system">INSPECT STAR SYSTEM</label>
+          <select id="planetary-terrain-system"></select>
+          <label for="planetary-terrain-body">INSPECT SOLID BODY</label>
+          <select id="planetary-terrain-body"></select>
+          <label
+            ><input id="planetary-baseline" type="checkbox" /> FIXED SPHERE
+            DIAGNOSTIC</label
+          >
+          <label
+            ><input id="planetary-frustum" type="checkbox" checked /> FRUSTUM
+            CULLING</label
+          >
+          <label
+            ><input id="planetary-horizon" type="checkbox" checked /> HORIZON
+            CULLING</label
+          >
+          <pre id="planetary-terrain-stats" aria-live="polite"></pre>
+          <p>
+            CLICK VIEW TO CAPTURE MOUSE / W,S APPROACH OR RETREAT / ARROWS OR
+            LEFT STICK ORBIT / ESC RELEASE
           </p>
         </section>
         <section id="resource-debug" class="resource-debug" hidden>

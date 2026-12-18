@@ -85,6 +85,15 @@ of the Sega 32X era.
 - Never use MAI Code 2 for any task or subagent.
 - Keep game-specific universe and gameplay generation under `src/game/`;
   reusable deterministic math remains in `src/engine/procedural/`.
+- Keep generated planet and moon terrain descriptors and surface sampling
+  under `src/game/planets/`; reusable cube-sphere geometry and spherical
+  spatial algorithms belong in engine procedural/streaming modules.
+- Terrain must use each generated body's physical radius in metres and stable
+  planet/face/level/x/y chunk IDs. Keep noise in planet-relative directions,
+  worker payloads as plain data, and generated meshes/colliders out of saves.
+- Do not generate solid terrain for gas or ice giants. Keep planetary gravity
+  radial and derive local up from the body-relative position; preserve
+  authoritative astronomical coordinates across render-origin rebases.
 - One responsibility per class or module.
 - Use clear, descriptive names.
 - Avoid unnecessary dependencies.

@@ -423,6 +423,18 @@ export class ChunkManager {
     return this.chunks.get(id);
   }
 
+  /** Removes an unloaded record so long-running traversal cannot grow metadata indefinitely. */
+  forget(id) {
+    const chunk = this.chunks.get(id);
+    if (!chunk) return false;
+    if (chunk.state !== CHUNK_STATES.UNLOADED || chunk.wanted) {
+      throw new Error(
+        `Chunk "${id}" must be unloaded before it can be forgotten.`,
+      );
+    }
+    return this.chunks.delete(id);
+  }
+
   getStats() {
     const states = Object.fromEntries(
       Object.values(CHUNK_STATES).map((state) => [state, 0]),

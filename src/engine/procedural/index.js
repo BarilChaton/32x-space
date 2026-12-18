@@ -15,3 +15,14 @@ export {
   smoothstep,
   smootherstep,
 } from './math.js';
+export {
+  cubeSphereDirection,
+  createTerrainChunkId,
+  directionToCubeSphere,
+  getCubeSphereFaces,
+} from './cubeSphere.js';
+export {
+  createSphericalHeightSampler,
+  generateSphericalTerrainChunk,
+  sampleSphericalSurface,
+} from './sphericalTerrain.js';

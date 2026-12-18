@@ -1,0 +1,429 @@
+import { clamp, lerp, smoothstep } from './math.js';
+import { createNoise, domainWarp, fractalNoise, ridgedNoise } from './noise.js';
+import { cubeSphereDirection } from './cubeSphere.js';
+
+/** Creates a deterministic planet-relative sampler from plain profile data. */
+export function createSphericalHeightSampler(profile) {
+  validateProfile(profile);
+  const continents = createNoise(profile.seeds.continents);
+  const regions = createNoise(profile.seeds.regions);
+  const mountains = createNoise(profile.seeds.mountains);
+  const detail = createNoise(profile.seeds.detail);
+  const craterCenters = profile.craters.map(({ direction, radius, depth }) => ({
+    direction,
+    radius,
+    depth,
+  }));
+  return (direction) => {
+    const unit = normalizeDirection(direction);
+    const warped = unit.map((value) => value * profile.continentFrequency);
+    const continentalNoise = domainWarp(continents.gradient3D, warped, {
+      strength: profile.warpStrength,
+      frequency: 0.8,
+    });
+    let elevation =
+      continentalNoise * profile.continentalAmplitudeMetres +
+      fractalNoise(regions.gradient3D, scale(unit, profile.regionalFrequency), {
+        octaves: 4,
+        amplitude: profile.regionalAmplitudeMetres,
+        persistence: 0.48,
+        lacunarity: 2.15,
+      }) +
+      ridgedNoise(
+        mountains.gradient3D,
+        scale(unit, profile.mountainFrequency),
+        {
+          octaves: 4,
+          amplitude: profile.mountainAmplitudeMetres,
+          persistence: 0.52,
+          lacunarity: 2,
+        },
+      ) +
+      fractalNoise(detail.value3D, scale(unit, profile.localFrequency), {
+        octaves: 3,
+        amplitude: profile.localAmplitudeMetres,
+        persistence: 0.42,
+        lacunarity: 2.1,
+      });
+
+    for (const crater of craterCenters) {
+      const cosine = clamp(dot(unit, crater.direction), -1, 1);
+      const angularDistance = Math.acos(cosine);
+      const normalizedDistance = angularDistance / crater.radius;
+      if (normalizedDistance < 1.25) {
+        const bowl = 1 - smoothstep(0.55, 1, normalizedDistance);
+        const rim = Math.exp(-(((normalizedDistance - 0.82) / 0.12) ** 2));
+        elevation += crater.depth * (rim * 0.28 - bowl);
+      }
+    }
+    return elevation;
+  };
+}
+
+/** Samples a continuous spherical surface and estimates its differential normal. */
+export function sampleSphericalSurface(profile, radiusMetres, direction) {
+  if (!Number.isFinite(radiusMetres) || radiusMetres <= 0) {
+    throw new RangeError('Planet radius must be positive and finite metres.');
+  }
+  const up = normalizeDirection(direction);
+  const sampleHeight = createSphericalHeightSampler(profile);
+  return sampleWithSampler(sampleHeight, radiusMetres, up);
+}
+
+function sampleWithSampler(sampleHeight, radiusMetres, direction) {
+  const up = normalizeDirection(direction);
+  const elevationMetres = sampleHeight(up);
+  const tangent = normalizeDirection(
+    Math.abs(up[1]) < 0.9 ? cross(up, [0, 1, 0]) : cross(up, [1, 0, 0]),
+  );
+  const bitangent = normalizeDirection(cross(up, tangent));
+  const angularStep = 1e-5;
+  const tangentSlope =
+    (sampleHeight(normalizeDirection(add(up, tangent, angularStep))) -
+      sampleHeight(normalizeDirection(add(up, tangent, -angularStep)))) /
+    (2 * angularStep * radiusMetres);
+  const bitangentSlope =
+    (sampleHeight(normalizeDirection(add(up, bitangent, angularStep))) -
+      sampleHeight(normalizeDirection(add(up, bitangent, -angularStep)))) /
+    (2 * angularStep * radiusMetres);
+  const normal = normalizeDirection([
+    up[0] - tangent[0] * tangentSlope - bitangent[0] * bitangentSlope,
+    up[1] - tangent[1] * tangentSlope - bitangent[1] * bitangentSlope,
+    up[2] - tangent[2] * tangentSlope - bitangent[2] * bitangentSlope,
+  ]);
+  const alignment = clamp(dot(normal, up), -1, 1);
+  const coordinates = directionToFaceCoordinates(up);
+  return {
+    elevationMetres,
+    surfacePositionMetres: up.map(
+      (component) => component * (radiusMetres + elevationMetres),
+    ),
+    surfaceNormal: normal,
+    localUp: up,
+    slopeRadians: Math.acos(alignment),
+    surfaceCoordinates: coordinates,
+  };
+}
+
+/** Produces a transferable low-poly mesh for one spherical quadtree tile. */
+export async function generateSphericalTerrainChunk(
+  {
+    face,
+    level,
+    x,
+    y,
+    radiusMetres,
+    profile,
+    resolution = 16,
+    skirtDepthMetres = 20,
+  },
+  { signal, yieldControl = yieldToWorker } = {},
+) {
+  validateChunk({
+    face,
+    level,
+    x,
+    y,
+    radiusMetres,
+    profile,
+    resolution,
+    skirtDepthMetres,
+  });
+  const divisions = 2 ** level;
+  const u0 = -1 + (2 * x) / divisions;
+  const v0 = -1 + (2 * y) / divisions;
+  const patchSize = 2 / divisions;
+  const sampler = createSphericalHeightSampler(profile);
+  const vertexCount = (resolution + 1) ** 2;
+  const edgeCount = skirtDepthMetres > 0 ? (resolution + 1) * 4 : 0;
+  const positions = new Float64Array((vertexCount + edgeCount) * 3);
+  const normals = new Float32Array(positions.length);
+  const colors = new Float32Array(positions.length);
+  const indices = new Uint32Array(
+    resolution * resolution * 6 + (edgeCount ? resolution * 4 * 6 : 0),
+  );
+  const centerDirection = cubeSphereDirection(
+    face,
+    u0 + patchSize / 2,
+    v0 + patchSize / 2,
+  );
+  const centerHeight = sampler(centerDirection);
+  const localOrigin = centerDirection.map(
+    (component) => component * (radiusMetres + centerHeight),
+  );
+  const surfaceSamples = Array.from({ length: vertexCount });
+  let indexOffset = 0;
+  for (let row = 0; row <= resolution; row += 1) {
+    throwIfAborted(signal);
+    for (let column = 0; column <= resolution; column += 1) {
+      const direction = cubeSphereDirection(
+        face,
+        u0 + (patchSize * column) / resolution,
+        v0 + (patchSize * row) / resolution,
+      );
+      const sample = sampleWithSampler(sampler, radiusMetres, direction);
+      const index = row * (resolution + 1) + column;
+      surfaceSamples[index] = sample;
+      writeVertex(
+        positions,
+        normals,
+        colors,
+        index,
+        sample,
+        localOrigin,
+        radiusMetres,
+        profile.colors,
+      );
+      if (column < resolution && row < resolution) {
+        const a = index;
+        const b = index + 1;
+        const c = index + resolution + 1;
+        const d = c + 1;
+        indices.set([a, b, c, b, d, c], indexOffset);
+        indexOffset += 6;
+      }
+    }
+    if (row % 4 === 0) {
+      await yieldControl();
+    }
+  }
+
+  const edges = [
+    Array.from({ length: resolution + 1 }, (_, index) => index),
+    Array.from(
+      { length: resolution + 1 },
+      (_, index) => resolution * (resolution + 1) + index,
+    ),
+    Array.from(
+      { length: resolution + 1 },
+      (_, index) => index * (resolution + 1),
+    ),
+    Array.from(
+      { length: resolution + 1 },
+      (_, index) => index * (resolution + 1) + resolution,
+    ),
+  ];
+  let skirtVertex = vertexCount;
+  for (const [edgeNumber, edge] of (edgeCount ? edges : []).entries()) {
+    for (let edgeIndex = 0; edgeIndex < edge.length; edgeIndex += 1) {
+      const sourceIndex = edge[edgeIndex];
+      const sourceOffset = sourceIndex * 3;
+      const targetOffset = skirtVertex * 3;
+      const direction = surfaceSamples[sourceIndex].localUp;
+      positions[targetOffset] =
+        positions[sourceOffset] - direction[0] * skirtDepthMetres;
+      positions[targetOffset + 1] =
+        positions[sourceOffset + 1] - direction[1] * skirtDepthMetres;
+      positions[targetOffset + 2] =
+        positions[sourceOffset + 2] - direction[2] * skirtDepthMetres;
+      normals.set(
+        normals.subarray(sourceOffset, sourceOffset + 3),
+        targetOffset,
+      );
+      colors.set(colors.subarray(sourceOffset, sourceOffset + 3), targetOffset);
+      if (edgeIndex + 1 < edge.length) {
+        const nextSource = edge[edgeIndex + 1];
+        const triangles =
+          edgeNumber === 0 || edgeNumber === 3
+            ? [
+                sourceIndex,
+                skirtVertex,
+                nextSource,
+                nextSource,
+                skirtVertex,
+                skirtVertex + 1,
+              ]
+            : [
+                sourceIndex,
+                nextSource,
+                skirtVertex,
+                nextSource,
+                skirtVertex + 1,
+                skirtVertex,
+              ];
+        indices.set(triangles, indexOffset);
+        indexOffset += 6;
+      }
+      skirtVertex += 1;
+    }
+  }
+  throwIfAborted(signal);
+  return {
+    positions,
+    normals,
+    colors,
+    indices,
+    localOrigin: new Float64Array(localOrigin),
+    surfaceVertexCount: vertexCount,
+    triangleCount: indices.length / 3,
+  };
+}
+
+function writeVertex(
+  positions,
+  normals,
+  colors,
+  index,
+  sample,
+  origin,
+  radius,
+  palette,
+) {
+  const offset = index * 3;
+  for (let axis = 0; axis < 3; axis += 1) {
+    positions[offset + axis] =
+      sample.surfacePositionMetres[axis] - origin[axis];
+    normals[offset + axis] = sample.surfaceNormal[axis];
+  }
+  const elevation = clamp(
+    (sample.elevationMetres / Math.max(radius * 0.03, 1) + 1) / 2,
+    0,
+    1,
+  );
+  const base = mixColor(
+    parseColor(palette[0]),
+    parseColor(palette[1]),
+    elevation,
+  );
+  const color = mixColor(
+    base,
+    parseColor(palette[2]),
+    clamp(sample.slopeRadians / 1.1, 0, 1) * 0.55,
+  );
+  colors.set(color, offset);
+}
+
+function directionToFaceCoordinates(direction) {
+  const absolute = direction.map(Math.abs);
+  let face;
+  let u;
+  let v;
+  if (absolute[0] >= absolute[1] && absolute[0] >= absolute[2]) {
+    face = direction[0] >= 0 ? 'positive-x' : 'negative-x';
+    const scale = 1 / absolute[0];
+    u = (direction[0] >= 0 ? -direction[2] : direction[2]) * scale;
+    v = direction[1] * scale;
+  } else if (absolute[1] >= absolute[2]) {
+    face = direction[1] >= 0 ? 'positive-y' : 'negative-y';
+    const scale = 1 / absolute[1];
+    u = direction[0] * scale;
+    v = (direction[1] >= 0 ? -direction[2] : direction[2]) * scale;
+  } else {
+    face = direction[2] >= 0 ? 'positive-z' : 'negative-z';
+    const scale = 1 / absolute[2];
+    u = (direction[2] >= 0 ? direction[0] : -direction[0]) * scale;
+    v = direction[1] * scale;
+  }
+  return { face, u, v };
+}
+
+function validateProfile(profile) {
+  if (
+    !profile ||
+    !profile.seeds ||
+    !Array.isArray(profile.craters) ||
+    !Array.isArray(profile.colors) ||
+    profile.colors.length < 3
+  ) {
+    throw new TypeError('Invalid spherical terrain profile.');
+  }
+  for (const key of [
+    'continentFrequency',
+    'regionalFrequency',
+    'mountainFrequency',
+    'localFrequency',
+    'continentalAmplitudeMetres',
+    'regionalAmplitudeMetres',
+    'mountainAmplitudeMetres',
+    'localAmplitudeMetres',
+    'warpStrength',
+  ]) {
+    if (!Number.isFinite(profile[key]) || profile[key] < 0) {
+      throw new RangeError(
+        `Terrain profile ${key} must be finite and nonnegative.`,
+      );
+    }
+  }
+}
+
+function validateChunk(chunk) {
+  validateProfile(chunk.profile);
+  if (
+    !Number.isInteger(chunk.level) ||
+    chunk.level < 0 ||
+    chunk.level > 30 ||
+    !Number.isInteger(chunk.x) ||
+    !Number.isInteger(chunk.y) ||
+    chunk.x < 0 ||
+    chunk.y < 0 ||
+    chunk.x >= 2 ** chunk.level ||
+    chunk.y >= 2 ** chunk.level ||
+    !Number.isFinite(chunk.radiusMetres) ||
+    chunk.radiusMetres <= 0 ||
+    !Number.isInteger(chunk.resolution) ||
+    chunk.resolution < 2 ||
+    !Number.isFinite(chunk.skirtDepthMetres) ||
+    chunk.skirtDepthMetres < 0
+  ) {
+    throw new RangeError('Invalid spherical terrain chunk request.');
+  }
+}
+
+function normalizeDirection(direction) {
+  if (
+    !Array.isArray(direction) ||
+    direction.length !== 3 ||
+    !direction.every(Number.isFinite) ||
+    Math.hypot(...direction) === 0
+  ) {
+    throw new TypeError('Surface sampling requires a nonzero 3D direction.');
+  }
+  const length = Math.hypot(...direction);
+  return direction.map((value) => value / length);
+}
+
+function scale(vector, amount) {
+  return vector.map((value) => value * amount);
+}
+
+function add(vector, direction, amount) {
+  return vector.map((value, axis) => value + direction[axis] * amount);
+}
+
+function cross(left, right) {
+  return [
+    left[1] * right[2] - left[2] * right[1],
+    left[2] * right[0] - left[0] * right[2],
+    left[0] * right[1] - left[1] * right[0],
+  ];
+}
+
+function dot(left, right) {
+  return left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
+}
+
+function parseColor(hex) {
+  const value = Number.parseInt(hex.replace('#', ''), 16);
+  return [
+    ((value >> 16) & 255) / 255,
+    ((value >> 8) & 255) / 255,
+    (value & 255) / 255,
+  ];
+}
+
+function mixColor(left, right, amount) {
+  return left.map((value, axis) => lerp(value, right[axis], amount));
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) {
+    throw (
+      signal.reason ??
+      new DOMException('The operation was aborted.', 'AbortError')
+    );
+  }
+}
+
+function yieldToWorker() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}

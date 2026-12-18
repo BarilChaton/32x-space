@@ -28,6 +28,7 @@ src/
   game/
     config/         Game-specific tuning and probability configuration
     universe/       Universe, sector, star-system and solar-system data generation
+    planets/        Planet-specific terrain descriptors and surface sampling
     navigation/     Star targeting, destination state, navigation HUD and sector map
     travel/         Game-owned cruise and interstellar propulsion systems
   main.js           Electron main-process entry point
@@ -77,6 +78,11 @@ content rather than engine samples.
 - `game/universe/` contains universe, sector, star-system, stellar, solar-system
   and query generation. It may depend on reusable engine APIs but must not
   depend on Three.js, ECS, Electron, demos or rendering runtime objects.
+- `game/planets/` contains generated-body terrain profiles and surface sampling
+  APIs. Cube-sphere projection, spherical mesh generation and spatial
+  subdivision stay reusable under `engine/procedural/` and `engine/streaming/`.
+  Terrain uses generated radii in metres and never changes authoritative orbit
+  coordinates or serializes generated meshes.
 - `game/navigation/` owns navigation rules and UI composition for the generated
   sector. It may use the astronomical coordinate system and reusable rendering
   APIs; `engine/rendering/` must receive game-specific direction data through
@@ -193,6 +199,14 @@ system environments. `src/game/travel/` remains independent of demo meshes and
 model geometry; the demo supplies environment, arrival, and presentation
 adapters. See [docs/game/TRAVEL.md](./game/TRAVEL.md) for propulsion states,
 input, safety, transition, persistence, and visual-effect contracts.
+
+Phase 16 adds deterministic spherical terrain profiles, six-face cube-sphere
+projection, spherical quadtree selection, worker-backed chunk meshes and radial
+gravity sampling. `PlanetaryTerrainDemo` composes these with the existing worker
+pool, chunk manager, resource manager and generated solar-system descriptors.
+See [docs/game/PLANETARY_TERRAIN.md](./game/PLANETARY_TERRAIN.md) for APIs and
+limitations; local first-person character movement and terrain collision are
+not yet integrated.
 
 The Forge and Vite entry configuration remains in the repository root. Do not
 move or rename entry files without updating their configured paths and testing

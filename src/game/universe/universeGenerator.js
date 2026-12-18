@@ -10,6 +10,7 @@ import {
   PlanetarySystemGenerator,
   SOLAR_SYSTEM_GENERATOR_VERSION,
 } from './planetarySystemGenerator.js';
+import { PLANETARY_TERRAIN_GENERATOR_VERSION } from '../planets/planetaryTerrain.js';
 
 export class UniverseGenerator {
   constructor(config = {}) {
@@ -35,6 +36,7 @@ export class UniverseGenerator {
         sector: UNIVERSE_GENERATOR_VERSION,
         stars: UNIVERSE_GENERATOR_VERSION,
         solarSystems: SOLAR_SYSTEM_GENERATOR_VERSION,
+        planetaryTerrain: PLANETARY_TERRAIN_GENERATOR_VERSION,
       },
       configuration: config.toJSON(),
     });

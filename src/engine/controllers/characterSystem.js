@@ -5,6 +5,7 @@ import {
   PlayerControllerComponent,
 } from './controllerOwnership.js';
 import { ReferenceFrameComponent } from '../coordinates/referenceFrameSystem.js';
+import { RadialGravityComponent } from './radialGravity.js';
 
 const key = (code) => ({ type: 'key', code });
 const button = (index) => ({ type: 'button', index });
@@ -116,14 +117,27 @@ export class CharacterSystem {
       const parent =
         frame && this.world.getComponent(frame.parent, TransformComponent);
       const frameRotation = parent?.rotation ?? new THREE.Quaternion();
-      const gravity = config.gravity.clone().applyQuaternion(frameRotation);
+      const radialGravity =
+        frame && this.world.getComponent(frame.parent, RadialGravityComponent);
+      const localPosition =
+        radialGravity && parent
+          ? transform.position
+              .clone()
+              .sub(parent.position)
+              .applyQuaternion(frameRotation.clone().invert())
+          : null;
+      const localGravity =
+        radialGravity && localPosition
+          ? radialGravity.getGravityAt(localPosition)
+          : config.gravity.clone();
+      const gravity = localGravity.clone().applyQuaternion(frameRotation);
       const up =
-        gravity.lengthSq() > 0
+        localGravity.lengthSq() > 0
           ? gravity.clone().normalize().negate()
           : new THREE.Vector3(0, 1, 0).applyQuaternion(frameRotation);
       const localUp =
-        gravity.lengthSq() > 0
-          ? config.gravity.clone().normalize().negate()
+        localGravity.lengthSq() > 0
+          ? localGravity.clone().normalize().negate()
           : new THREE.Vector3(0, 1, 0);
       const alignment = frameRotation
         .clone()
