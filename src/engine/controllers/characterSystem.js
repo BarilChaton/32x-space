@@ -65,13 +65,19 @@ export class CharacterComponent {
     this.lastLocalPosition = null;
     this.lastPosition = null;
     this.lastWorldRotation = null;
+    this.radialUp = null;
+    this.radialAlignment = null;
   }
 }
 
 /** Advances characters using the physics system, after frame and physics updates. */
 export class CharacterSystem {
-  constructor(physics) {
+  constructor(physics, { filterMovement = null } = {}) {
+    if (filterMovement !== null && typeof filterMovement !== 'function') {
+      throw new TypeError('Character movement filter must be a function.');
+    }
     this.physics = physics;
+    this.filterMovement = filterMovement;
     this.registered = new Set();
     this.enabled = true;
   }
@@ -102,6 +108,8 @@ export class CharacterSystem {
         character.lastLocalPosition = null;
         character.lastPosition = null;
         character.lastWorldRotation = null;
+        character.radialUp = null;
+        character.radialAlignment = null;
         continue;
       }
       if (!this.registered.has(entity)) {
@@ -131,24 +139,40 @@ export class CharacterSystem {
           ? radialGravity.getGravityAt(localPosition)
           : config.gravity.clone();
       const gravity = localGravity.clone().applyQuaternion(frameRotation);
-      const up =
-        localGravity.lengthSq() > 0
-          ? gravity.clone().normalize().negate()
-          : new THREE.Vector3(0, 1, 0).applyQuaternion(frameRotation);
-      const localUp =
-        localGravity.lengthSq() > 0
+      const localUp = radialGravity
+        ? radialGravity.getUpAt(localPosition)
+        : localGravity.lengthSq() > 0
           ? localGravity.clone().normalize().negate()
           : new THREE.Vector3(0, 1, 0);
-      const alignment = frameRotation
-        .clone()
-        .multiply(
-          new THREE.Quaternion().setFromUnitVectors(
-            new THREE.Vector3(0, 1, 0),
-            localUp,
-          ),
-        );
+      const up = localUp.clone().applyQuaternion(frameRotation);
       const currentFrame = frame?.parent ?? null;
       const frameChanged = character.lastFrame !== currentFrame;
+      let localAlignment;
+      if (radialGravity) {
+        if (frameChanged || !character.radialAlignment) {
+          character.radialAlignment = new THREE.Quaternion().setFromUnitVectors(
+            new THREE.Vector3(0, 1, 0),
+            localUp,
+          );
+        } else {
+          character.radialAlignment.premultiply(
+            new THREE.Quaternion().setFromUnitVectors(
+              character.radialUp,
+              localUp,
+            ),
+          );
+        }
+        character.radialUp = localUp.clone();
+        localAlignment = character.radialAlignment;
+      } else {
+        character.radialUp = null;
+        character.radialAlignment = null;
+        localAlignment = new THREE.Quaternion().setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          localUp,
+        );
+      }
+      const alignment = frameRotation.clone().multiply(localAlignment);
       if (frameChanged) {
         character.support = null;
         character.supportPose = null;
@@ -316,7 +340,18 @@ export class CharacterSystem {
           movement.add(carried.sub(transform.position));
         }
       }
-      const result = this.physics.moveCharacter(entity, movement, up);
+      const filteredMovement = this.filterMovement
+        ? this.filterMovement({ entity, character, transform, movement, up })
+        : movement;
+      if (
+        !filteredMovement?.isVector3 ||
+        !filteredMovement.toArray().every(Number.isFinite)
+      ) {
+        throw new TypeError(
+          'Character movement filter must return a finite Vector3.',
+        );
+      }
+      const result = this.physics.moveCharacter(entity, filteredMovement, up);
       transform.position.add(result.movement);
       character.grounded = result.grounded;
       character.support = result.grounded ? result.support : null;
@@ -331,11 +366,13 @@ export class CharacterSystem {
           }
         : null;
       const actualVertical = new THREE.Vector3().copy(result.movement).dot(up);
+      const currentVertical = character.velocity.dot(up);
       if (
-        (result.grounded && vertical < 0) ||
-        (vertical > 0 && actualVertical < vertical * delta - 0.001)
+        (result.grounded && currentVertical < 0) ||
+        (currentVertical > 0 &&
+          actualVertical < currentVertical * delta - 0.001)
       ) {
-        character.velocity.addScaledVector(up, -vertical);
+        character.velocity.addScaledVector(up, -currentVertical);
       }
       character.speed =
         new THREE.Vector3()
@@ -446,6 +483,16 @@ export class CharacterSystem {
 
   onEntityDestroyed(entity) {
     this.remove(entity);
+  }
+
+  /** Shifts cached world-space poses when registered with a floating origin. */
+  rebase(shift) {
+    for (const entity of this.world.query(CharacterComponent)) {
+      const character = this.world.getComponent(entity, CharacterComponent);
+      character.lastPosition?.sub(shift);
+      character.lastFramePosition?.sub(shift);
+      character.supportPose?.position.sub(shift);
+    }
   }
 
   onComponentRemoved(entity, type) {

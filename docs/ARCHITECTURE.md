@@ -200,13 +200,11 @@ model geometry; the demo supplies environment, arrival, and presentation
 adapters. See [docs/game/TRAVEL.md](./game/TRAVEL.md) for propulsion states,
 input, safety, transition, persistence, and visual-effect contracts.
 
-Phase 16 adds deterministic spherical terrain profiles, six-face cube-sphere
-projection, spherical quadtree selection, worker-backed chunk meshes and radial
-gravity sampling. `PlanetaryTerrainDemo` composes these with the existing worker
-pool, chunk manager, resource manager and generated solar-system descriptors.
+Phase 16 adds deterministic spherical terrain, worker-backed quadtree meshes,
+radial gravity, and local Rapier collider covers. `PlanetaryTerrainDemo` composes
+these with a temporary first-person surface session using the existing player.
 See [docs/game/PLANETARY_TERRAIN.md](./game/PLANETARY_TERRAIN.md) for APIs and
-limitations; local first-person character movement and terrain collision are
-not yet integrated.
+limitations; this technical session is not yet a persistent gameplay transition.
 
 The Forge and Vite entry configuration remains in the repository root. Do not
 move or rename entry files without updating their configured paths and testing

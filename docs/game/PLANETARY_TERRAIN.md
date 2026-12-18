@@ -245,14 +245,116 @@ report their actual stopping condition instead of pretending the target was met.
 local-frame inverse-square acceleration using a body's physical radius and
 surface gravity. `CharacterSystem` uses the radial direction when a character
 is attached to a reference frame whose parent owns this component; character
-up/orientation then follows the local gravity direction.
+up/orientation then follows the body-relative radial direction, even for zero
+surface gravity. The character transports its tangent-frame heading as local up
+changes instead of recomputing it from a fixed global axis.
 
-The current terrain demo does **not** create Rapier terrain colliders or a
-surface character. It does not yet guarantee collider continuity, safe
-first-person spawning, walking across chunk/face seams, character camera
-orientation smoothing, or collider handoff while chunks are replaced. The
-radial-gravity component is an integration point, not a completed planetary
-walking implementation. Terrain relief is not yet added to travel safety
+When using a `FloatingOriginSystem`, register the `CharacterSystem` with
+`floatingOrigin.registerParticipant(characterSystem)`. This shifts its cached
+world-space frame and support poses alongside the ECS transforms; unregister
+the participant when the character system is removed.
+
+### Local collision cover
+
+`PlanetaryTerrainColliderManager` in `src/game/planets/` derives Rapier
+triangle meshes from the same resident chunk data as the renderer. It accepts
+`{ world, physics, planetEntity, radiusMetres, regionRadiusMetres,
+collisionResolution, maxDeviationMetres }`. The planet entity must have a
+`TransformComponent`; register `ReferenceFrameSystem` before `PhysicsSystem`.
+The planet transform and its parent frames must place the local physics observer
+near the floating origin. Colliders are ECS children of the planet frame, with
+double-precision planet-local chunk origins and Float32 chunk-local vertices.
+Frame synchronization and normal physics synchronization move them with planet
+rotation and floating-origin rebases.
+
+Call `update(leaves, observerPosition, getChunk)` at a simulation boundary before
+the physics step. `leaves` is the renderer's complete, balanced six-face cover
+with stable IDs and `planetId`, and `observerPosition` is a nonzero body-local
+position. The region is an angular surface footprint projected from that
+position; the manager conservatively includes whole chunks intersecting the
+footprint, not only triangles inside it. `getChunk(id)` returns the resident
+value containing `originalPositions` (Float64), `originalIndices` (Uint32),
+`localOrigin`, and `resolution`, or null while it is unavailable. The manager
+reuses the renderer's edge-stitching rules. A missing replacement returns
+`false` and leaves the entire previous collision cover active. Construction
+errors are thrown and partial replacements are removed. A successful update
+creates the complete new cover before removing the old one; callers must not
+step physics or issue queries during that synchronous handoff. Step physics
+after publication to update Rapier's scene queries. `dispose()` releases all
+owned colliders and entities, and must precede disposal of the world or physics.
+An optional `canReplace(replacement)` callback can reject a fully constructed
+replacement before the old colliders are removed.
+
+By default collision resolution matches the render chunk, preserving the
+rendered triangles apart from Float32 physics rounding. An independently
+configured even `collisionResolution` must divide the render resolution and
+cannot exceed it. For reduced resolution, the manager computes a conservative
+geometric error bound for each coarse cell from its render and collision
+vertices. It rejects the whole replacement if that bound exceeds
+`maxDeviationMetres`; the bound can be much larger than the actual difference.
+It does not include Float32 rounding of chunk-local vertices or Rapier poses.
+Precision therefore still depends on keeping the observer and relevant chunk
+origins close to the physics origin.
+
+The inspection demo's **LOCAL COLLIDER DIAGNOSTIC** checkbox creates an
+isolated physics world, projects the orbital observer onto the surface, and
+displays the local colliders as cyan wireframes. The overlay reports collider
+count and a radial Rapier ray probe. Colliders are disposed on body switch; the
+diagnostic world is disposed on disable or demo teardown. Its default footprint
+radius is 100 m, configurable through `collisionRegionRadiusMetres`.
+
+The collider manager does not generate or request missing render chunks. Its
+coverage and resolution are limited by the caller's loaded cover, and its
+footprint alone is not a movement barrier. `covers(position, marginMetres)`
+tests whether a body-local footprint is contained in the last successfully
+published collision region. Failed or incomplete replacement requests leave
+that region unchanged.
+
+### Surface entry and movement
+
+Select **SPAWN ON SURFACE** to descend at the current orbital direction. Terrain
+refines before a capsule is created or the player receives surface input.
+Terrain that is too steep, collision data that is unavailable, an obstructed
+capsule, or an unsupported spawn produces an error rather than enabling
+movement. **RETURN TO ORBIT** cancels preparation or releases the surface
+systems while retaining the same player entity.
+
+Click the view to capture the mouse; WASD walks, Shift sprints, Space jumps,
+and Ctrl crouches. Escape releases the mouse. Standard gamepad bindings use
+the left stick to move, right stick to look, south button to jump, left-stick
+click to sprint, and east button to crouch. The overlay displays the player's
+planet-local position, sampled altitude, gravity direction, grounded state,
+coverage, collider count, pending terrain tasks, and FPS.
+
+`PlanetarySurfaceSpawner` takes the planet descriptor and frame, physics
+system, collider manager, character configuration, and an asynchronous
+`prepare` callback. `findSpawn({ planetId, direction, signal })` samples the
+deterministic elevation and slope, waits for `prepare` to return `true`, checks
+published coverage, raycasts only owned terrain colliders, and tests capsule
+clearance and a grounded kinematic probe. It returns world and planet-local
+poses without changing the player or its input ownership. The callback must
+publish sufficiently detailed terrain and update Rapier's scene queries before
+returning; a caller must dispose any partially prepared resources on failure.
+
+The demo attaches the existing player to a planetary reference frame and
+registers radial gravity and the existing character and first-person camera
+systems. `PlanetarySurfaceMovementGuard` supplies `CharacterSystem`'s optional
+movement filter. It prevents tangential movement beyond the published region
+and freezes movement if current coverage is lost. The old collision cover is
+retained while terrain replacements prepare; movement resumes after a new
+cover is published. During surface exploration the demo also tests replacement
+colliders for capsule overlap and support before publishing the matching
+render cover. An unsafe handoff retains both the old colliders and old terrain.
+The guard relies on callers publishing complete balanced
+terrain covers and keeping the player within the collider manager's footprint.
+The demonstration uses its fixed-step simulation and a local floating origin;
+the first-person camera is updated independently during rendering.
+
+The demo currently chooses the inspected direction only; it does not search for
+an alternative when that location is steep or obstructed. Terrain refinement
+and whole-cover replacement can pause movement, and the renderer's loaded
+coverage limits collision quality. This is not a general planetary landing or
+save/restore workflow. Terrain relief is not yet added to travel safety
 boundary calculations.
 
 ## Persistence, coordinates and limitations
@@ -264,7 +366,9 @@ not save data. No terrain edit or `WorldDeltaStore` codec is introduced.
 Planet-relative directions are stable under body rotation when callers express
 them in the body's local frame. The inspection demo currently centers the
 selected body locally; it does not yet compose live orbital translation,
-planetary rotation, astronomical reference frames or floating-origin rebases.
+planetary rotation or astronomical reference-frame transitions. The surface
+session uses a separate local floating-origin frame, not persistent
+astronomical player coordinates.
 
 ## Measured visual validation
 
@@ -363,8 +467,7 @@ rather than scaling the entire planetary radius, making the last kilometres
 controllable. Arrow keys or left stick orbit; mouse motion orbits; Escape
 releases the pointer. The fixed sphere, horizon and frustum checkboxes remain
 independent. Physical gamepad and packaged-app interaction still need manual
-verification. No terrain colliders, surface movement, atmosphere or landing
-are implemented by this pass.
+verification. Atmosphere and landing are not implemented.
 
 Public APIs:
 
@@ -383,3 +486,7 @@ Public APIs:
 - `PlanetaryTerrainDemo.setObservationAltitudeMetres(altitudeMetres)` and
   `PlanetaryTerrainDemo.getDiagnostics()`
 - `RadialGravityComponent({ radiusMetres, surfaceGravityMS2, center })`
+- `PlanetaryTerrainColliderManager({ world, physics, planetEntity, radiusMetres,
+regionRadiusMetres, collisionResolution, maxDeviationMetres })`
+- `PlanetarySurfaceSpawner` and `PlanetarySurfaceMovementGuard` under
+  `src/game/planets/`

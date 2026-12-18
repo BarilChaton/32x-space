@@ -69,6 +69,7 @@ export class FlightDemo {
       invertMouseY = false,
       includeTemporaryStarfield = true,
       flightConfig = {},
+      player = null,
     } = {},
   ) {
     if (!['virtual', 'direct'].includes(mouseMode))
@@ -92,13 +93,28 @@ export class FlightDemo {
     this.ownership = this.world.addSystem(
       new ControllerOwnership(this.world, engine.input, this.frames),
     );
-    this.player = this.world.createEntity('Player character');
-    this.world.addComponent(this.player, new TransformComponent());
-    this.world.addComponent(
-      this.player,
-      new PlayerControllerComponent('demo.character'),
-    );
-    this.world.addComponent(this.player, new ControlTargetComponent());
+    if (player === null) {
+      this.player = this.world.createEntity('Player character');
+      this.world.addComponent(this.player, new TransformComponent());
+      this.world.addComponent(
+        this.player,
+        new PlayerControllerComponent('demo.character'),
+      );
+      this.world.addComponent(this.player, new ControlTargetComponent());
+    } else {
+      this.player = player;
+      const controller = this.world.getComponent(
+        player,
+        PlayerControllerComponent,
+      );
+      if (
+        !controller ||
+        !this.world.getComponent(player, ControlTargetComponent)
+      ) {
+        throw new Error('The existing player requires controller components.');
+      }
+      controller.characterContext = 'demo.character';
+    }
     this.entity = this.world.createEntity('Flight demo ship');
     this.world.addComponent(this.entity, new TransformComponent());
     this.world.addComponent(
@@ -362,10 +378,17 @@ export class FlightDemo {
   }
 
   /** Removes the demo and leaves GPU cleanup to the engine's render system. */
-  dispose() {
+  dispose({ preservePlayer = false } = {}) {
     this.world.removeSystem(this.flightSystem);
     this.world.removeSystem(this.controlSystem);
-    this.world.destroyEntity(this.player);
+    if (preservePlayer) {
+      this.ownership.releaseCharacter(
+        this.player,
+        this.world.getComponent(this.player, PlayerControllerComponent),
+      );
+    } else {
+      this.world.destroyEntity(this.player);
+    }
     this.world.destroyEntity(this.entity);
     this.world.removeSystem(this.ownership);
     this.world.removeSystem(this.frames);

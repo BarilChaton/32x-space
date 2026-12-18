@@ -374,6 +374,13 @@ test('terrain publication keeps its parent until every replacement is ready', ()
   PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
   assert.deepEqual([...demo.currentVisibleIds], [root.id]);
   states.set(children[3].id, CHUNK_STATES.ACTIVE);
+  demo.surfaceSession = {
+    active: true,
+    prepareRenderCover: () => false,
+  };
+  PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
+  assert.deepEqual([...demo.currentVisibleIds], [root.id]);
+  demo.surfaceSession.prepareRenderCover = () => true;
   PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
   assert.deepEqual(
     [...demo.currentVisibleIds],
@@ -880,6 +887,94 @@ test('radial gravity points toward the body and follows inverse-square falloff',
   assert.ok(surface.x < 0);
   assert.ok(Math.abs(surface.length() - 9.81) < 1e-12);
   assert.ok(Math.abs(high.length() - 9.81 / 4) < 1e-12);
+});
+
+test('radial gravity points inward on every face and across a face boundary', () => {
+  const center = new THREE.Vector3(100, -200, 300);
+  const gravity = new RadialGravityComponent({
+    radiusMetres: 1000,
+    surfaceGravityMS2: 8,
+    center,
+  });
+  for (const direction of [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+    [1, 1 - 1e-8, 0],
+    [1 - 1e-8, 1, 0],
+  ]) {
+    const up = new THREE.Vector3(...direction).normalize();
+    const acceleration = gravity.getGravityAt(
+      center.clone().addScaledVector(up, 1000),
+    );
+    assert.ok(acceleration.distanceTo(up.multiplyScalar(-8)) < 1e-10);
+  }
+  const weightless = new RadialGravityComponent({
+    radiusMetres: 1000,
+    surfaceGravityMS2: 0,
+    center,
+  });
+  assert.deepEqual(
+    weightless
+      .getUpAt(center.clone().add(new THREE.Vector3(1000, 0, 0)))
+      .toArray(),
+    [1, 0, 0],
+  );
+  assert.throws(() => gravity.getUpAt(new THREE.Vector3(NaN, 0, 0)), TypeError);
+});
+
+test('radial orientation preserves heading when crossing the south pole', () => {
+  const world = new World();
+  const planet = world.createEntity('planet');
+  world.addComponent(planet, new TransformComponent());
+  world.addComponent(
+    planet,
+    new RadialGravityComponent({ radiusMetres: 100, surfaceGravityMS2: 9.81 }),
+  );
+  const player = world.createEntity('character');
+  const position = new THREE.Vector3(
+    Math.sin(0.01),
+    -Math.cos(0.01),
+    0,
+  ).multiplyScalar(102);
+  const transform = world.addComponent(
+    player,
+    new TransformComponent({ position }),
+  );
+  const frame = world.addComponent(
+    player,
+    new ReferenceFrameComponent(planet, position, new THREE.Quaternion()),
+  );
+  world.addComponent(player, new CharacterComponent());
+  const physics = {
+    colliders: new Map(),
+    createCharacter() {},
+    setPose() {},
+    capsuleClear() {
+      return true;
+    },
+    moveCharacter(_entity, movement) {
+      return { movement, grounded: false, support: null };
+    },
+    removeCollider() {},
+  };
+  world.addSystem(new CharacterSystem(physics));
+  world.initialize();
+  world.fixedUpdate(1 / 60);
+  const before = transform.rotation.clone();
+  frame.position.set(-Math.sin(0.01) * 102, -Math.cos(0.01) * 102, 0);
+  transform.position.copy(frame.position);
+  world.fixedUpdate(1 / 60);
+  assert.ok(before.angleTo(transform.rotation) < 0.05);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(transform.rotation);
+  assert.ok(
+    up.distanceTo(new THREE.Vector3(-Math.sin(0.01), -Math.cos(0.01), 0)) <
+      1e-6,
+  );
+  world.dispose();
 });
 
 test('character movement and orientation use the radial local-up direction', () => {

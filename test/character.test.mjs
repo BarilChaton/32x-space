@@ -22,6 +22,7 @@ import { CHARACTER_BINDINGS } from '../src/engine/controllers/characterSystem.js
 import { InputManager } from '../src/engine/input/inputManager.js';
 import { CharacterDemo } from '../src/demos/characterDemo.js';
 import { FirstPersonCamera } from '../src/engine/cameras/firstPersonCamera.js';
+import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
 import { FLIGHT_BINDINGS } from '../src/demos/flightDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 
@@ -168,6 +169,39 @@ test('gravity direction can point sideways', async () => {
   step(f, 150);
   assert.ok(Math.abs(f.transform.position.x - 3.58) < 0.08);
   assert.equal(f.character.grounded, true);
+  f.world.dispose();
+});
+
+test('floating-origin rebasing preserves character frame and ground support', async () => {
+  const f = await setup();
+  const parent = f.world.createEntity('frame');
+  f.world.addComponent(parent, new TransformComponent());
+  f.frames.attach(f.floor, parent);
+  f.frames.attach(f.player, parent);
+  const characterSystem = f.world.systems.find(
+    (system) => system instanceof CharacterSystem,
+  );
+  const floating = new FloatingOriginSystem(f.world, {
+    automatic: false,
+    frames: f.frames,
+    physics: f.physics,
+  });
+  floating.registerParticipant(characterSystem);
+  step(f, 120);
+  assert.equal(f.character.grounded, true);
+  const relative = f.transform.position.clone();
+  const velocity = f.character.velocity.clone();
+  floating.rebase(new THREE.Vector3(100, 50, -30));
+  assert.ok(f.character.velocity.distanceTo(velocity) < 1e-12);
+  step(f);
+  assert.equal(f.character.grounded, true);
+  assert.ok(
+    f.transform.position
+      .clone()
+      .add(new THREE.Vector3(100, 50, -30))
+      .distanceTo(relative) < 0.02,
+  );
+  floating.dispose();
   f.world.dispose();
 });
 

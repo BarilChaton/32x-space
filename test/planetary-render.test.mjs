@@ -102,6 +102,21 @@ test(
         'the entire nadir surface view must be covered',
       );
       assert.equal(result.resourcesAfterDisposal, 0);
+      assert.ok(result.colliderCount > 0);
+      assert.match(result.colliderProbe, /^HIT /);
+      assert.equal(result.colliderError, null);
+      assert.ok(result.colliderPixelDifferences > 0);
+      assert.equal(result.collisionWorldDisposed, true);
+      assert.equal(result.collisionPhysicsDisposed, true);
+      assert.equal(result.colliderSwitchClean, true);
+      assert.ok(result.surfaceMovementMetres > 0.5);
+      assert.equal(result.surfaceGrounded, true);
+      assert.ok(result.surfacePixelDifferences > 0);
+      assert.equal(result.surfaceExitClean, true);
+      assert.equal(result.repeatedSurfaceEntry, true);
+      assert.ok(result.maximumSprintSpeed > 4);
+      assert.equal(result.surfaceCrouched, true);
+      assert.ok(result.surfaceJumpMetres > 0.2);
     } finally {
       await server.close();
     }

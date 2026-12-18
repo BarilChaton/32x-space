@@ -37,6 +37,17 @@ app.whenReady().then(async () => {
   };
   try {
     await window.loadURL(process.argv[2]);
+    const surfaceScreenshot = process.env.TERRAIN_SURFACE_SMOKE_SCREENSHOT;
+    if (surfaceScreenshot) {
+      await window.webContents.executeJavaScript(
+        'window.terrainInspection.settle(2).then(() => window.terrainInspection.demo.spawnOnSurface())',
+      );
+      const image = await captureFrame();
+      await writeFile(surfaceScreenshot, image.toPNG());
+      await window.webContents.executeJavaScript(
+        'window.terrainInspection.demo.returnToOrbit()',
+      );
+    }
     const screenshotDirectory = process.env.TERRAIN_SCREENSHOT_DIR;
     if (screenshotDirectory) {
       const measurements = [];

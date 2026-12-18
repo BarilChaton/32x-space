@@ -609,6 +609,35 @@ test('flight demo routes a separate character between flight and character camer
   fixture.cleanup();
 });
 
+test('flight demo can preserve and reclaim the same player entity', () => {
+  const fixture = setupInput({}, () => []);
+  const world = new World();
+  const engine = {
+    world,
+    scene: new THREE.Scene(),
+    camera: new THREE.PerspectiveCamera(),
+    input: fixture.input,
+  };
+  const hud = { speed: {}, thrust: {}, boost: {}, device: {} };
+  const first = new FlightDemo(engine, hud);
+  const player = first.player;
+  first.dispose({ preservePlayer: true });
+  assert.equal(world.entities.has(player), true);
+  assert.equal(
+    world.getComponent(player, PlayerControllerComponent).target,
+    null,
+  );
+  const second = new FlightDemo(engine, hud, { player });
+  assert.equal(second.player, player);
+  assert.equal(
+    world.getComponent(player, PlayerControllerComponent).seat,
+    second.entity,
+  );
+  second.dispose();
+  world.dispose();
+  fixture.cleanup();
+});
+
 test('flight camera follows high-speed translation in chase and cockpit modes', () => {
   const camera = new THREE.PerspectiveCamera();
   const controller = new FlightCamera(camera);

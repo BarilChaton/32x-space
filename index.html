@@ -189,6 +189,10 @@
           <select id="planetary-terrain-system"></select>
           <label for="planetary-terrain-body">INSPECT SOLID BODY</label>
           <select id="planetary-terrain-body"></select>
+          <button id="planetary-spawn" type="button">SPAWN ON SURFACE</button>
+          <button id="planetary-orbit" type="button" disabled>
+            RETURN TO ORBIT
+          </button>
           <label for="planetary-altitude">SAMPLED SURFACE ALTITUDE</label>
           <select id="planetary-altitude">
             <option value="10000000">10,000 km</option>
@@ -201,6 +205,10 @@
           </select>
           <label
             ><input id="planetary-wireframe" type="checkbox" /> WIREFRAME</label
+          >
+          <label
+            ><input id="planetary-colliders" type="checkbox" /> LOCAL COLLIDER
+            DIAGNOSTIC</label
           >
           <label
             ><input id="planetary-oblique" type="checkbox" checked /> OBLIQUE

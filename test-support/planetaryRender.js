@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { Engine } from '../src/engine/core/engine.js';
 import { PlanetaryTerrainDemo } from '../src/demos/planetaryTerrainDemo.js';
+import { TransformComponent } from '../src/engine/ecs/components.js';
+import { ReferenceFrameComponent } from '../src/engine/coordinates/referenceFrameSystem.js';
+import {
+  ControlTargetComponent,
+  PlayerControllerComponent,
+} from '../src/engine/controllers/controllerOwnership.js';
 
 const engine = new Engine({
   canvas: document.querySelector('#canvas'),
@@ -22,7 +28,11 @@ const elements = {
   oblique: { checked: true },
   stars: { checked: true },
 };
-const demo = new PlanetaryTerrainDemo(engine, elements);
+const player = engine.world.createEntity('Persistent test player');
+engine.world.addComponent(player, new TransformComponent());
+engine.world.addComponent(player, new PlayerControllerComponent('unused'));
+engine.world.addComponent(player, new ControlTargetComponent());
+const demo = new PlanetaryTerrainDemo(engine, elements, { player });
 engine.start({ update: (delta) => demo.update(delta) });
 
 async function settle(altitudeMetres) {
@@ -177,6 +187,96 @@ export async function runRenderingRegression() {
       nearUncoveredPixels += 1;
     }
   }
+  await demo.setCollisionDebug(true);
+  demo.update(0);
+  const colliderPixels = renderPixels();
+  let colliderPixelDifferences = 0;
+  for (let index = 0; index < cullingOff.length; index += 1) {
+    if (cullingOff[index] !== colliderPixels[index])
+      colliderPixelDifferences += 1;
+  }
+  const colliderCount = demo.collisionDebug.manager.active.size;
+  const colliderProbe = demo.collisionDebug.probe;
+  const colliderError = demo.collisionDebugError;
+  const diagnosticWorld = demo.collisionDebug.world;
+  const diagnosticPhysics = demo.collisionDebug.physics;
+  await demo.spawnOnSurface();
+  const surfaceSession = demo.surfaceSession;
+  const start = engine.world
+    .getComponent(player, ReferenceFrameComponent)
+    .position.clone();
+  const getAction = engine.input.getAction.bind(engine.input);
+  let forward = true;
+  let sprint = true;
+  let crouch = false;
+  let jump = false;
+  engine.input.getAction = (name) => {
+    if (
+      (name === 'forward' && forward) ||
+      (name === 'sprint' && sprint) ||
+      (name === 'crouch' && crouch)
+    ) {
+      return { value: 1, held: true, pressed: false, released: false };
+    }
+    if (name === 'jump' && jump) {
+      jump = false;
+      return { value: 1, held: true, pressed: true, released: false };
+    }
+    return getAction(name);
+  };
+  let maximumSprintSpeed = 0;
+  const speedMonitor = setInterval(() => {
+    maximumSprintSpeed = Math.max(
+      maximumSprintSpeed,
+      surfaceSession.character.speed,
+    );
+  }, 30);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  clearInterval(speedMonitor);
+  forward = false;
+  sprint = false;
+  const finish = engine.world
+    .getComponent(player, ReferenceFrameComponent)
+    .position.clone();
+  const surfaceMovementMetres = finish.distanceTo(start);
+  const surfaceGrounded = surfaceSession.character.grounded;
+  const surfacePixels = renderPixels();
+  let surfacePixelDifferences = 0;
+  for (let index = 0; index < cullingOff.length; index += 1) {
+    if (surfacePixels[index] !== cullingOff[index])
+      surfacePixelDifferences += 1;
+  }
+  crouch = true;
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const surfaceCrouched = surfaceSession.character.crouched;
+  crouch = false;
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  const jumpStart = engine.world
+    .getComponent(player, ReferenceFrameComponent)
+    .position.length();
+  jump = true;
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const surfaceJumpMetres =
+    engine.world
+      .getComponent(player, ReferenceFrameComponent)
+      .position.length() - jumpStart;
+  demo.returnToOrbit();
+  const surfaceExitClean =
+    engine.world.entities.has(player) &&
+    surfaceSession.physics.physics === null &&
+    !engine.world.getComponent(player, ReferenceFrameComponent);
+  engine.input.getAction = getAction;
+  await demo.spawnOnSurface();
+  const repeatedSurfaceEntry =
+    demo.surfaceSession.active && demo.surfaceSession.player === player;
+  demo.returnToOrbit();
+  const previousManager = demo.collisionDebug.manager;
+  demo.selectBody(elements.bodySelect.value);
+  const colliderSwitchClean =
+    previousManager.active.size === 0 &&
+    demo.collisionDebug.manager === null &&
+    diagnosticPhysics.colliders.size === 0;
+  demo.disableCollisionDebug();
   const result = {
     orbit,
     near,
@@ -186,6 +286,21 @@ export async function runRenderingRegression() {
     obliqueUncoveredPixels,
     uncoveredPixels,
     nearUncoveredPixels,
+    colliderCount,
+    colliderProbe,
+    colliderError,
+    colliderPixelDifferences,
+    collisionWorldDisposed: diagnosticWorld.isDisposed,
+    collisionPhysicsDisposed: diagnosticPhysics.physics === null,
+    colliderSwitchClean,
+    surfaceMovementMetres,
+    surfaceGrounded,
+    surfacePixelDifferences,
+    surfaceExitClean,
+    repeatedSurfaceEntry,
+    maximumSprintSpeed,
+    surfaceCrouched,
+    surfaceJumpMetres,
   };
   demo.dispose();
   engine.dispose();

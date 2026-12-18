@@ -1,0 +1,434 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { World } from '../src/engine/ecs/world.js';
+import { TransformComponent } from '../src/engine/ecs/components.js';
+import { ReferenceFrameSystem } from '../src/engine/coordinates/referenceFrameSystem.js';
+import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
+import { PhysicsSystem } from '../src/engine/physics/physicsSystem.js';
+import { cubeSphereDirection } from '../src/engine/procedural/cubeSphere.js';
+import { generateSphericalTerrainChunk } from '../src/engine/procedural/sphericalTerrain.js';
+import {
+  createSphericalQuadtree,
+  subdivideSphericalNode,
+} from '../src/engine/streaming/sphericalQuadtree.js';
+import { createPlanetTerrainDescriptor } from '../src/game/planets/planetaryTerrain.js';
+import { PlanetaryTerrainColliderManager } from '../src/game/planets/planetaryTerrainColliderManager.js';
+import { PlanetarySurfaceSpawner } from '../src/game/planets/planetarySurfaceSpawner.js';
+import {
+  CharacterComponent,
+  CharacterSystem,
+} from '../src/engine/controllers/characterSystem.js';
+import { ControlTargetComponent } from '../src/engine/controllers/controllerOwnership.js';
+import { RadialGravityComponent } from '../src/engine/controllers/radialGravity.js';
+import { PlanetarySurfaceMovementGuard } from '../src/game/planets/planetarySurfaceMovementGuard.js';
+
+const descriptor = createPlanetTerrainDescriptor({
+  id: 'collision-test',
+  seed: 812,
+  classification: 'rocky',
+  radiusKm: 10,
+  surfaceGravityMS2: 9.81,
+  proceduralSeeds: { terrain: 912 },
+});
+
+async function mesh(node) {
+  const generated = await generateSphericalTerrainChunk(
+    {
+      ...node,
+      radiusMetres: descriptor.radiusMetres,
+      profile: descriptor.profile,
+      resolution: 8,
+      skirtDepthMetres: 0,
+    },
+    { yieldControl: async () => {} },
+  );
+  return {
+    originalPositions: generated.positions,
+    originalIndices: generated.indices,
+    localOrigin: generated.localOrigin,
+    resolution: 8,
+  };
+}
+
+async function fixture(leaves, options = {}) {
+  const sources = new Map(
+    await Promise.all(leaves.map(async (node) => [node.id, await mesh(node)])),
+  );
+  const world = new World();
+  const frames = world.addSystem(new ReferenceFrameSystem(world));
+  const physics = world.addSystem(await PhysicsSystem.create());
+  const planet = world.createEntity('planet');
+  const parent = world.addComponent(planet, new TransformComponent());
+  const observer = new THREE.Vector3(0, 0, descriptor.radiusMetres);
+  parent.position.copy(observer).negate();
+  world.initialize();
+  const manager = new PlanetaryTerrainColliderManager({
+    world,
+    physics,
+    planetEntity: planet,
+    radiusMetres: descriptor.radiusMetres,
+    regionRadiusMetres: 100,
+    ...options,
+  });
+  return { sources, world, frames, physics, planet, parent, observer, manager };
+}
+
+function step(f) {
+  f.world.fixedUpdate(1 / 60);
+}
+
+function probe(f, direction, radius = descriptor.radiusMetres) {
+  const unit = direction.clone().normalize();
+  const origin = unit
+    .clone()
+    .multiplyScalar(radius + 500)
+    .add(f.parent.position);
+  return f.physics.physics.castRay(
+    new RAPIER.Ray(origin, unit.negate()),
+    1000,
+    true,
+  );
+}
+
+function close(f) {
+  f.manager.dispose();
+  f.world.dispose();
+}
+
+test('colliders reuse terrain vertices and raycast the generated surface; disposal removes them', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId);
+  const f = await fixture(leaves);
+  assert.equal(
+    f.manager.update(leaves, f.observer, (id) => f.sources.get(id)),
+    true,
+  );
+  assert.ok(f.manager.active.size > 0);
+  for (const [id, value] of f.manager.active) {
+    const source = f.sources.get(id);
+    assert.deepEqual(
+      value.positions,
+      Float32Array.from(source.originalPositions),
+    );
+    assert.deepEqual(value.indices, source.originalIndices);
+    assert.deepEqual(value.localOrigin, source.localOrigin);
+  }
+  step(f);
+  assert.ok(probe(f, new THREE.Vector3(0, 0, 1)));
+  f.manager.dispose();
+  assert.equal(f.physics.colliders.size, 0);
+  assert.equal(f.world.entities.size, 1);
+  f.world.dispose();
+});
+
+test('LOD handoff waits for every replacement and releases old colliders', async () => {
+  const roots = createSphericalQuadtree(descriptor.planetId);
+  const f = await fixture(roots);
+  f.manager.update(roots, f.observer, (id) => f.sources.get(id));
+  step(f);
+  const previous = [...f.manager.active.values()].map((value) => value.entity);
+  const fine = roots.flatMap(subdivideSphericalNode);
+  assert.equal(
+    f.manager.update(fine, f.observer, () => null),
+    false,
+  );
+  assert.deepEqual(
+    [...f.manager.active.values()].map((value) => value.entity),
+    previous,
+  );
+  assert.ok(probe(f, new THREE.Vector3(0, 0, 1)));
+  for (const node of fine) f.sources.set(node.id, await mesh(node));
+  assert.equal(
+    f.manager.update(fine, f.observer, (id) => f.sources.get(id), {
+      canReplace: () => false,
+    }),
+    false,
+  );
+  assert.deepEqual(
+    [...f.manager.active.values()].map((value) => value.entity),
+    previous,
+  );
+  assert.equal(f.physics.colliders.size, previous.length);
+  const create = f.physics.createTrimesh.bind(f.physics);
+  f.physics.createTrimesh = () => {
+    throw new Error('injected collider failure');
+  };
+  assert.throws(
+    () => f.manager.update(fine, f.observer, (id) => f.sources.get(id)),
+    /injected collider failure/,
+  );
+  assert.deepEqual(
+    [...f.manager.active.values()].map((value) => value.entity),
+    previous,
+  );
+  assert.equal(f.physics.colliders.size, previous.length);
+  f.physics.createTrimesh = create;
+  assert.equal(
+    f.manager.update(fine, f.observer, (id) => f.sources.get(id)),
+    true,
+  );
+  assert.ok(previous.every((entity) => !f.world.entities.has(entity)));
+  assert.equal(f.physics.colliders.size, f.manager.active.size);
+  step(f);
+  assert.ok(probe(f, new THREE.Vector3(0, 0, 1)));
+  close(f);
+});
+
+test('neighboring terrain colliders meet at a cube-face boundary', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId).flatMap(
+    subdivideSphericalNode,
+  );
+  const f = await fixture(leaves);
+  const edge = new THREE.Vector3(...cubeSphereDirection('positive-z', 1, 0));
+  f.observer.copy(edge).multiplyScalar(descriptor.radiusMetres);
+  f.parent.position.copy(f.observer).negate();
+  f.manager.update(leaves, f.observer, (id) => f.sources.get(id));
+  assert.ok(f.manager.active.size < leaves.length);
+  step(f);
+  const distances = [-1e-6, 1e-6].map((offset) => {
+    const direction = new THREE.Vector3(1 + offset, 0, 1).normalize();
+    const hit = probe(f, direction);
+    assert.ok(hit, `missing collision near face boundary ${offset}`);
+    return hit.timeOfImpact;
+  });
+  assert.ok(Math.abs(distances[0] - distances[1]) < 0.1);
+  close(f);
+});
+
+test('mixed LOD colliders remain continuous across a stitched chunk boundary', async () => {
+  const children = createSphericalQuadtree(descriptor.planetId).flatMap(
+    subdivideSphericalNode,
+  );
+  const split = children.find(
+    (node) => node.face === 'positive-z' && node.x === 0 && node.y === 0,
+  );
+  const leaves = children.flatMap((node) =>
+    node === split ? subdivideSphericalNode(node) : [node],
+  );
+  const f = await fixture(leaves);
+  const boundary = new THREE.Vector3(
+    ...cubeSphereDirection('positive-z', 0, -0.5),
+  );
+  f.observer.copy(boundary).multiplyScalar(descriptor.radiusMetres);
+  f.parent.position.copy(f.observer).negate();
+  f.manager.update(leaves, f.observer, (id) => f.sources.get(id));
+  step(f);
+  const distances = [-1e-6, 1e-6].map((u) => {
+    const direction = new THREE.Vector3(
+      ...cubeSphereDirection('positive-z', u, -0.5),
+    );
+    const hit = probe(f, direction);
+    assert.ok(hit, `missing collision near LOD boundary ${u}`);
+    return hit.timeOfImpact;
+  });
+  assert.ok(Math.abs(distances[0] - distances[1]) < 0.1);
+  close(f);
+});
+
+test('planet-frame motion and floating-origin rebase retain collision queries', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId);
+  const f = await fixture(leaves);
+  f.manager.update(leaves, f.observer, (id) => f.sources.get(id));
+  step(f);
+  const before = probe(f, new THREE.Vector3(0, 0, 1));
+  assert.ok(before);
+  const floating = new FloatingOriginSystem(f.world, {
+    automatic: false,
+    frames: f.frames,
+    physics: f.physics,
+  });
+  floating.rebase(new THREE.Vector3(20, -40, 100));
+  step(f);
+  const after = probe(f, new THREE.Vector3(0, 0, 1));
+  assert.ok(after);
+  assert.ok(Math.abs(before.timeOfImpact - after.timeOfImpact) < 0.01);
+  f.parent.rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 3);
+  step(f);
+  const direction = new THREE.Vector3(0, 0, 1).applyQuaternion(
+    f.parent.rotation,
+  );
+  assert.ok(probe(f, direction));
+  floating.dispose();
+  close(f);
+});
+
+test('independent collision resolution enforces its conservative error bound', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId);
+  const f = await fixture(leaves, {
+    collisionResolution: 4,
+    maxDeviationMetres: 0.001,
+  });
+  assert.throws(
+    () => f.manager.update(leaves, f.observer, (id) => f.sources.get(id)),
+    /exceeds/,
+  );
+  assert.equal(f.physics.colliders.size, 0);
+  f.manager.maxDeviationMetres = 100_000;
+  f.manager.update(leaves, f.observer, (id) => f.sources.get(id));
+  assert.ok(
+    [...f.manager.active.values()].every((value) => value.resolution === 4),
+  );
+  close(f);
+});
+
+test('surface spawn waits for collision readiness and returns a grounded, clear capsule', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId);
+  const f = await fixture(leaves);
+  const config = new CharacterComponent().config;
+  const spawner = new PlanetarySurfaceSpawner({
+    world: f.world,
+    physics: f.physics,
+    planetEntity: f.planet,
+    descriptor,
+    characterConfig: config,
+    colliders: f.manager,
+    maxSlopeRadians: 1.5,
+    prepare: async () => false,
+  });
+  const request = { planetId: descriptor.planetId, direction: [0, 0, 1] };
+  await assert.rejects(spawner.findSpawn(request), /not ready/);
+  await assert.rejects(
+    spawner.findSpawn({ ...request, planetId: 'other' }),
+    /does not match/,
+  );
+  const previousSlope = spawner.maxSlopeRadians;
+  spawner.maxSlopeRadians = 0;
+  await assert.rejects(spawner.findSpawn(request), /too steep/);
+  spawner.maxSlopeRadians = previousSlope;
+  assert.equal(f.physics.colliders.size, 0);
+  f.manager.update(leaves, f.observer, (id) => f.sources.get(id));
+  step(f);
+  spawner.prepare = async () => true;
+  const before = f.world.entities.size;
+  const spawn = await spawner.findSpawn(request);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(spawn.rotation);
+  assert.ok(up.distanceTo(new THREE.Vector3(0, 0, 1)) < 1e-10);
+  assert.ok(
+    f.physics.capsuleClear(
+      -1,
+      spawn.position,
+      spawn.rotation,
+      config.standingHalfHeight,
+      config.radius,
+    ),
+  );
+  assert.equal(f.world.entities.size, before);
+  const obstacle = f.world.createEntity('Spawn obstruction');
+  const obstacleTransform = f.world.addComponent(
+    obstacle,
+    new TransformComponent({
+      position: spawn.position.clone().addScaledVector(up, 0.8),
+    }),
+  );
+  f.physics.createBox(
+    obstacle,
+    new THREE.Vector3(2, 2, 0.2),
+    obstacleTransform,
+  );
+  step(f);
+  await assert.rejects(spawner.findSpawn(request), /clearance/);
+  assert.equal(f.world.entities.size, before + 1);
+  f.world.destroyEntity(obstacle);
+  close(f);
+});
+
+test('collision coverage reports only the safely published local footprint', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId);
+  const f = await fixture(leaves);
+  assert.equal(f.manager.covers(f.observer), false);
+  f.manager.update(leaves, f.observer, (id) => f.sources.get(id));
+  assert.equal(f.manager.covers(f.observer, 1), true);
+  const outside = f.observer
+    .clone()
+    .applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.02);
+  assert.equal(f.manager.covers(outside, 1), false);
+  assert.equal(
+    f.manager.update(
+      leaves.flatMap(subdivideSphericalNode),
+      outside,
+      () => null,
+    ),
+    false,
+  );
+  assert.equal(f.manager.covers(f.observer), true);
+  assert.equal(f.manager.covers(outside), false);
+  close(f);
+});
+
+test('surface movement stops at unprepared coverage and resumes after publication', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId);
+  const f = await fixture(leaves, { regionRadiusMetres: 3 });
+  f.world.addComponent(
+    f.planet,
+    new RadialGravityComponent({
+      radiusMetres: descriptor.radiusMetres,
+      surfaceGravityMS2: descriptor.surfaceGravityMS2,
+    }),
+  );
+  f.manager.update(leaves, f.observer, (id) => f.sources.get(id));
+  step(f);
+  const character = new CharacterComponent({ slopeAngle: 1.5 });
+  const spawner = new PlanetarySurfaceSpawner({
+    world: f.world,
+    physics: f.physics,
+    planetEntity: f.planet,
+    descriptor,
+    characterConfig: character.config,
+    colliders: f.manager,
+    maxSlopeRadians: 1.5,
+    prepare: async () => true,
+  });
+  const spawn = await spawner.findSpawn({
+    planetId: descriptor.planetId,
+    direction: [0, 0, 1],
+  });
+  const player = f.world.createEntity('player');
+  const transform = f.world.addComponent(
+    player,
+    new TransformComponent({
+      position: spawn.position,
+      rotation: spawn.rotation,
+    }),
+  );
+  f.world.addComponent(player, character);
+  f.world.addComponent(player, new ControlTargetComponent()).owner = player;
+  f.frames.attach(player, f.planet);
+  const guard = new PlanetarySurfaceMovementGuard({
+    world: f.world,
+    planetEntity: f.planet,
+    colliders: f.manager,
+  });
+  f.world.addSystem(
+    new CharacterSystem(f.physics, {
+      filterMovement: (context) => guard.filterMovement(context),
+    }),
+  );
+  const input = {
+    getAction(name) {
+      return name === 'forward'
+        ? { value: 1, held: true, pressed: false }
+        : { value: 0, held: false, pressed: false };
+    },
+  };
+  for (let i = 0; i < 180; i++) f.world.fixedUpdate(1 / 60, input);
+  const blocked = transform.position.clone();
+  for (let i = 0; i < 30; i++) f.world.fixedUpdate(1 / 60, input);
+  assert.ok(transform.position.distanceTo(blocked) < 0.05);
+  f.manager.coverageDirection = null;
+  character.velocity.set(0, 0, -50);
+  f.world.fixedUpdate(1 / 60, input);
+  assert.ok(character.velocity.length() < 1e-8);
+  assert.ok(transform.position.distanceTo(blocked) < 0.05);
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
+    transform.rotation,
+  );
+  const nextObserver = transform.position
+    .clone()
+    .sub(f.parent.position)
+    .addScaledVector(forward, 2);
+  f.manager.update(leaves, nextObserver, (id) => f.sources.get(id));
+  for (let i = 0; i < 30; i++) f.world.fixedUpdate(1 / 60, input);
+  assert.ok(transform.position.distanceTo(blocked) > 0.5);
+  close(f);
+});

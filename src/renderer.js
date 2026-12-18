@@ -865,10 +865,11 @@ const togglePlanetaryTerrain = () => {
     proceduralButton,
   ];
   if (planetaryTerrainDemo) {
+    const player = planetaryTerrainDemo.player;
     planetaryTerrainDemo.dispose();
     planetaryTerrainDemo = null;
     planetaryTerrainPanel.hidden = true;
-    flightDemo = new FlightDemo(engine, flightStatus);
+    flightDemo = new FlightDemo(engine, flightStatus, { player });
     flightHud.hidden = false;
     flightHelp.hidden = false;
     planetaryTerrainButton.textContent = 'PLANETARY TERRAIN DEMO';
@@ -893,23 +894,31 @@ const togglePlanetaryTerrain = () => {
   }
   planetaryTerrainButton.disabled = true;
   for (const button of otherButtons) button.disabled = true;
-  flightDemo?.dispose();
+  const player = flightDemo?.player ?? null;
+  flightDemo?.dispose({ preservePlayer: true });
   flightDemo = null;
   try {
-    planetaryTerrainDemo = new PlanetaryTerrainDemo(engine, {
-      seedInput: document.querySelector('#planetary-terrain-seed'),
-      seedForm: document.querySelector('#planetary-terrain-seed-form'),
-      systemSelect: document.querySelector('#planetary-terrain-system'),
-      bodySelect: document.querySelector('#planetary-terrain-body'),
-      baseline: document.querySelector('#planetary-baseline'),
-      altitude: document.querySelector('#planetary-altitude'),
-      wireframe: document.querySelector('#planetary-wireframe'),
-      oblique: document.querySelector('#planetary-oblique'),
-      stars: document.querySelector('#planetary-stars'),
-      frustum: document.querySelector('#planetary-frustum'),
-      horizon: document.querySelector('#planetary-horizon'),
-      stats: document.querySelector('#planetary-terrain-stats'),
-    });
+    planetaryTerrainDemo = new PlanetaryTerrainDemo(
+      engine,
+      {
+        seedInput: document.querySelector('#planetary-terrain-seed'),
+        seedForm: document.querySelector('#planetary-terrain-seed-form'),
+        systemSelect: document.querySelector('#planetary-terrain-system'),
+        bodySelect: document.querySelector('#planetary-terrain-body'),
+        baseline: document.querySelector('#planetary-baseline'),
+        altitude: document.querySelector('#planetary-altitude'),
+        wireframe: document.querySelector('#planetary-wireframe'),
+        colliders: document.querySelector('#planetary-colliders'),
+        oblique: document.querySelector('#planetary-oblique'),
+        stars: document.querySelector('#planetary-stars'),
+        frustum: document.querySelector('#planetary-frustum'),
+        horizon: document.querySelector('#planetary-horizon'),
+        stats: document.querySelector('#planetary-terrain-stats'),
+        spawn: document.querySelector('#planetary-spawn'),
+        orbit: document.querySelector('#planetary-orbit'),
+      },
+      { player },
+    );
     planetaryTerrainPanel.hidden = false;
     flightHud.hidden = true;
     flightHelp.hidden = true;
@@ -919,7 +928,7 @@ const togglePlanetaryTerrain = () => {
     console.error('Unable to start the planetary terrain demo:', error);
     planetaryTerrainDemo?.dispose();
     planetaryTerrainDemo = null;
-    flightDemo = new FlightDemo(engine, flightStatus);
+    flightDemo = new FlightDemo(engine, flightStatus, { player });
     planetaryTerrainButton.textContent = 'PLANETARY TERRAIN DEMO ERROR';
     for (const button of otherButtons) button.disabled = false;
   } finally {

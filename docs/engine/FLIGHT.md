@@ -167,6 +167,16 @@ overlap checks. `maxFrameRotationStep` controls the angular subdivision
 transport; relative movement and walking still collide with them. A moving
 support inside that frame contributes only its additional local motion.
 
+Register `CharacterSystem` as a `FloatingOriginSystem` participant to shift
+its cached world-space character, frame and support poses during rebases.
+Unregister it when removing the character system.
+
+`CharacterSystem(physics, { filterMovement })` optionally accepts a synchronous
+fixed-step callback receiving `{ entity, character, transform, movement, up }`.
+It must return a finite `Vector3`; use it to constrain collision-resolved
+movement before it is sent to physics. It does not replace frame-motion
+sweeps, collision queries, or a caller's responsibility to prepare terrain.
+
 The rotational checks are discrete, not continuous angular collision detection.
 Fast-moving or rotating obstacles, frame geometry pressing the character into
 another object, and initial overlaps are not solved as full rigid-body or

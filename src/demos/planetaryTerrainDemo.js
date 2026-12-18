@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import { World } from '../engine/ecs/world.js';
+import { TransformComponent } from '../engine/ecs/components.js';
+import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem.js';
+import { PhysicsSystem } from '../engine/physics/physicsSystem.js';
 import {
   ChunkManager,
   CHUNK_STATES,
@@ -22,6 +27,9 @@ import {
 } from '../game/planets/planetaryTerrain.js';
 import { cubeSphereDirection } from '../engine/procedural/cubeSphere.js';
 import { PlanetaryDiagnosticStars } from './planetaryDiagnosticStars.js';
+import { PlanetaryTerrainColliderManager } from '../game/planets/planetaryTerrainColliderManager.js';
+import { PlanetarySurfaceSession } from './planetarySurfaceSession.js';
+import { ReferenceFrameComponent } from '../engine/coordinates/referenceFrameSystem.js';
 import {
   configureCameraRelativeMaterial,
   updateCameraRelativeGeometry,
@@ -49,6 +57,7 @@ export const DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG = Object.freeze({
   buildTimeBudgetMs: 3,
   memoryBudgetBytes: 96 * 1024 * 1024,
   lodHysteresis: 0.2,
+  collisionRegionRadiusMetres: 100,
 });
 
 const TERRAIN_BINDINGS = {
@@ -71,7 +80,11 @@ const TERRAIN_BINDINGS = {
 
 /** Technical orbital-to-surface inspection view using shared worker/chunk APIs. */
 export class PlanetaryTerrainDemo {
-  constructor(engine, elements, { seed = 'terrain-demo', config = {} } = {}) {
+  constructor(
+    engine,
+    elements,
+    { seed = 'terrain-demo', config = {}, player = null } = {},
+  ) {
     if (!engine || !elements?.systemSelect || !elements?.bodySelect) {
       throw new TypeError(
         'Planetary terrain demo requires an engine and selection controls.',
@@ -79,6 +92,9 @@ export class PlanetaryTerrainDemo {
     }
     this.engine = engine;
     this.elements = elements;
+    this.player = player;
+    this.surfaceSession = null;
+    this.surfaceStatus = 'ORBIT';
     this.generator = new UniverseGenerator();
     this.config = {
       ...DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
@@ -104,6 +120,9 @@ export class PlanetaryTerrainDemo {
     this.isDisposed = false;
     this.framesPerSecond = 0;
     this.diagnosticsElapsed = 0;
+    this.collisionDebug = null;
+    this.collisionDebugRevision = 0;
+    this.collisionDebugError = null;
     this.group = new THREE.Group();
     this.terrainGroup = new THREE.Group();
     this.group.add(this.terrainGroup);
@@ -148,6 +167,23 @@ export class PlanetaryTerrainDemo {
         event.preventDefault();
         this.regenerate(this.elements.seedInput.value);
       },
+      colliderChange: () => {
+        this.setCollisionDebug(Boolean(this.elements.colliders.checked)).catch(
+          (error) => {
+            this.collisionDebugError = error.message;
+            console.error('Planetary collision diagnostic failed:', error);
+          },
+        );
+      },
+      spawn: () => {
+        this.spawnOnSurface().catch((error) => {
+          if (error.name === 'AbortError') return;
+          this.surfaceStatus = `ERROR: ${error.message}`;
+          console.error('Planetary surface entry failed:', error);
+          this.updateStats();
+        });
+      },
+      orbit: () => this.returnToOrbit(),
     };
     this.elements.systemSelect.addEventListener(
       'change',
@@ -163,10 +199,17 @@ export class PlanetaryTerrainDemo {
       this.bound.altitudeChange,
     );
     this.elements.seedForm.addEventListener('submit', this.bound.seedSubmit);
+    this.elements.colliders?.addEventListener(
+      'change',
+      this.bound.colliderChange,
+    );
+    this.elements.spawn?.addEventListener('click', this.bound.spawn);
+    this.elements.orbit?.addEventListener('click', this.bound.orbit);
     this.elements.seedInput.value = String(seed);
     this.populateSystems();
     this.selectFirstSystemWithTerrain();
     this.updateCamera(0);
+    if (this.elements.colliders?.checked) this.bound.colliderChange();
   }
 
   populateSystems() {
@@ -363,7 +406,7 @@ export class PlanetaryTerrainDemo {
         (1 / delta - this.framesPerSecond) * Math.min(1, delta * 3);
     this.material.wireframe = Boolean(this.elements.wireframe?.checked);
     this.diagnosticMaterial.wireframe = this.material.wireframe;
-    this.updateCamera(delta);
+    if (!this.surfaceSession) this.updateCamera(delta);
     this.diagnosticStars.points.visible = Boolean(this.elements.stars?.checked);
     this.diagnosticStars.update(
       this.engine.camera,
@@ -377,6 +420,18 @@ export class PlanetaryTerrainDemo {
     this.chunkManager?.processFrame();
     this.publishReadyTarget();
     this.applyVisibility();
+    if (this.surfaceSession?.active) {
+      try {
+        this.surfaceSession.updateCoverage();
+        this.surfaceSession.error = null;
+      } catch (error) {
+        if (this.surfaceSession.error !== error.message) {
+          console.error('Surface collision coverage failed:', error);
+        }
+        this.surfaceSession.error = error.message;
+      }
+    }
+    this.updateCollisionDebug();
     this.diagnosticsElapsed += delta;
     if (this.diagnosticsElapsed >= 0.25) {
       this.diagnosticsElapsed = 0;
@@ -490,6 +545,17 @@ export class PlanetaryTerrainDemo {
           ),
           hysteresis: this.config.lodHysteresis,
           previousLeaves: new Set(this.currentVisibleIds),
+          movementDirection: this.surfaceSession?.active
+            ? this.surfaceSession.character.velocity
+                .clone()
+                .applyQuaternion(
+                  this.surfaceSession.planetTransform.rotation.clone().invert(),
+                )
+                .toArray()
+            : [0, 0, 0],
+          movementSpeed: this.surfaceSession?.active
+            ? this.surfaceSession.character.speed
+            : 0,
         });
     const target = selected.length ? selected : this.roots;
     const nextKey = target
@@ -625,6 +691,18 @@ export class PlanetaryTerrainDemo {
       return;
     }
     const ids = this.targetNodes.map((node) => node.id);
+    if (this.surfaceSession?.active) {
+      try {
+        if (!this.surfaceSession.prepareRenderCover(this.targetNodes)) return;
+        this.surfaceSession.error = null;
+      } catch (error) {
+        if (this.surfaceSession.error !== error.message) {
+          console.error('Surface collision handoff failed:', error);
+        }
+        this.surfaceSession.error = error.message;
+        return;
+      }
+    }
     const coarserEdges = getSphericalCoarserEdges(this.targetNodes);
     for (const node of this.targetNodes) {
       const value = this.meshes.get(node.id);
@@ -714,6 +792,9 @@ export class PlanetaryTerrainDemo {
       `RADIUS ${(this.descriptor.radiusMetres / 1000).toFixed(2)} km`,
       `ALTITUDE ${altitude.toFixed(1)} m / ELEVATION ${elevation.toFixed(1)} m`,
       `GRAVITY ${this.descriptor.surfaceGravityMS2.toFixed(2)} m/s^2`,
+      `SURFACE MODE ${this.surfaceStatus}`,
+      ...(this.surfaceSession?.active ? this.surfaceDiagnostics() : []),
+      `DEBUG COLLIDERS ${this.collisionDebug?.manager?.active.size ?? 0} / PROBE ${this.collisionDebugError ?? this.collisionDebug?.probe ?? 'OFF'}`,
       `SURFACE ${sample.surfaceCoordinates.face} ${sample.surfaceCoordinates.u.toFixed(4)} ${sample.surfaceCoordinates.v.toFixed(4)}`,
       `MAX LOD ${Math.max(0, ...visible.map((mesh) => Number(mesh.id.split('/').at(-3))))} / VISIBLE ${visible.length}`,
       `PERMITTED DEPTH ${this.config.maxSubdivisionDepth} / ACTIVE DEPTH ${diagnostics.maximumActiveDepth}`,
@@ -818,6 +899,12 @@ export class PlanetaryTerrainDemo {
   }
 
   clearBody() {
+    this.returnToOrbit();
+    if (this.collisionDebug) {
+      this.collisionDebug.manager?.dispose();
+      this.collisionDebug.manager = null;
+      this.clearCollisionMeshes();
+    }
     if (this.chunkManager) {
       this.chunkManager.dispose();
       this.chunkManager = null;
@@ -848,6 +935,13 @@ export class PlanetaryTerrainDemo {
       this.bound.altitudeChange,
     );
     this.elements.seedForm.removeEventListener('submit', this.bound.seedSubmit);
+    this.elements.colliders?.removeEventListener(
+      'change',
+      this.bound.colliderChange,
+    );
+    this.elements.spawn?.removeEventListener('click', this.bound.spawn);
+    this.elements.orbit?.removeEventListener('click', this.bound.orbit);
+    this.disableCollisionDebug();
     this.clearBody();
     this.diagnosticStars.dispose();
     this.engine.resourceManager.releaseOwner(this.materialOwner);
@@ -859,6 +953,238 @@ export class PlanetaryTerrainDemo {
     this.engine.camera.quaternion.copy(this.previousCamera.quaternion);
     this.engine.camera.up.copy(this.previousCamera.up);
     this.engine.camera.updateProjectionMatrix();
+  }
+
+  /** Prepares detailed terrain before assigning the existing player to the surface. */
+  async spawnOnSurface() {
+    if (this.surfaceSession)
+      throw new Error('Surface entry is already active.');
+    if (this.player === null || !this.engine.world.entities.has(this.player)) {
+      throw new Error('Surface entry requires the existing player entity.');
+    }
+    if (this.elements.baseline?.checked) {
+      throw new Error(
+        'Disable the fixed-sphere diagnostic before surface entry.',
+      );
+    }
+    this.setObservationAltitudeMetres(2);
+    const direction = this.engine.camera.position.clone().normalize();
+    const session = new PlanetarySurfaceSession(this, this.player, direction);
+    this.surfaceSession = session;
+    this.surfaceStatus = 'PREPARING TERRAIN';
+    this.setSurfaceControls(true);
+    try {
+      await session.prepare();
+      this.surfaceStatus = 'ON SURFACE';
+    } catch (error) {
+      if (this.surfaceSession === session) {
+        session.dispose();
+        this.surfaceSession = null;
+        this.setSurfaceControls(false);
+        this.engine.input.activateContext(TERRAIN_INPUT_CONTEXT);
+      }
+      throw error;
+    }
+  }
+
+  /** Stops the surface session without destroying the player. */
+  returnToOrbit() {
+    const session = this.surfaceSession;
+    if (!session) return;
+    session.dispose();
+    this.surfaceSession = null;
+    this.surfaceStatus = 'ORBIT';
+    this.setSurfaceControls(false);
+    this.engine.input.activateContext(TERRAIN_INPUT_CONTEXT);
+    const position = this.engine.camera.position;
+    this.distance = position.length();
+    this.yaw = Math.atan2(position.x, position.z);
+    this.pitch = Math.asin(
+      THREE.MathUtils.clamp(position.y / this.distance, -1, 1),
+    );
+    this.selectionElapsed = 1;
+  }
+
+  setSurfaceControls(active) {
+    if (this.elements.spawn) this.elements.spawn.disabled = active;
+    if (this.elements.orbit) this.elements.orbit.disabled = !active;
+    for (const control of [
+      this.elements.systemSelect,
+      this.elements.bodySelect,
+      this.elements.baseline,
+      this.elements.altitude,
+      this.elements.seedInput,
+    ]) {
+      if (control) control.disabled = active;
+    }
+  }
+
+  surfaceDiagnostics() {
+    const session = this.surfaceSession;
+    const frame = this.engine.world.getComponent(
+      this.player,
+      ReferenceFrameComponent,
+    );
+    const position = frame.position;
+    const up = position.clone().normalize();
+    const altitude =
+      position.length() -
+      this.descriptor.radiusMetres -
+      this.heightSampler(position.toArray());
+    const covered = session.manager.covers(
+      position,
+      session.character.config.radius +
+        session.character.config.stepWidth +
+        session.character.config.offset,
+    );
+    return [
+      `GROUNDED ${session.character.grounded ? 'YES' : 'NO'} / ALTITUDE ${altitude.toFixed(2)} m`,
+      `POSITION ${position
+        .toArray()
+        .map((value) => value.toFixed(2))
+        .join(', ')} m`,
+      `GRAVITY DIRECTION ${up
+        .negate()
+        .toArray()
+        .map((value) => value.toFixed(4))
+        .join(', ')}`,
+      `COVERAGE ${covered ? (session.coverageWaiting ? 'WAITING' : 'READY') : 'BLOCKED'} / COLLIDERS ${session.manager.active.size} / PENDING ${this.getDiagnostics().pendingRefinementTasks}`,
+      ...(session.error ? [`COLLISION ERROR ${session.error}`] : []),
+    ];
+  }
+
+  /** Enables an isolated, local Rapier diagnostic world for the current cover. */
+  async setCollisionDebug(enabled) {
+    if (!enabled) {
+      this.disableCollisionDebug();
+      return;
+    }
+    if (this.collisionDebug) return;
+    const revision = ++this.collisionDebugRevision;
+    const physics = await PhysicsSystem.create();
+    if (this.isDisposed || revision !== this.collisionDebugRevision) {
+      physics.dispose();
+      return;
+    }
+    const world = new World();
+    const frames = world.addSystem(new ReferenceFrameSystem(world));
+    world.addSystem(physics);
+    const planet = world.createEntity('Diagnostic planet frame');
+    const transform = world.addComponent(planet, new TransformComponent());
+    world.initialize();
+    const group = new THREE.Group();
+    this.group.add(group);
+    const material = new THREE.MeshBasicMaterial({
+      color: 0x00ffff,
+      wireframe: true,
+      depthTest: false,
+    });
+    configureCameraRelativeMaterial(material, this.engine.camera);
+    this.collisionDebug = {
+      world,
+      frames,
+      physics,
+      planet,
+      transform,
+      group,
+      material,
+      manager: null,
+      displayed: null,
+      probe: 'WAITING',
+    };
+    this.collisionDebugError = null;
+  }
+
+  disableCollisionDebug() {
+    this.collisionDebugRevision++;
+    const debug = this.collisionDebug;
+    if (!debug) return;
+    debug.manager?.dispose();
+    this.clearCollisionMeshes();
+    debug.group.removeFromParent();
+    debug.material.dispose();
+    debug.world.dispose();
+    this.collisionDebug = null;
+    this.collisionDebugError = null;
+  }
+
+  clearCollisionMeshes() {
+    const debug = this.collisionDebug;
+    if (!debug) return;
+    while (debug.group.children.length) {
+      const mesh = debug.group.children[0];
+      mesh.geometry.dispose();
+      debug.group.remove(mesh);
+    }
+    debug.displayed = null;
+  }
+
+  updateCollisionDebug() {
+    const debug = this.collisionDebug;
+    if (!debug || !this.descriptor || !this.currentVisibleIds.size) return;
+    if (!debug.manager) {
+      debug.manager = new PlanetaryTerrainColliderManager({
+        world: debug.world,
+        physics: debug.physics,
+        planetEntity: debug.planet,
+        radiusMetres: this.descriptor.radiusMetres,
+        regionRadiusMetres: this.config.collisionRegionRadiusMetres,
+      });
+    }
+    const direction = this.engine.camera.position.clone().normalize();
+    const surfaceRadius =
+      this.descriptor.radiusMetres +
+      (this.elements.baseline?.checked
+        ? 0
+        : this.heightSampler(direction.toArray()));
+    const anchor = direction.clone().multiplyScalar(surfaceRadius);
+    debug.transform.position.copy(anchor).negate();
+    debug.frames.sync();
+    const leaves = [...this.currentVisibleIds].map((id) => ({
+      ...this.chunkManager.get(id).payload,
+      id,
+      planetId: this.descriptor.planetId,
+    }));
+    try {
+      debug.manager.update(leaves, anchor, (id) => this.meshes.get(id));
+      this.collisionDebugError = null;
+    } catch (error) {
+      if (this.collisionDebugError !== error.message) {
+        console.error('Planetary collider cover failed:', error);
+      }
+      this.collisionDebugError = error.message;
+    }
+    debug.frames.sync();
+    debug.physics.fixedUpdate(1 / 60);
+    const ray = new RAPIER.Ray(
+      direction.clone().multiplyScalar(50),
+      direction.clone().negate(),
+    );
+    const hit = debug.physics.physics.castRay(ray, 100, true);
+    debug.probe = hit
+      ? `HIT ${(50 - hit.timeOfImpact).toFixed(2)} m`
+      : 'NO HIT';
+    if (debug.displayed !== debug.manager.active) {
+      this.clearCollisionMeshes();
+      for (const value of debug.manager.active.values()) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute(
+          'position',
+          new THREE.BufferAttribute(value.positions.slice(), 3),
+        );
+        geometry.setIndex(new THREE.BufferAttribute(value.indices.slice(), 1));
+        updateCameraRelativeGeometry(
+          geometry,
+          value.positions,
+          value.localOrigin,
+        );
+        const mesh = new THREE.Mesh(geometry, debug.material);
+        mesh.position.fromArray(value.localOrigin);
+        mesh.frustumCulled = false;
+        debug.group.add(mesh);
+      }
+      debug.displayed = debug.manager.active;
+    }
   }
 }
 
@@ -888,7 +1214,9 @@ function validateDemoConfig(config) {
     config.memoryBudgetBytes <= 0 ||
     !Number.isFinite(config.lodHysteresis) ||
     config.lodHysteresis < 0 ||
-    config.lodHysteresis >= 1
+    config.lodHysteresis >= 1 ||
+    !Number.isFinite(config.collisionRegionRadiusMetres) ||
+    config.collisionRegionRadiusMetres <= 0
   ) {
     throw new RangeError('Invalid planetary terrain demo configuration.');
   }
