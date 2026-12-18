@@ -5,8 +5,14 @@ import {
 } from '../engine/streaming/chunkManager.js';
 import {
   createSphericalQuadtree,
+  getSphericalCoarserEdges,
+  measureSphericalNode,
   selectSphericalQuadtree,
 } from '../engine/streaming/sphericalQuadtree.js';
+import {
+  stitchSphericalTerrainEdges,
+  stitchSphericalTerrainIndices,
+} from '../engine/streaming/sphericalTerrainStitching.js';
 import { UniverseGenerator } from '../game/universe/universeGenerator.js';
 import {
   createPlanetTerrainDescriptor,
@@ -15,6 +21,11 @@ import {
   supportsSolidTerrain,
 } from '../game/planets/planetaryTerrain.js';
 import { cubeSphereDirection } from '../engine/procedural/cubeSphere.js';
+import { PlanetaryDiagnosticStars } from './planetaryDiagnosticStars.js';
+import {
+  configureCameraRelativeMaterial,
+  updateCameraRelativeGeometry,
+} from '../engine/rendering/cameraRelativeMaterial.js';
 
 const TERRAIN_INPUT_CONTEXT = 'demo.planetary-terrain';
 const ROOTS = 6;
@@ -27,11 +38,13 @@ const FACE_COLORS = {
   'negative-z': 0xee55dd,
 };
 export const DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG = Object.freeze({
-  maxSubdivisionDepth: 18,
+  maxSubdivisionDepth: 22,
   chunkResolution: 16,
+  targetVertexSpacingMetres: 2,
+  surfaceDetailDistanceMetres: 64,
   screenSpaceErrorPixels: 2,
-  maxActiveChunks: 80,
-  maxQueuedGenerationTasks: 96,
+  maxActiveChunks: 646,
+  maxQueuedGenerationTasks: 646,
   maxBuildsPerFrame: 2,
   buildTimeBudgetMs: 3,
   memoryBudgetBytes: 96 * 1024 * 1024,
@@ -83,15 +96,20 @@ export class PlanetaryTerrainDemo {
     this.targetNodes = [];
     this.targetKey = '';
     this.pendingTargetKey = '';
+    this.selectionKey = '';
     this.selectionElapsed = 0;
     this.distance = 1;
     this.yaw = 0;
     this.pitch = 0.2;
     this.isDisposed = false;
+    this.framesPerSecond = 0;
+    this.diagnosticsElapsed = 0;
     this.group = new THREE.Group();
     this.terrainGroup = new THREE.Group();
     this.group.add(this.terrainGroup);
-    const ambient = new THREE.HemisphereLight(0xc9e7ff, 0x554838, 1.8);
+    this.diagnosticStars = new PlanetaryDiagnosticStars(engine.resourceManager);
+    this.group.add(this.diagnosticStars.points);
+    const ambient = new THREE.HemisphereLight(0xc9e7ff, 0x554838, 0.8);
     const light = new THREE.DirectionalLight(0xffedc4, 2.2);
     light.position.set(-1, 2, 1);
     this.group.add(ambient, light);
@@ -101,6 +119,7 @@ export class PlanetaryTerrainDemo {
       far: engine.camera.far,
       position: engine.camera.position.clone(),
       quaternion: engine.camera.quaternion.clone(),
+      up: engine.camera.up.clone(),
     };
     engine.input.registerContext(TERRAIN_INPUT_CONTEXT, TERRAIN_BINDINGS);
     engine.input.activateContext(TERRAIN_INPUT_CONTEXT);
@@ -115,11 +134,16 @@ export class PlanetaryTerrainDemo {
     this.diagnosticMaterial = new THREE.MeshBasicMaterial({
       vertexColors: true,
     });
+    configureCameraRelativeMaterial(this.material, engine.camera);
+    configureCameraRelativeMaterial(this.diagnosticMaterial, engine.camera);
     engine.resourceManager.acquire(this.diagnosticMaterial, this.materialOwner);
     this.bound = {
       systemChange: () => this.selectSystem(this.elements.systemSelect.value),
       bodyChange: () => this.selectBody(this.elements.bodySelect.value),
       baselineChange: () => this.selectBody(this.elements.bodySelect.value),
+      altitudeChange: () => {
+        this.setObservationAltitudeMetres(Number(this.elements.altitude.value));
+      },
       seedSubmit: (event) => {
         event.preventDefault();
         this.regenerate(this.elements.seedInput.value);
@@ -134,12 +158,15 @@ export class PlanetaryTerrainDemo {
       'change',
       this.bound.baselineChange,
     );
+    this.elements.altitude?.addEventListener(
+      'change',
+      this.bound.altitudeChange,
+    );
     this.elements.seedForm.addEventListener('submit', this.bound.seedSubmit);
     this.elements.seedInput.value = String(seed);
     this.populateSystems();
     this.selectFirstSystemWithTerrain();
     this.updateCamera(0);
-    this.updateStats();
   }
 
   populateSystems() {
@@ -235,7 +262,7 @@ export class PlanetaryTerrainDemo {
     this.engine.camera.near = 0.01;
     this.engine.camera.far = Math.max(
       this.previousCamera.far,
-      this.descriptor.radiusMetres * 8,
+      this.descriptor.radiusMetres * 32,
     );
     this.engine.camera.updateProjectionMatrix();
     this.chunkManager = new ChunkManager({
@@ -244,18 +271,25 @@ export class PlanetaryTerrainDemo {
       maxBuildsPerFrame: this.config.maxBuildsPerFrame,
       buildTimeBudgetMs: this.config.buildTimeBudgetMs,
       memoryBudgetBytes: this.config.memoryBudgetBytes,
+      estimateMemory: (result) =>
+        result.surfaceVertexCount * 84 + result.indices.byteLength * 2 + 24,
       buildChunk: (result, chunk) => this.buildChunk(result, chunk),
       activateChunk: (value) => {
         value.mesh.visible = false;
       },
       disposeChunk: (value) => this.disposeChunk(value),
-      onStateChange: () => this.updateStats(),
+      onStateChange: ({ state, chunk }) => {
+        if (state === CHUNK_STATES.FAILED) {
+          console.error(`Terrain chunk "${chunk.id}" failed:`, chunk.error);
+        }
+      },
       runtime: { engine: this.engine, descriptor: this.descriptor },
     });
     this.currentVisibleIds.clear();
     this.targetNodes = [];
     this.targetKey = '';
     this.pendingTargetKey = '';
+    this.selectionKey = '';
     this.selectionElapsed = 1;
   }
 
@@ -274,6 +308,11 @@ export class PlanetaryTerrainDemo {
       new THREE.Float32BufferAttribute(result.colors, 3),
     );
     geometry.setIndex(new THREE.BufferAttribute(result.indices, 1));
+    updateCameraRelativeGeometry(
+      geometry,
+      result.positions,
+      result.localOrigin,
+    );
     geometry.computeBoundingSphere();
     const baseline = this.elements.baseline?.checked;
     if (baseline) {
@@ -297,6 +336,14 @@ export class PlanetaryTerrainDemo {
       owner,
       triangles: result.triangleCount,
       id: chunk.id,
+      originalPositions: result.positions,
+      originalIndices: result.indices.slice(),
+      localOrigin: result.localOrigin,
+      resolution: chunk.payload.resolution,
+      minimumElevationMetres: result.minimumElevationMetres,
+      maximumElevationMetres: result.maximumElevationMetres,
+      minimumVertexSpacingMetres: result.minimumVertexSpacingMetres,
+      maximumVertexSpacingMetres: result.maximumVertexSpacingMetres,
     };
     this.terrainGroup.add(mesh);
     this.meshes.set(chunk.id, value);
@@ -311,7 +358,17 @@ export class PlanetaryTerrainDemo {
 
   update(delta) {
     if (this.isDisposed || !this.descriptor) return;
+    if (delta > 0)
+      this.framesPerSecond +=
+        (1 / delta - this.framesPerSecond) * Math.min(1, delta * 3);
+    this.material.wireframe = Boolean(this.elements.wireframe?.checked);
+    this.diagnosticMaterial.wireframe = this.material.wireframe;
     this.updateCamera(delta);
+    this.diagnosticStars.points.visible = Boolean(this.elements.stars?.checked);
+    this.diagnosticStars.update(
+      this.engine.camera,
+      this.descriptor.radiusMetres,
+    );
     this.selectionElapsed += delta;
     if (this.selectionElapsed >= 0.2) {
       this.selectionElapsed = 0;
@@ -320,7 +377,31 @@ export class PlanetaryTerrainDemo {
     this.chunkManager?.processFrame();
     this.publishReadyTarget();
     this.applyVisibility();
-    this.updateStats();
+    this.diagnosticsElapsed += delta;
+    if (this.diagnosticsElapsed >= 0.25) {
+      this.diagnosticsElapsed = 0;
+      this.updateStats();
+    }
+  }
+
+  /** Sets an exact sampled-surface altitude for repeatable technical inspection. */
+  setObservationAltitudeMetres(altitudeMetres) {
+    if (!Number.isFinite(altitudeMetres) || altitudeMetres < 2) {
+      throw new RangeError(
+        'Inspection altitude must be at least two finite metres.',
+      );
+    }
+    const direction = [
+      Math.sin(this.yaw) * Math.cos(this.pitch),
+      Math.sin(this.pitch),
+      Math.cos(this.yaw) * Math.cos(this.pitch),
+    ];
+    this.distance =
+      this.descriptor.radiusMetres +
+      (this.elements.baseline?.checked ? 0 : this.heightSampler(direction)) +
+      altitudeMetres;
+    this.updateCamera(0);
+    this.selectionElapsed = 1;
   }
 
   updateCamera(delta) {
@@ -336,7 +417,6 @@ export class PlanetaryTerrainDemo {
     const wheel = input.getWheelDelta();
     const zoom =
       action('zoom') - Math.sign(wheel) * Math.min(Math.abs(wheel) * 0.001, 4);
-    this.distance *= Math.exp(-zoom * delta * 1.5);
     const horizontalDirection = Math.cos(this.pitch);
     const cameraDirection = [
       Math.sin(this.yaw) * horizontalDirection,
@@ -348,6 +428,10 @@ export class PlanetaryTerrainDemo {
       (this.elements.baseline?.checked
         ? 0
         : this.heightSampler(cameraDirection));
+    this.distance =
+      surfaceRadius +
+      Math.max(2, this.distance - surfaceRadius) *
+        Math.exp(-zoom * delta * 1.5);
     this.distance = THREE.MathUtils.clamp(
       this.distance,
       surfaceRadius + 2,
@@ -359,7 +443,23 @@ export class PlanetaryTerrainDemo {
       Math.sin(this.pitch) * this.distance,
       Math.cos(this.yaw) * horizontal,
     );
-    this.engine.camera.lookAt(0, 0, 0);
+    const altitude = this.distance - surfaceRadius;
+    const tilt = this.elements.oblique?.checked
+      ? THREE.MathUtils.degToRad(78) *
+        (1 - THREE.MathUtils.smoothstep(altitude, 100, 100_000))
+      : 0;
+    const up = new THREE.Vector3(...cameraDirection);
+    const tangent = new THREE.Vector3(0, 1, 0)
+      .addScaledVector(up, -up.y)
+      .normalize();
+    const lookDirection = up
+      .clone()
+      .multiplyScalar(-Math.cos(tilt))
+      .addScaledVector(tangent, Math.sin(tilt));
+    this.engine.camera.up.copy(tangent);
+    this.engine.camera.lookAt(
+      this.engine.camera.position.clone().add(lookDirection),
+    );
     this.engine.camera.updateMatrixWorld();
   }
 
@@ -367,27 +467,28 @@ export class PlanetaryTerrainDemo {
     const radius = this.descriptor.radiusMetres;
     const cameraPosition = this.engine.camera.position;
     const baseline = this.elements.baseline?.checked;
+    const selectionKey = `${cameraPosition.toArray().join(',')}|${this.targetKey}|${Boolean(baseline)}`;
+    if (selectionKey === this.selectionKey) return;
+    this.selectionKey = selectionKey;
     const selected = baseline
       ? this.roots
       : selectSphericalQuadtree({
           roots: this.roots,
-          bodyRadiusMetres: radius,
+          bodyRadiusMetres:
+            radius + this.heightSampler(cameraPosition.toArray()),
           observerPosition: cameraPosition.toArray(),
           fieldOfViewRadians: THREE.MathUtils.degToRad(this.engine.camera.fov),
           viewportHeight: Math.max(1, this.engine.input.canvas.clientHeight),
           pixelError: this.config.screenSpaceErrorPixels,
           maxDepth: this.config.maxSubdivisionDepth,
+          chunkResolution: this.config.chunkResolution,
+          targetVertexSpacingMetres: this.config.targetVertexSpacingMetres,
+          surfaceDetailDistanceMetres: this.config.surfaceDetailDistanceMetres,
           maxChunks: Math.min(
             this.config.maxActiveChunks - ROOTS,
             this.config.maxQueuedGenerationTasks - ROOTS,
           ),
           hysteresis: this.config.lodHysteresis,
-          movementDirection: cameraPosition
-            .clone()
-            .negate()
-            .normalize()
-            .toArray(),
-          movementSpeed: 1,
           previousLeaves: new Set(this.currentVisibleIds),
         });
     const target = selected.length ? selected : this.roots;
@@ -411,6 +512,7 @@ export class PlanetaryTerrainDemo {
           regionalAmplitudeMetres: 0,
           mountainAmplitudeMetres: 0,
           localAmplitudeMetres: 0,
+          surfaceBands: [],
           craters: [],
         }
       : this.descriptor.profile;
@@ -425,7 +527,7 @@ export class PlanetaryTerrainDemo {
           radiusMetres: radius,
           profile,
           resolution: this.config.chunkResolution,
-          skirtDepthMetres: baseline ? 0 : this.terrainReliefMetres * 2 + 10,
+          skirtDepthMetres: 0,
         },
         {
           priority: 10_000 / ((node.distance ?? 0) + 1) + (node.priority ?? 0),
@@ -443,8 +545,8 @@ export class PlanetaryTerrainDemo {
             y: 0,
             radiusMetres: radius,
             profile: this.descriptor.profile,
-            resolution: 8,
-            skirtDepthMetres: this.terrainReliefMetres * 2 + 10,
+            resolution: this.config.chunkResolution,
+            skirtDepthMetres: 0,
           },
           { priority: 1_000 },
         );
@@ -469,7 +571,7 @@ export class PlanetaryTerrainDemo {
     const v = -1 + (2 * (node.y + 0.5)) / divisions;
     const direction = cubeSphereDirection(node.face, u, v);
     const cameraLength = cameraPosition.length();
-    const minResolution = Math.min(8, this.config.chunkResolution);
+    const minResolution = this.config.chunkResolution;
     const innerRadius =
       (radius - this.terrainReliefMetres) *
       Math.cos(Math.min(Math.PI / 2, (2 * Math.SQRT2) / minResolution));
@@ -508,6 +610,8 @@ export class PlanetaryTerrainDemo {
 
   publishReadyTarget() {
     if (!this.chunkManager || !this.targetNodes.length) return;
+    if (this.targetKey === this.pendingTargetKey && this.currentVisibleIds.size)
+      return;
     const ready = this.targetNodes.every(
       (node) => this.chunkManager.get(node.id)?.state === CHUNK_STATES.ACTIVE,
     );
@@ -521,6 +625,34 @@ export class PlanetaryTerrainDemo {
       return;
     }
     const ids = this.targetNodes.map((node) => node.id);
+    const coarserEdges = getSphericalCoarserEdges(this.targetNodes);
+    for (const node of this.targetNodes) {
+      const value = this.meshes.get(node.id);
+      const position = value.mesh.geometry.getAttribute('position');
+      const stitched = value.originalPositions.slice();
+      stitchSphericalTerrainEdges(
+        stitched,
+        value.originalPositions,
+        value.resolution,
+        coarserEdges.get(node.id) ?? [],
+      );
+      position.array.set(stitched);
+      updateCameraRelativeGeometry(
+        value.mesh.geometry,
+        stitched,
+        value.localOrigin,
+      );
+      const indices = value.mesh.geometry.index;
+      stitchSphericalTerrainIndices(
+        indices.array,
+        value.originalIndices,
+        value.resolution,
+        coarserEdges.get(node.id) ?? [],
+      );
+      indices.needsUpdate = true;
+      position.needsUpdate = true;
+      value.mesh.geometry.computeBoundingSphere();
+    }
     this.setVisible(ids);
     this.targetKey = this.pendingTargetKey;
     const retained = new Set([...ids, ...this.roots.map((root) => root.id)]);
@@ -560,6 +692,7 @@ export class PlanetaryTerrainDemo {
 
   updateStats() {
     if (!this.descriptor || !this.elements.stats) return;
+    const diagnostics = this.getDiagnostics();
     const sample = samplePlanetarySurface(
       this.descriptor,
       this.engine.camera.position.toArray(),
@@ -583,12 +716,105 @@ export class PlanetaryTerrainDemo {
       `GRAVITY ${this.descriptor.surfaceGravityMS2.toFixed(2)} m/s^2`,
       `SURFACE ${sample.surfaceCoordinates.face} ${sample.surfaceCoordinates.u.toFixed(4)} ${sample.surfaceCoordinates.v.toFixed(4)}`,
       `MAX LOD ${Math.max(0, ...visible.map((mesh) => Number(mesh.id.split('/').at(-3))))} / VISIBLE ${visible.length}`,
+      `PERMITTED DEPTH ${this.config.maxSubdivisionDepth} / ACTIVE DEPTH ${diagnostics.maximumActiveDepth}`,
+      `NEAREST DEPTH ${diagnostics.nearestDepth ?? '--'} / WIDTH ${(diagnostics.nearestWidthMetres ?? 0).toFixed(2)} m`,
+      `VERTEX SPACING ${(diagnostics.minimumVertexSpacingMetres ?? 0).toFixed(3)} .. ${(diagnostics.maximumVertexSpacingMetres ?? 0).toFixed(3)} m / TARGET ${this.config.targetVertexSpacingMetres} m`,
+      `ELEVATION RANGE ${diagnostics.minimumElevationMetres.toFixed(2)} .. ${diagnostics.maximumElevationMetres.toFixed(2)} m`,
+      `PENDING REFINEMENT ${diagnostics.pendingRefinementTasks} / STOP ${diagnostics.refinementStopped}`,
       `ACTIVE TASKS ${workers.activeTasks} / WORKERS ${workers.workerCount} / QUEUED ${workers.queuedTasks}`,
       `AVERAGE GENERATION ${(chunks?.averageGenerationMs ?? 0).toFixed(1)} ms`,
       `TRIANGLES ${visible.reduce((sum, mesh) => sum + mesh.triangles, 0).toLocaleString()}`,
       `RESIDENT ${((chunks?.residentMemoryBytes ?? 0) / 1024 / 1024).toFixed(1)} MB`,
+      `CPU MESH ${(diagnostics.cpuMeshBytes / 1024 / 1024).toFixed(2)} MB / GPU BUFFERS ${(diagnostics.gpuBufferBytes / 1024 / 1024).toFixed(2)} MB (ESTIMATES)`,
+      `GPU GEOMETRIES ${diagnostics.gpuGeometries} / TEXTURES ${diagnostics.gpuTextures} / FPS ${this.framesPerSecond.toFixed(1)}`,
       `DRAW CALLS ${this.engine.renderer.renderer.info.render.calls}`,
     ].join('\n');
+  }
+
+  /** Returns measured resident mesh spacing and refinement/resource diagnostics. */
+  getDiagnostics() {
+    const cameraPosition = this.engine.camera.position.toArray();
+    const sample = samplePlanetarySurface(this.descriptor, cameraPosition);
+    const coordinates = sample.surfaceCoordinates;
+    const containsObserver = (node) => {
+      const count = 2 ** node.level;
+      return (
+        node.face === coordinates.face &&
+        node.x ===
+          Math.min(count - 1, Math.floor(((coordinates.u + 1) * count) / 2)) &&
+        node.y ===
+          Math.min(count - 1, Math.floor(((coordinates.v + 1) * count) / 2))
+      );
+    };
+    const chunks = this.chunkManager?.getStats();
+    const cover = (chunks?.chunks ?? []).filter((chunk) =>
+      this.currentVisibleIds.has(chunk.id),
+    );
+    const nearest = cover.find((chunk) => containsObserver(chunk.payload));
+    const target = this.targetNodes.find(containsObserver);
+    const metrics = nearest
+      ? measureSphericalNode(
+          { ...nearest.payload, planetId: this.descriptor.planetId },
+          this.descriptor.radiusMetres,
+          this.config.chunkResolution,
+        )
+      : null;
+    let cpuMeshBytes = 0;
+    let gpuBufferBytes = 0;
+    for (const value of this.meshes.values()) {
+      const geometry = value.mesh.geometry;
+      const buffers = [...Object.values(geometry.attributes), geometry.index];
+      const bytes = buffers.reduce(
+        (sum, attribute) => sum + attribute.array.byteLength,
+        0,
+      );
+      gpuBufferBytes += bytes;
+      cpuMeshBytes +=
+        bytes +
+        value.originalPositions.byteLength +
+        value.originalIndices.byteLength;
+    }
+    const values = cover.map((chunk) => chunk.value).filter(Boolean);
+    const info = this.engine.renderer.renderer.info;
+    return {
+      altitudeMetres:
+        Math.hypot(...cameraPosition) -
+        this.descriptor.radiusMetres -
+        sample.elevationMetres,
+      maximumPermittedDepth: this.config.maxSubdivisionDepth,
+      maximumActiveDepth: Math.max(
+        0,
+        ...cover.map((chunk) => chunk.payload.level),
+      ),
+      nearestDepth: nearest?.payload.level ?? null,
+      nearestWidthMetres: metrics?.widthMetres ?? null,
+      minimumVertexSpacingMetres:
+        nearest?.value?.minimumVertexSpacingMetres ?? null,
+      maximumVertexSpacingMetres:
+        nearest?.value?.maximumVertexSpacingMetres ?? null,
+      minimumElevationMetres: Math.min(
+        0,
+        ...values.map((value) => value.minimumElevationMetres),
+      ),
+      maximumElevationMetres: Math.max(
+        0,
+        ...values.map((value) => value.maximumElevationMetres),
+      ),
+      pendingRefinementTasks: this.targetNodes.filter(
+        (node) => this.chunkManager.get(node.id)?.state !== CHUNK_STATES.ACTIVE,
+      ).length,
+      refinementStopped:
+        this.targetKey !== this.pendingTargetKey
+          ? 'waiting for replacement geometry'
+          : (target?.refinementStopped ?? 'fixed sphere'),
+      cpuMeshBytes,
+      gpuBufferBytes,
+      gpuGeometries: info.memory.geometries,
+      gpuTextures: info.memory.textures,
+      residentChunks: chunks?.totalChunks ?? 0,
+      coverChunks: cover.length,
+      framesPerSecond: this.framesPerSecond,
+    };
   }
 
   clearBody() {
@@ -617,8 +843,13 @@ export class PlanetaryTerrainDemo {
       'change',
       this.bound.baselineChange,
     );
+    this.elements.altitude?.removeEventListener(
+      'change',
+      this.bound.altitudeChange,
+    );
     this.elements.seedForm.removeEventListener('submit', this.bound.seedSubmit);
     this.clearBody();
+    this.diagnosticStars.dispose();
     this.engine.resourceManager.releaseOwner(this.materialOwner);
     this.engine.input.unregisterContext(TERRAIN_INPUT_CONTEXT);
     this.engine.scene.remove(this.group);
@@ -626,6 +857,7 @@ export class PlanetaryTerrainDemo {
     this.engine.camera.far = this.previousCamera.far;
     this.engine.camera.position.copy(this.previousCamera.position);
     this.engine.camera.quaternion.copy(this.previousCamera.quaternion);
+    this.engine.camera.up.copy(this.previousCamera.up);
     this.engine.camera.updateProjectionMatrix();
   }
 }
@@ -637,6 +869,11 @@ function validateDemoConfig(config) {
     config.maxSubdivisionDepth > 30 ||
     !Number.isInteger(config.chunkResolution) ||
     config.chunkResolution < 2 ||
+    config.chunkResolution % 2 !== 0 ||
+    !Number.isFinite(config.targetVertexSpacingMetres) ||
+    config.targetVertexSpacingMetres <= 0 ||
+    !Number.isFinite(config.surfaceDetailDistanceMetres) ||
+    config.surfaceDetailDistanceMetres <= 0 ||
     !Number.isFinite(config.screenSpaceErrorPixels) ||
     config.screenSpaceErrorPixels <= 0 ||
     !Number.isInteger(config.maxActiveChunks) ||
@@ -655,6 +892,15 @@ function validateDemoConfig(config) {
   ) {
     throw new RangeError('Invalid planetary terrain demo configuration.');
   }
+  const resolution = config.chunkResolution;
+  const bytesPerChunk = (resolution + 1) ** 2 * 84 + resolution ** 2 * 48 + 24;
+  const leafBudget =
+    Math.min(config.maxActiveChunks, config.maxQueuedGenerationTasks) - ROOTS;
+  if (config.memoryBudgetBytes < (leafBudget * 2 + ROOTS) * bytesPerChunk) {
+    throw new RangeError(
+      'Terrain memory budget must accommodate the current and replacement covers.',
+    );
+  }
 }
 
 function terrainReliefBound(descriptor) {
@@ -665,7 +911,16 @@ function terrainReliefBound(descriptor) {
     profile.mountainAmplitudeMetres * (1 + 0.52 + 0.52 ** 2 + 0.52 ** 3);
   const local = profile.localAmplitudeMetres * 1.6;
   const crater = profile.craters.reduce((total, { depth }) => total + depth, 0);
+  const surface = profile.surfaceBands.reduce(
+    (total, { amplitudeMetres }) => total + amplitudeMetres,
+    0,
+  );
   return (
-    profile.continentalAmplitudeMetres + regional + mountains + local + crater
+    profile.continentalAmplitudeMetres +
+    regional +
+    mountains +
+    local +
+    crater +
+    surface
   );
 }

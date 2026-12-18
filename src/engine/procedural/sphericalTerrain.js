@@ -9,6 +9,10 @@ export function createSphericalHeightSampler(profile) {
   const regions = createNoise(profile.seeds.regions);
   const mountains = createNoise(profile.seeds.mountains);
   const detail = createNoise(profile.seeds.detail);
+  const bands = (profile.surfaceBands ?? []).map((band) => ({
+    ...band,
+    noise: createNoise(band.seed).gradient3D,
+  }));
   const craterCenters = profile.craters.map(({ direction, radius, depth }) => ({
     direction,
     radius,
@@ -46,6 +50,10 @@ export function createSphericalHeightSampler(profile) {
         lacunarity: 2.1,
       });
 
+    for (const band of bands) {
+      elevation +=
+        band.noise(...scale(unit, band.frequency)) * band.amplitudeMetres;
+    }
     for (const crater of craterCenters) {
       const cosine = clamp(dot(unit, crater.direction), -1, 1);
       const angularDistance = Math.acos(cosine);
@@ -67,17 +75,30 @@ export function sampleSphericalSurface(profile, radiusMetres, direction) {
   }
   const up = normalizeDirection(direction);
   const sampleHeight = createSphericalHeightSampler(profile);
-  return sampleWithSampler(sampleHeight, radiusMetres, up);
+  return sampleWithSampler(
+    sampleHeight,
+    radiusMetres,
+    up,
+    profile.normalSampleStepMetres,
+  );
 }
 
-function sampleWithSampler(sampleHeight, radiusMetres, direction) {
+function sampleWithSampler(
+  sampleHeight,
+  radiusMetres,
+  direction,
+  normalSampleStepMetres,
+) {
   const up = normalizeDirection(direction);
   const elevationMetres = sampleHeight(up);
   const tangent = normalizeDirection(
     Math.abs(up[1]) < 0.9 ? cross(up, [0, 1, 0]) : cross(up, [1, 0, 0]),
   );
   const bitangent = normalizeDirection(cross(up, tangent));
-  const angularStep = 1e-5;
+  const angularStep =
+    normalSampleStepMetres === undefined
+      ? 1e-5
+      : normalSampleStepMetres / radiusMetres;
   const tangentSlope =
     (sampleHeight(normalizeDirection(add(up, tangent, angularStep))) -
       sampleHeight(normalizeDirection(add(up, tangent, -angularStep)))) /
@@ -152,6 +173,10 @@ export async function generateSphericalTerrainChunk(
     (component) => component * (radiusMetres + centerHeight),
   );
   const surfaceSamples = Array.from({ length: vertexCount });
+  let minimumElevationMetres = Infinity;
+  let maximumElevationMetres = -Infinity;
+  let minimumVertexSpacingMetres = Infinity;
+  let maximumVertexSpacingMetres = 0;
   let indexOffset = 0;
   for (let row = 0; row <= resolution; row += 1) {
     throwIfAborted(signal);
@@ -161,9 +186,22 @@ export async function generateSphericalTerrainChunk(
         u0 + (patchSize * column) / resolution,
         v0 + (patchSize * row) / resolution,
       );
-      const sample = sampleWithSampler(sampler, radiusMetres, direction);
+      const sample = sampleWithSampler(
+        sampler,
+        radiusMetres,
+        direction,
+        profile.normalSampleStepMetres,
+      );
       const index = row * (resolution + 1) + column;
       surfaceSamples[index] = sample;
+      minimumElevationMetres = Math.min(
+        minimumElevationMetres,
+        sample.elevationMetres,
+      );
+      maximumElevationMetres = Math.max(
+        maximumElevationMetres,
+        sample.elevationMetres,
+      );
       writeVertex(
         positions,
         normals,
@@ -174,6 +212,25 @@ export async function generateSphericalTerrainChunk(
         radiusMetres,
         profile.colors,
       );
+      for (const neighbor of [
+        ...(column > 0 ? [index - 1] : []),
+        ...(row > 0 ? [index - resolution - 1] : []),
+      ]) {
+        const spacing = Math.hypot(
+          ...[0, 1, 2].map(
+            (axis) =>
+              positions[index * 3 + axis] - positions[neighbor * 3 + axis],
+          ),
+        );
+        minimumVertexSpacingMetres = Math.min(
+          minimumVertexSpacingMetres,
+          spacing,
+        );
+        maximumVertexSpacingMetres = Math.max(
+          maximumVertexSpacingMetres,
+          spacing,
+        );
+      }
       if (column < resolution && row < resolution) {
         const a = index;
         const b = index + 1;
@@ -256,6 +313,10 @@ export async function generateSphericalTerrainChunk(
     localOrigin: new Float64Array(localOrigin),
     surfaceVertexCount: vertexCount,
     triangleCount: indices.length / 3,
+    minimumElevationMetres,
+    maximumElevationMetres,
+    minimumVertexSpacingMetres,
+    maximumVertexSpacingMetres,
   };
 }
 
@@ -342,6 +403,33 @@ function validateProfile(profile) {
       throw new RangeError(
         `Terrain profile ${key} must be finite and nonnegative.`,
       );
+    }
+    if (
+      profile.normalSampleStepMetres !== undefined &&
+      (!Number.isFinite(profile.normalSampleStepMetres) ||
+        profile.normalSampleStepMetres <= 0)
+    ) {
+      throw new RangeError(
+        'Terrain normal sampling step must be positive finite metres.',
+      );
+    }
+    if (profile.surfaceBands !== undefined) {
+      if (
+        !Array.isArray(profile.surfaceBands) ||
+        profile.surfaceBands.some(
+          (band) =>
+            !band ||
+            !Number.isFinite(band.frequency) ||
+            band.frequency <= 0 ||
+            !Number.isFinite(band.amplitudeMetres) ||
+            band.amplitudeMetres < 0 ||
+            band.seed === undefined,
+        )
+      ) {
+        throw new RangeError(
+          'Terrain surface bands require a frequency, amplitude and seed.',
+        );
+      }
     }
   }
 }

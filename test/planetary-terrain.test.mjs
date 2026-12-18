@@ -9,9 +9,15 @@ import {
 import { getCubeSphereFaces } from '../src/engine/procedural/cubeSphere.js';
 import {
   createSphericalQuadtree,
+  getSphericalCoarserEdges,
+  measureSphericalNode,
   selectSphericalQuadtree,
   subdivideSphericalNode,
 } from '../src/engine/streaming/sphericalQuadtree.js';
+import {
+  stitchSphericalTerrainEdges,
+  stitchSphericalTerrainIndices,
+} from '../src/engine/streaming/sphericalTerrainStitching.js';
 import {
   createPlanetTerrainDescriptor,
   createPlanetaryHeightSampler,
@@ -31,7 +37,10 @@ import {
   ChunkManager,
   CHUNK_STATES,
 } from '../src/engine/streaming/chunkManager.js';
-import { PlanetaryTerrainDemo } from '../src/demos/planetaryTerrainDemo.js';
+import {
+  PlanetaryTerrainDemo,
+  DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
+} from '../src/demos/planetaryTerrainDemo.js';
 
 const rockyBody = (overrides = {}) => ({
   id: 'system:planet-0',
@@ -258,19 +267,102 @@ test('quadtree budget retains complete nonoverlapping coverage of all faces', ()
   }
 });
 
+test('budgeted quadtree leaves remain balanced across face boundaries', () => {
+  const roots = createSphericalQuadtree('planet');
+  for (const observerPosition of [
+    [6_371_002, 0, 0],
+    [4_505_000, 4_505_000, 0],
+    [3_680_000, 3_680_000, 3_680_000],
+    [-4_505_000, 0, -4_505_000],
+  ]) {
+    for (const maxChunks of [12, 32, 80, 200]) {
+      const leaves = selectSphericalQuadtree({
+        roots,
+        bodyRadiusMetres: 6_371_000,
+        observerPosition,
+        fieldOfViewRadians: Math.PI / 3,
+        viewportHeight: 720,
+        maxDepth: 12,
+        maxChunks,
+      });
+      assert.ok(leaves.length <= maxChunks);
+      for (const leaf of leaves) {
+        const basis = getCubeSphereFaces().find(({ id }) => id === leaf.face);
+        const size = 2 / 2 ** leaf.level;
+        for (const edge of ['bottom', 'top', 'left', 'right']) {
+          for (const fraction of [0.25, 0.75]) {
+            let u = -1 + (leaf.x + fraction) * size;
+            let v = -1 + (leaf.y + fraction) * size;
+            if (edge === 'left' || edge === 'right') {
+              u = -1 + (leaf.x + (edge === 'right' ? 1 : 0)) * size;
+              u += (edge === 'right' ? 1 : -1) * size * 0.00001;
+            } else {
+              v = -1 + (leaf.y + (edge === 'top' ? 1 : 0)) * size;
+              v += (edge === 'top' ? 1 : -1) * size * 0.00001;
+            }
+            const direction = basis.normal.map(
+              (value, axis) => value + basis.u[axis] * u + basis.v[axis] * v,
+            );
+            const coordinates = directionToCubeSphere(direction);
+            const neighbor = leaves.find((candidate) => {
+              if (candidate.face !== coordinates.face) return false;
+              const count = 2 ** candidate.level;
+              const x = Math.min(
+                count - 1,
+                Math.max(0, Math.floor(((coordinates.u + 1) * count) / 2)),
+              );
+              const y = Math.min(
+                count - 1,
+                Math.max(0, Math.floor(((coordinates.v + 1) * count) / 2)),
+              );
+              return candidate.x === x && candidate.y === y;
+            });
+            assert.ok(neighbor, `${leaf.id} ${edge} has no neighbor`);
+            assert.ok(Math.abs(leaf.level - neighbor.level) <= 1);
+          }
+        }
+      }
+    }
+  }
+});
+
 test('terrain publication keeps its parent until every replacement is ready', () => {
-  const root = { id: 'root' };
-  const children = ['a', 'b', 'c', 'd'].map((id) => ({ id }));
+  const root = createSphericalQuadtree('planet')[0];
+  const children = subdivideSphericalNode(root);
   const states = new Map([
-    ['root', CHUNK_STATES.ACTIVE],
+    [root.id, CHUNK_STATES.ACTIVE],
     ...children.map(({ id }) => [id, CHUNK_STATES.ACTIVE]),
   ]);
-  states.set('d', CHUNK_STATES.GENERATING);
+  states.set(children[3].id, CHUNK_STATES.GENERATING);
+  const meshes = new Map(
+    [root, ...children].map(({ id }) => {
+      const geometry = new THREE.BufferGeometry();
+      const positions = new Float32Array(27);
+      geometry.setAttribute(
+        'position',
+        new THREE.BufferAttribute(positions, 3),
+      );
+      geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(0), 1));
+      return [
+        id,
+        {
+          resolution: 2,
+          originalPositions: positions.slice(),
+          originalIndices: new Uint32Array(0),
+          localOrigin: [0, 0, 0],
+          mesh: {
+            geometry,
+          },
+        },
+      ];
+    }),
+  );
   const demo = {
     roots: [root],
     targetNodes: children,
     pendingTargetKey: 'children',
-    currentVisibleIds: new Set(['root']),
+    currentVisibleIds: new Set([root.id]),
+    meshes,
     chunkManager: {
       get: (id) => ({ state: states.get(id) }),
       getStats: () => ({ chunks: [] }),
@@ -280,10 +372,338 @@ test('terrain publication keeps its parent until every replacement is ready', ()
     },
   };
   PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
-  assert.deepEqual([...demo.currentVisibleIds], ['root']);
-  states.set('d', CHUNK_STATES.ACTIVE);
+  assert.deepEqual([...demo.currentVisibleIds], [root.id]);
+  states.set(children[3].id, CHUNK_STATES.ACTIVE);
   PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
-  assert.deepEqual([...demo.currentVisibleIds], ['a', 'b', 'c', 'd']);
+  assert.deepEqual(
+    [...demo.currentVisibleIds],
+    children.map(({ id }) => id),
+  );
+  demo.targetNodes = [root];
+  demo.pendingTargetKey = 'parent';
+  states.set(root.id, CHUNK_STATES.GENERATING);
+  PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
+  assert.deepEqual(
+    [...demo.currentVisibleIds],
+    children.map(({ id }) => id),
+  );
+  states.set(root.id, CHUNK_STATES.ACTIVE);
+  PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
+  assert.deepEqual([...demo.currentVisibleIds], [root.id]);
+});
+
+test('terrain demo rejects a memory budget too small for a safe handoff', () => {
+  assert.throws(
+    () =>
+      new PlanetaryTerrainDemo(
+        {},
+        { systemSelect: {}, bodySelect: {} },
+        { config: { memoryBudgetBytes: 1 } },
+      ),
+    /current and replacement covers/,
+  );
+});
+
+test('physical surface refinement reaches metre spacing without refining the whole planet', () => {
+  const config = DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG;
+  for (const radius of [3_000_000, 6_371_000, 12_000_000]) {
+    for (const direction of [
+      [0, 0.2, 1],
+      [1, 1, 0],
+      [1, 1, 1],
+    ]) {
+      const length = Math.hypot(...direction);
+      const observerPosition = direction.map(
+        (value) => (value / length) * (radius + 2),
+      );
+      const leaves = selectSphericalQuadtree({
+        roots: createSphericalQuadtree('planet'),
+        bodyRadiusMetres: radius,
+        observerPosition,
+        fieldOfViewRadians: Math.PI / 3,
+        viewportHeight: 720,
+        maxDepth: config.maxSubdivisionDepth,
+        maxChunks: config.maxActiveChunks - 6,
+        chunkResolution: config.chunkResolution,
+        targetVertexSpacingMetres: config.targetVertexSpacingMetres,
+        surfaceDetailDistanceMetres: config.surfaceDetailDistanceMetres,
+      });
+      const nearby = leaves.filter((leaf) => leaf.distance < 4);
+      assert.ok(nearby.length > 0);
+      assert.ok(nearby.every((leaf) => leaf.vertexSpacingMetres <= 2));
+      assert.ok(
+        nearby.every(
+          (leaf) => leaf.refinementStopped === 'target vertex spacing',
+        ),
+      );
+      assert.ok(leaves.some((leaf) => leaf.level <= 2));
+      assert.ok(
+        leaves.filter((leaf) => leaf.level >= 18).length < leaves.length / 2,
+      );
+      assert.ok(leaves.length <= config.maxActiveChunks - 6);
+      for (const { id: face } of getCubeSphereFaces()) {
+        assert.equal(
+          leaves
+            .filter((leaf) => leaf.face === face)
+            .reduce((area, leaf) => area + 4 ** -leaf.level, 0),
+          1,
+        );
+      }
+    }
+  }
+});
+
+test('physical spacing configuration supports finer detail and reports restrictive budgets', () => {
+  const common = {
+    roots: createSphericalQuadtree('planet'),
+    bodyRadiusMetres: 6_000_000,
+    observerPosition: [0, 0, 6_000_002],
+    fieldOfViewRadians: Math.PI / 3,
+    viewportHeight: 720,
+    chunkResolution: 16,
+    targetVertexSpacingMetres: 0.5,
+    surfaceDetailDistanceMetres: 32,
+    maxDepth: 22,
+    maxChunks: 640,
+  };
+  const fine = selectSphericalQuadtree(common).filter(
+    (leaf) => leaf.distance < 3,
+  );
+  assert.ok(fine.length);
+  assert.ok(fine.every((leaf) => leaf.vertexSpacingMetres <= 0.5));
+  const shallow = selectSphericalQuadtree({ ...common, maxDepth: 12 });
+  assert.ok(shallow.some((leaf) => leaf.refinementStopped === 'maximum depth'));
+  const limited = selectSphericalQuadtree({ ...common, maxChunks: 32 });
+  assert.ok(
+    limited.some((leaf) => leaf.refinementStopped.includes('chunk budget')),
+  );
+});
+
+test('patch metrics measure physical widths and distance to a patch boundary', () => {
+  const root = createSphericalQuadtree('planet')[4];
+  const radius = 6_000_000;
+  const metrics = measureSphericalNode(root, radius, 16, [0, 0, radius + 2]);
+  assert.ok(Math.abs(metrics.widthMetres - (Math.PI * radius) / 2) < 1e-8);
+  assert.equal(metrics.vertexSpacingMetres, 750_000);
+  for (let level = 1; level <= 22; level += 1) {
+    const node = { ...root, level, x: 2 ** (level - 1), y: 2 ** (level - 1) };
+    const measured = measureSphericalNode(node, radius, 16, [0, 0, radius + 2]);
+    assert.equal(measured.vertexSpacingMetres, 750_000 / 2 ** level);
+    assert.equal(measured.surfaceDistanceMetres, 2);
+  }
+});
+
+test('physical terrain bands produce coherent small-scale geometry, not just denser flat triangles', async () => {
+  const descriptor = createPlanetTerrainDescriptor(rockyBody());
+  const sampler = createPlanetaryHeightSampler(descriptor);
+  const macroSampler = createPlanetaryHeightSampler({
+    ...descriptor,
+    profile: { ...descriptor.profile, surfaceBands: [] },
+  });
+  const residuals = [];
+  for (let metre = 0; metre <= 40; metre += 0.5) {
+    const direction = [0.2 + metre / descriptor.radiusMetres, 0.7, 1];
+    residuals.push(sampler(direction) - macroSampler(direction));
+  }
+  const changes = residuals
+    .slice(1)
+    .map((value, index) => Math.abs(value - residuals[index]));
+  assert.ok(Math.max(...residuals) - Math.min(...residuals) > 0.5);
+  assert.ok(Math.max(...changes) < 1, 'submetre samples should vary smoothly');
+  const resolution = 16;
+  const level = 19;
+  const count = 2 ** level;
+  const node = {
+    face: 'positive-z',
+    level,
+    x: Math.floor(0.6 * count),
+    y: Math.floor(0.7 * count),
+    radiusMetres: descriptor.radiusMetres,
+    profile: descriptor.profile,
+    resolution,
+    skirtDepthMetres: 0,
+  };
+  const mesh = await generateSphericalTerrainChunk(node, {
+    yieldControl: async () => {},
+  });
+  assert.ok(mesh.minimumVertexSpacingMetres > 0.5);
+  assert.ok(mesh.maximumVertexSpacingMetres < 5);
+  assert.ok(mesh.maximumElevationMetres - mesh.minimumElevationMetres > 0.5);
+  for (const row of [0, 5, 16]) {
+    const column = 7;
+    const index = (row * 17 + column) * 3;
+    const world = [0, 1, 2].map(
+      (axis) => mesh.positions[index + axis] + mesh.localOrigin[axis],
+    );
+    assert.ok(
+      Math.abs(
+        Math.hypot(...world) - descriptor.radiusMetres - sampler(world),
+      ) < 1e-7,
+    );
+  }
+});
+
+test('mixed LOD edges stitch to coarse segments across every cube face', async () => {
+  const descriptor = createPlanetTerrainDescriptor(rockyBody());
+  const roots = createSphericalQuadtree('planet');
+  const resolution = 4;
+  const generate = (node) =>
+    generateSphericalTerrainChunk(
+      {
+        ...node,
+        radiusMetres: descriptor.radiusMetres,
+        profile: descriptor.profile,
+        resolution,
+        skirtDepthMetres: 0,
+      },
+      { yieldControl: async () => {} },
+    );
+  const coarseMeshes = await Promise.all(roots.map(generate));
+  const edgeVertex = {
+    bottom: (i) => i,
+    top: (i) => resolution * (resolution + 1) + i,
+    left: (i) => i * (resolution + 1),
+    right: (i) => i * (resolution + 1) + resolution,
+  };
+  const point = (mesh, positions, index) =>
+    new THREE.Vector3()
+      .fromArray(positions, index * 3)
+      .add(new THREE.Vector3().fromArray(mesh.localOrigin));
+  for (const root of roots) {
+    const children = subdivideSphericalNode(root);
+    const leaves = [...roots.filter((node) => node !== root), ...children];
+    const coarser = getSphericalCoarserEdges(leaves);
+    assert.equal(
+      [...coarser.values()].reduce((n, edges) => n + edges.length, 0),
+      8,
+    );
+    for (const child of children) {
+      const mesh = await generate(child);
+      const positions = mesh.positions.slice();
+      const edges = coarser.get(child.id) ?? [];
+      stitchSphericalTerrainEdges(positions, mesh.positions, resolution, edges);
+      for (const edge of edges) {
+        for (let i = 1; i < resolution; i += 2) {
+          const vertex = point(mesh, positions, edgeVertex[edge](i));
+          let closest = Infinity;
+          for (let j = 0; j < roots.length; j += 1) {
+            if (roots[j] === root) continue;
+            const coarse = coarseMeshes[j];
+            for (const coarseEdge of Object.values(edgeVertex)) {
+              for (let k = 0; k < resolution; k += 1) {
+                const line = new THREE.Line3(
+                  point(coarse, coarse.positions, coarseEdge(k)),
+                  point(coarse, coarse.positions, coarseEdge(k + 1)),
+                );
+                closest = Math.min(
+                  closest,
+                  line
+                    .closestPointToPoint(vertex, true, new THREE.Vector3())
+                    .distanceTo(vertex),
+                );
+              }
+            }
+          }
+          assert.ok(closest < 1e-8, `${root.face} ${edge}: ${closest}`);
+        }
+      }
+      stitchSphericalTerrainEdges(positions, mesh.positions, resolution, []);
+      assert.deepEqual(positions, mesh.positions);
+    }
+  }
+});
+
+test('mixed LOD stitching aligns same-face boundaries and restores on merge', async () => {
+  const descriptor = createPlanetTerrainDescriptor(rockyBody());
+  const root = createSphericalQuadtree('planet')[4];
+  const children = subdivideSphericalNode(root);
+  const grandchildren = subdivideSphericalNode(children[0]);
+  const leaves = [...children.slice(1), ...grandchildren];
+  const fine = grandchildren[1];
+  assert.ok(getSphericalCoarserEdges(leaves).get(fine.id).includes('right'));
+  const make = (node) =>
+    generateSphericalTerrainChunk(
+      {
+        ...node,
+        radiusMetres: descriptor.radiusMetres,
+        profile: descriptor.profile,
+        resolution: 4,
+        skirtDepthMetres: 0,
+      },
+      { yieldControl: async () => {} },
+    );
+  const [fineMesh, coarseMesh] = await Promise.all([
+    make(fine),
+    make(children[1]),
+  ]);
+  const stitched = fineMesh.positions.slice();
+  stitchSphericalTerrainEdges(stitched, fineMesh.positions, 4, ['right']);
+  const point = (mesh, positions, index) =>
+    new THREE.Vector3()
+      .fromArray(positions, index * 3)
+      .add(new THREE.Vector3().fromArray(mesh.localOrigin));
+  for (const i of [1, 3]) {
+    const vertex = point(fineMesh, stitched, i * 5 + 4);
+    const line = new THREE.Line3(
+      point(coarseMesh, coarseMesh.positions, Math.floor(i / 2) * 5),
+      point(coarseMesh, coarseMesh.positions, (Math.floor(i / 2) + 1) * 5),
+    );
+    assert.ok(
+      line
+        .closestPointToPoint(vertex, true, new THREE.Vector3())
+        .distanceTo(vertex) < 1e-8,
+    );
+  }
+  stitchSphericalTerrainEdges(stitched, fineMesh.positions, 4, []);
+  assert.deepEqual(stitched, fineMesh.positions);
+});
+
+test('indexed edge stitching removes T-junctions without holes at stitched corners', async () => {
+  const descriptor = createPlanetTerrainDescriptor(rockyBody());
+  const resolution = 8;
+  const mesh = await generateSphericalTerrainChunk(
+    {
+      face: 'positive-z',
+      level: 4,
+      x: 8,
+      y: 8,
+      radiusMetres: descriptor.radiusMetres,
+      profile: descriptor.profile,
+      resolution,
+      skirtDepthMetres: 0,
+    },
+    { yieldControl: async () => {} },
+  );
+  const edges = ['bottom', 'top', 'left', 'right'];
+  for (let mask = 0; mask < 16; mask += 1) {
+    const active = edges.filter((_, index) => mask & (1 << index));
+    const indices = mesh.indices.slice();
+    stitchSphericalTerrainIndices(indices, mesh.indices, resolution, active);
+    let area = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const points = [indices[i], indices[i + 1], indices[i + 2]].map(
+        (index) => [
+          index % (resolution + 1),
+          Math.floor(index / (resolution + 1)),
+        ],
+      );
+      const [a, b, c] = points;
+      const signedArea =
+        ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+      assert.ok(signedArea >= 0);
+      area += signedArea;
+      for (const [x, y] of points) {
+        if (active.includes('bottom') && y === 0) assert.equal(x % 2, 0);
+        if (active.includes('top') && y === resolution) assert.equal(x % 2, 0);
+        if (active.includes('left') && x === 0) assert.equal(y % 2, 0);
+        if (active.includes('right') && x === resolution)
+          assert.equal(y % 2, 0);
+      }
+    }
+    assert.equal(area, resolution ** 2);
+    stitchSphericalTerrainIndices(indices, mesh.indices, resolution, []);
+    assert.deepEqual(indices, mesh.indices);
+  }
 });
 
 test('neighboring chunk edges sample the same continuous spherical surface', async () => {
@@ -515,6 +935,7 @@ test('chunk manager can forget unloaded records after releasing their resources'
     generate: async (payload) => payload,
     buildChunk: (result) => result,
   });
+
   manager.request('planet/old', { vertices: 1 });
   await Promise.resolve();
   await Promise.resolve();
@@ -524,4 +945,33 @@ test('chunk manager can forget unloaded records after releasing their resources'
   assert.equal(manager.forget('planet/old'), true);
   assert.equal(manager.get('planet/old'), undefined);
   manager.dispose();
+});
+
+test('repeated terrain chunk replacement releases every resident resource', async () => {
+  let created = 0;
+  let disposed = 0;
+  const manager = new ChunkManager({
+    generate: async () => new Uint8Array(64),
+    buildChunk: () => ({ id: ++created }),
+    disposeChunk: () => {
+      disposed += 1;
+    },
+  });
+  for (let cycle = 0; cycle < 12; cycle += 1) {
+    for (const id of ['parent', 'child-0', 'child-1', 'child-2', 'child-3']) {
+      manager.request(id, {});
+    }
+    await Promise.resolve();
+    await Promise.resolve();
+    while (manager.pendingBuilds.length) manager.processFrame();
+    for (const id of ['parent', 'child-0', 'child-1', 'child-2', 'child-3']) {
+      manager.setWanted(id, false);
+      manager.forget(id);
+    }
+    assert.equal(manager.getStats().residentMemoryBytes, 0);
+    assert.equal(manager.getStats().totalChunks, 0);
+  }
+  manager.dispose();
+  assert.equal(created, 60);
+  assert.equal(disposed, created);
 });

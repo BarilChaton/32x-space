@@ -5,7 +5,7 @@ import {
   sampleSphericalSurface,
 } from '../../engine/procedural/sphericalTerrain.js';
 
-export const PLANETARY_TERRAIN_GENERATOR_VERSION = '1';
+export const PLANETARY_TERRAIN_GENERATOR_VERSION = '2';
 
 /** Returns whether a generated celestial descriptor has a solid surface. */
 export function supportsSolidTerrain(body) {
@@ -70,6 +70,18 @@ export function createPlanetTerrainDescriptor(body, { isMoon = false } = {}) {
     localAmplitudeMetres:
       radiusMetres * amplitudeScale * random.float(0.015, 0.075),
     warpStrength: random.float(0.08, 0.42),
+    normalSampleStepMetres: 0.25,
+    surfaceBands: [
+      { wavelengthMetres: 8_000, amplitudeMetres: 150 },
+      { wavelengthMetres: 1_000, amplitudeMetres: 65 },
+      { wavelengthMetres: 160, amplitudeMetres: 18 },
+      { wavelengthMetres: 32, amplitudeMetres: 8 },
+      { wavelengthMetres: 8, amplitudeMetres: 2 },
+    ].map((band, index) => ({
+      ...band,
+      frequency: radiusMetres / band.wavelengthMetres,
+      seed: deriveSeed(profileSeed, 'surface-band', index),
+    })),
     craters,
     colors,
   };

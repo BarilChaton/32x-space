@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import electron from 'electron';
+import { createServer } from 'vite';
+
+test(
+  'rendered planetary terrain occludes background stars and conserves visible coverage',
+  { timeout: 360_000 },
+  async () => {
+    const server = await createServer({
+      configFile: false,
+      root: fileURLToPath(new URL('../', import.meta.url)),
+      logLevel: 'error',
+      server: { host: '127.0.0.1', port: 0 },
+    });
+    await server.listen();
+    try {
+      const address = server.httpServer.address();
+      const environment = { ...process.env };
+      delete environment.ELECTRON_RUN_AS_NODE;
+      const result = await new Promise((resolve, reject) => {
+        const child = spawn(
+          electron,
+          [
+            fileURLToPath(
+              new URL(
+                '../test-support/planetaryRenderElectron.cjs',
+                import.meta.url,
+              ),
+            ),
+            `http://127.0.0.1:${address.port}/test-support/planetary-render.html`,
+          ],
+          { env: environment, windowsHide: true },
+        );
+        let output = '';
+        let errors = '';
+        const timeout = setTimeout(() => {
+          child.kill();
+          reject(
+            new Error(
+              `Electron rendering regression timed out.\n${output}\n${errors}`,
+            ),
+          );
+        }, 330_000);
+        child.stdout.on('data', (data) => {
+          output += data;
+        });
+        child.stderr.on('data', (data) => {
+          errors += data;
+        });
+        child.on('error', (error) => {
+          clearTimeout(timeout);
+          reject(error);
+        });
+        child.on('exit', (code) => {
+          clearTimeout(timeout);
+          const line = output
+            .split(/\r?\n/)
+            .find((entry) => entry.startsWith('TERRAIN_RENDER_RESULT='));
+          if (code !== 0 || !line) {
+            reject(
+              new Error(
+                `Electron rendering regression failed (${code}).\n${output}\n${errors}`,
+              ),
+            );
+          } else {
+            resolve(JSON.parse(line.slice('TERRAIN_RENDER_RESULT='.length)));
+          }
+        });
+      });
+      assert.ok(result.orbitOcclusion.centralUnobstructedStars > 0);
+      assert.equal(result.orbitOcclusion.centralStars, 0);
+      assert.ok(
+        result.orbitOcclusion.visibleStars > 0,
+        'off-limb stars must remain visible',
+      );
+      assert.ok(result.nearOcclusion.unobstructedStars > 100);
+      assert.equal(
+        result.nearOcclusion.visibleStars,
+        0,
+        'solid terrain must hide every background star',
+      );
+      assert.ok(result.near.maximumVertexSpacingMetres >= 1);
+      assert.ok(result.near.maximumVertexSpacingMetres <= 5);
+      assert.equal(result.near.pendingRefinementTasks, 0);
+      assert.equal(result.cullingPixelDifferences, 0);
+      assert.equal(
+        result.obliqueUncoveredPixels,
+        0,
+        'the oblique foreground must remain solid at screenshot resolution',
+      );
+      assert.equal(
+        result.uncoveredPixels,
+        0,
+        'approach and retreat must retain solid foreground coverage',
+      );
+      assert.equal(
+        result.nearUncoveredPixels,
+        0,
+        'the entire nadir surface view must be covered',
+      );
+      assert.equal(result.resourcesAfterDisposal, 0);
+    } finally {
+      await server.close();
+    }
+  },
+);

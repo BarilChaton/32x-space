@@ -1,6 +1,7 @@
 import {
   createTerrainChunkId,
   cubeSphereDirection,
+  directionToCubeSphere,
   getCubeSphereFaces,
 } from '../procedural/cubeSphere.js';
 
@@ -35,9 +36,8 @@ export function subdivideSphericalNode(node) {
 }
 
 /**
- * Selects visible leaves from projected geometric error and camera distance.
- * The existing visible parent remains part of the tree until callers publish
- * all four generated children and replace it atomically.
+ * Selects a budgeted, balanced six-face cover from projected geometric error.
+ * Callers retain the current cover until its replacement is ready to publish.
  */
 export function selectSphericalQuadtree({
   roots,
@@ -52,6 +52,9 @@ export function selectSphericalQuadtree({
   movementSpeed = 0,
   hysteresis = 0.2,
   previousLeaves = new Set(),
+  chunkResolution = 1,
+  targetVertexSpacingMetres = null,
+  surfaceDetailDistanceMetres = 128,
 }) {
   if (!Array.isArray(roots) || !roots.length) {
     throw new TypeError('Spherical LOD selection requires root nodes.');
@@ -80,59 +83,157 @@ export function selectSphericalQuadtree({
     !Number.isFinite(movementSpeed) ||
     movementSpeed < 0 ||
     !Number.isFinite(hysteresis) ||
-    hysteresis < 0
+    hysteresis < 0 ||
+    !Number.isInteger(chunkResolution) ||
+    chunkResolution < 1 ||
+    (targetVertexSpacingMetres !== null &&
+      (!Number.isFinite(targetVertexSpacingMetres) ||
+        targetVertexSpacingMetres <= 0)) ||
+    !Number.isFinite(surfaceDetailDistanceMetres) ||
+    surfaceDetailDistanceMetres <= 0
   ) {
     throw new RangeError('Invalid spherical LOD configuration.');
   }
   const focalPixels = viewportHeight / (2 * Math.tan(fieldOfViewRadians / 2));
-  const visible = [];
-  const queue = roots.map((node) =>
-    measureNode(node, {
-      bodyRadiusMetres,
-      observerPosition,
-      focalPixels,
-      movementDirection,
-      movementSpeed,
-    }),
-  );
+  const measurementOptions = {
+    bodyRadiusMetres,
+    observerPosition,
+    focalPixels,
+    movementDirection,
+    movementSpeed,
+    chunkResolution,
+    targetVertexSpacingMetres,
+    surfaceDetailDistanceMetres,
+  };
+  const visible = new Map(roots.map((node) => [node.id, node]));
+  const queue = roots.map((node) => measureNode(node, measurementOptions));
   while (queue.length) {
     queue.sort(
       (left, right) =>
         right.refinementPriority - left.refinementPriority ||
         left.node.level - right.node.level,
     );
-    const { node, distance, projectedError, motionPriority } = queue.shift();
+    const { node, projectedError, surfaceRefinement, vertexSpacingMetres } =
+      queue.shift();
+    if (!visible.has(node.id)) continue;
     const wasSubdivided = hasPreviousDescendant(node, previousLeaves);
     const splitThreshold =
       pixelError * (wasSubdivided ? 1 - hysteresis : 1 + hysteresis);
+    const spacingSatisfied =
+      targetVertexSpacingMetres !== null &&
+      vertexSpacingMetres <= targetVertexSpacingMetres;
     if (
-      projectedError > splitThreshold &&
-      node.level < maxDepth &&
-      visible.length + queue.length + 4 <= maxChunks
+      !spacingSatisfied &&
+      (surfaceRefinement || projectedError > splitThreshold) &&
+      node.level < maxDepth
     ) {
-      queue.push(
-        ...subdivideSphericalNode(node).map((child) =>
-          measureNode(child, {
-            bodyRadiusMetres,
-            observerPosition,
-            focalPixels,
-            movementDirection,
-            movementSpeed,
-          }),
-        ),
-      );
-    } else {
-      visible.push({
-        ...node,
-        distance,
-        projectedError,
-        priority: motionPriority,
-      });
+      const splits = new Map();
+      collectBalancingSplits(node, visible, splits);
+      if (visible.size + splits.size * 3 > maxChunks) continue;
+      for (const split of splits.values()) {
+        visible.delete(split.id);
+        for (const child of subdivideSphericalNode(split)) {
+          visible.set(child.id, child);
+          queue.push(measureNode(child, measurementOptions));
+        }
+      }
     }
   }
-  return visible.sort(
-    (a, b) => b.priority - a.priority || a.distance - b.distance,
+  return [...visible.values()]
+    .map((node) => {
+      const measured = measureNode(node, measurementOptions);
+      const spacingSatisfied =
+        targetVertexSpacingMetres !== null &&
+        measured.vertexSpacingMetres <= targetVertexSpacingMetres;
+      const needsSplit =
+        !spacingSatisfied &&
+        (measured.surfaceRefinement ||
+          measured.projectedError >
+            pixelError *
+              (hasPreviousDescendant(node, previousLeaves)
+                ? 1 - hysteresis
+                : 1 + hysteresis));
+      return {
+        ...node,
+        distance: measured.distance,
+        projectedError: measured.projectedError,
+        priority: measured.refinementPriority,
+        widthMetres: measured.widthMetres,
+        vertexSpacingMetres: measured.vertexSpacingMetres,
+        refinementStopped: spacingSatisfied
+          ? 'target vertex spacing'
+          : !needsSplit
+            ? 'target spacing / screen error'
+            : node.level >= maxDepth
+              ? 'maximum depth'
+              : 'chunk budget (including balance)',
+      };
+    })
+    .sort((a, b) => b.priority - a.priority || a.distance - b.distance);
+}
+
+const EDGES = ['bottom', 'top', 'left', 'right'];
+
+/** Returns the edges adjoining coarser leaves in a balanced six-face cover. */
+export function getSphericalCoarserEdges(leaves) {
+  const lookup = new Map(leaves.map((node) => [node.id, node]));
+  const result = new Map();
+  for (const node of leaves) {
+    const edges = EDGES.filter((edge) => {
+      const neighbor = findEdgeNeighbor(node, edge, lookup);
+      return neighbor && neighbor.level < node.level;
+    });
+    if (edges.length) result.set(node.id, edges);
+  }
+  return result;
+}
+
+function collectBalancingSplits(node, leaves, splits) {
+  if (splits.has(node.id)) return;
+  splits.set(node.id, node);
+  for (const edge of EDGES) {
+    const neighbor = findEdgeNeighbor(node, edge, leaves);
+    if (neighbor && neighbor.level < node.level) {
+      collectBalancingSplits(neighbor, leaves, splits);
+    }
+  }
+}
+
+function findEdgeNeighbor(node, edge, lookup) {
+  const divisions = 2 ** node.level;
+  const size = 2 / divisions;
+  const epsilon = size * 0.00001;
+  let u = -1 + (node.x + 0.5) * size;
+  let v = -1 + (node.y + 0.5) * size;
+  if (edge === 'left') u -= size / 2 + epsilon;
+  if (edge === 'right') u += size / 2 + epsilon;
+  if (edge === 'bottom') v -= size / 2 + epsilon;
+  if (edge === 'top') v += size / 2 + epsilon;
+  const basis = getCubeSphereFaces().find(({ id }) => id === node.face);
+  const direction = basis.normal.map(
+    (component, axis) => component + basis.u[axis] * u + basis.v[axis] * v,
   );
+  const coordinates = directionToCubeSphere(direction);
+  for (let level = node.level; level >= 0; level -= 1) {
+    const count = 2 ** level;
+    const x = Math.min(
+      count - 1,
+      Math.max(0, Math.floor(((coordinates.u + 1) * count) / 2)),
+    );
+    const y = Math.min(
+      count - 1,
+      Math.max(0, Math.floor(((coordinates.v + 1) * count) / 2)),
+    );
+    const id = createTerrainChunkId(
+      node.planetId,
+      coordinates.face,
+      level,
+      x,
+      y,
+    );
+    if (lookup.has(id)) return lookup.get(id);
+  }
+  return null;
 }
 
 function measureNode(
@@ -143,10 +244,13 @@ function measureNode(
     focalPixels,
     movementDirection,
     movementSpeed,
+    chunkResolution,
+    targetVertexSpacingMetres,
+    surfaceDetailDistanceMetres,
   },
 ) {
   const bounds = nodeBounds(node, bodyRadiusMetres);
-  const distance = Math.max(
+  const boundsDistance = Math.max(
     0,
     Math.hypot(
       observerPosition[0] - bounds.center[0],
@@ -154,8 +258,21 @@ function measureNode(
       observerPosition[2] - bounds.center[2],
     ) - bounds.radius,
   );
+  const metrics = measureSphericalNode(
+    node,
+    bodyRadiusMetres,
+    chunkResolution,
+    observerPosition,
+  );
+  const distance = metrics.surfaceDistanceMetres;
   const projectedError =
-    (bounds.chordMetres * focalPixels) / Math.max(distance, 1);
+    (metrics.vertexSpacingMetres * focalPixels) / Math.max(boundsDistance, 1);
+  const altitude = Math.abs(Math.hypot(...observerPosition) - bodyRadiusMetres);
+  const surfaceRefinement =
+    targetVertexSpacingMetres !== null &&
+    altitude <= surfaceDetailDistanceMetres &&
+    distance <= surfaceDetailDistanceMetres &&
+    metrics.vertexSpacingMetres > targetVertexSpacingMetres;
   const directionDot = dot(
     normalize(movementDirection),
     normalize(bounds.center),
@@ -166,9 +283,97 @@ function measureNode(
     distance,
     projectedError,
     motionPriority,
+    surfaceRefinement,
+    widthMetres: metrics.widthMetres,
+    vertexSpacingMetres: metrics.vertexSpacingMetres,
     refinementPriority:
-      projectedError *
+      (surfaceRefinement ? 1e12 / Math.max(distance, 1) : projectedError) *
       (1 + Math.min(1, movementSpeed / 100) * Math.max(0, directionDot)),
+  };
+}
+
+/**
+ * Measures spherical patch width and conservative maximum vertex spacing in metres.
+ * The projection derivative is bounded by radius, so spacing <= 2R/(2^L N).
+ * Surface distance clamps the observer direction to the patch, not its center.
+ */
+export function measureSphericalNode(
+  node,
+  radiusMetres,
+  resolution,
+  observerPosition,
+) {
+  validateNode(node);
+  if (
+    !Number.isFinite(radiusMetres) ||
+    radiusMetres <= 0 ||
+    !Number.isInteger(resolution) ||
+    resolution < 1
+  ) {
+    throw new RangeError(
+      'Patch metrics require a positive radius and resolution.',
+    );
+  }
+  const size = 2 / 2 ** node.level;
+  const u0 = -1 + node.x * size;
+  const v0 = -1 + node.y * size;
+  const u = u0 + size / 2;
+  const v = v0 + size / 2;
+  const angle = (a, b) =>
+    Math.atan2(
+      Math.hypot(
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+      ),
+      dot(a, b),
+    );
+  const widthMetres =
+    radiusMetres *
+    Math.max(
+      angle(
+        cubeSphereDirection(node.face, u0, v),
+        cubeSphereDirection(node.face, u0 + size, v),
+      ),
+      angle(
+        cubeSphereDirection(node.face, u, v0),
+        cubeSphereDirection(node.face, u, v0 + size),
+      ),
+    );
+  let surfaceDistanceMetres = null;
+  if (observerPosition) {
+    const basis = getCubeSphereFaces().find(({ id }) => id === node.face);
+    const normalDistance = dot(observerPosition, basis.normal);
+    if (normalDistance > 0) {
+      const nearestU = Math.max(
+        u0,
+        Math.min(u0 + size, dot(observerPosition, basis.u) / normalDistance),
+      );
+      const nearestV = Math.max(
+        v0,
+        Math.min(v0 + size, dot(observerPosition, basis.v) / normalDistance),
+      );
+      const nearest = cubeSphereDirection(node.face, nearestU, nearestV);
+      surfaceDistanceMetres = Math.hypot(
+        ...nearest.map(
+          (value, axis) => value * radiusMetres - observerPosition[axis],
+        ),
+      );
+    } else {
+      const bounds = nodeBounds(node, radiusMetres);
+      surfaceDistanceMetres = Math.max(
+        radiusMetres,
+        Math.hypot(
+          ...bounds.center.map((value, axis) => value - observerPosition[axis]),
+        ) - bounds.radius,
+      );
+    }
+  }
+  return {
+    widthMetres,
+    vertexSpacingMetres: (radiusMetres * size) / resolution,
+    meanVertexSpacingMetres: widthMetres / resolution,
+    surfaceDistanceMetres,
   };
 }
 
