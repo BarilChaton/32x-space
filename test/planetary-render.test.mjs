@@ -117,6 +117,34 @@ test(
       assert.ok(result.maximumSprintSpeed > 4);
       assert.equal(result.surfaceCrouched, true);
       assert.ok(result.surfaceJumpMetres > 0.2);
+      assert.ok(
+        result.atmospherePixelDifferences > 100,
+        'atmospheric scattering must alter the rendered view',
+      );
+      assert.ok(
+        result.atmosphereDayNightDifferences > 100,
+        'scattering must respond to the stellar direction',
+      );
+      assert.ok(
+        result.outsideAtmosphereDifferences > 100,
+        'scattering must be visible from outside the atmosphere',
+      );
+      assert.ok(
+        result.atmosphereExtinctionPixels > 100,
+        'atmosphere must attenuate the background',
+      );
+      assert.equal(result.atmosphereDensityMatchesReference, true);
+      assert.ok(
+        result.cameraRadialUpDot > 0.9,
+        'camera orientation must follow local radial up',
+      );
+      assert.equal(result.dayCycleEndpointDifference, 0);
+      assert.ok(
+        result.dayCycleMaximumStep < 80,
+        'sky brightness must change gradually across the full rotation',
+      );
+      assert.equal(result.airlessSwitchClean, true);
+      assert.equal(result.atmosphereRecreated, true);
     } finally {
       await server.close();
     }

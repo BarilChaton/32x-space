@@ -189,6 +189,125 @@
           <select id="planetary-terrain-system"></select>
           <label for="planetary-terrain-body">INSPECT SOLID BODY</label>
           <select id="planetary-terrain-body"></select>
+          <details class="planetary-quality-settings">
+            <summary>ATMOSPHERE DIAGNOSTICS</summary>
+            <label
+              ><input id="atmosphere-enabled" type="checkbox" checked />
+              ATMOSPHERE</label
+            >
+            <label for="atmosphere-preset">DIAGNOSTIC COMPOSITION PRESET</label>
+            <select id="atmosphere-preset">
+              <option value="generated" selected>GENERATED PROFILE</option>
+              <option value="earth-like">EARTH-LIKE</option>
+              <option value="desert">DUSTY DESERT</option>
+              <option value="volcanic">VOLCANIC</option>
+              <option value="frozen">FROZEN</option>
+              <option value="toxic">TOXIC</option>
+              <option value="alien">ALIEN</option>
+              <option value="airless">AIRLESS</option>
+            </select>
+            <label for="atmosphere-time-of-day"
+              >LOCAL TIME OF DAY (HOURS)</label
+            >
+            <input
+              id="atmosphere-time-of-day"
+              type="range"
+              min="0"
+              max="24"
+              step="0.1"
+              value="12"
+            />
+            <label
+              ><input
+                id="atmosphere-stellar-elevation-override"
+                type="checkbox"
+              />
+              OVERRIDE STELLAR ELEVATION</label
+            >
+            <label for="atmosphere-stellar-elevation"
+              >LOCAL STELLAR ELEVATION (DEGREES)</label
+            >
+            <input
+              id="atmosphere-stellar-elevation"
+              type="range"
+              min="-90"
+              max="90"
+              step="0.1"
+              value="30"
+              disabled
+            />
+            <label for="atmosphere-density">DENSITY MULTIPLIER</label>
+            <input
+              id="atmosphere-density"
+              type="range"
+              min="0"
+              max="4"
+              step="0.1"
+              value="1"
+            />
+            <label for="atmosphere-thickness">THICKNESS MULTIPLIER</label>
+            <input
+              id="atmosphere-thickness"
+              type="range"
+              min="0.25"
+              max="4"
+              step="0.05"
+              value="1"
+            />
+            <label for="atmosphere-rayleigh">RAYLEIGH MULTIPLIER</label>
+            <input
+              id="atmosphere-rayleigh"
+              type="range"
+              min="0"
+              max="4"
+              step="0.1"
+              value="1"
+            />
+            <label for="atmosphere-mie">MIE MULTIPLIER</label>
+            <input
+              id="atmosphere-mie"
+              type="range"
+              min="0"
+              max="4"
+              step="0.1"
+              value="1"
+            />
+            <label for="atmosphere-exposure">ATMOSPHERIC EXPOSURE</label>
+            <input
+              id="atmosphere-exposure"
+              type="range"
+              min="0"
+              max="4"
+              step="0.05"
+              value="1"
+            />
+            <label for="atmosphere-haze">TERRAIN HAZE</label>
+            <input
+              id="atmosphere-haze"
+              type="range"
+              min="0"
+              max="2"
+              step="0.05"
+              value="1"
+            />
+            <label for="atmosphere-light-angle"
+              >STELLAR DIRECTION OFFSET (DEGREES)</label
+            >
+            <input
+              id="atmosphere-light-angle"
+              type="range"
+              min="-180"
+              max="180"
+              step="1"
+              value="0"
+            />
+            <label for="atmosphere-quality">SCATTERING SAMPLES</label>
+            <select id="atmosphere-quality">
+              <option value="4">LOW (4)</option>
+              <option value="8" selected>MEDIUM (8)</option>
+              <option value="12">HIGH (12)</option>
+            </select>
+          </details>
           <label for="planetary-quality-preset">PLANETARY QUALITY</label>
           <select id="planetary-quality-preset">
             <option>Low</option>

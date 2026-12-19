@@ -83,6 +83,9 @@ content rather than engine samples.
   subdivision stay reusable under `engine/procedural/` and `engine/streaming/`.
   Terrain uses generated radii in metres and never changes authoritative orbit
   coordinates or serializes generated meshes.
+- `game/planets/` also derives data-only atmospheric profiles from independent
+  body seeds. The terrain demo passes these and generated stellar directions to
+  the reusable atmosphere renderer; see [ATMOSPHERES.md](./game/ATMOSPHERES.md).
 - `game/navigation/` owns navigation rules and UI composition for the generated
   sector. It may use the astronomical coordinate system and reusable rendering
   APIs; `engine/rendering/` must receive game-specific direction data through

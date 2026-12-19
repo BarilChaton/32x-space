@@ -88,6 +88,10 @@ of the Sega 32X era.
 - Keep generated planet and moon terrain descriptors and surface sampling
   under `src/game/planets/`; reusable cube-sphere geometry and spherical
   spatial algorithms belong in engine procedural/streaming modules.
+- Keep atmospheric profiles data-only under `src/game/planets/` and derive
+  them independently from each body's atmosphere seed. Reusable atmospheric
+  rendering belongs in `src/engine/rendering/`; cloud rendering is not yet
+  implemented.
 - Terrain must use each generated body's physical radius in metres and stable
   planet/face/level/x/y chunk IDs. Keep noise in planet-relative directions,
   worker payloads as plain data, and generated meshes/colliders out of saves.

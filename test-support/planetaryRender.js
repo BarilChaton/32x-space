@@ -5,6 +5,7 @@ import { TransformComponent } from '../src/engine/ecs/components.js';
 import { ReferenceFrameComponent } from '../src/engine/coordinates/referenceFrameSystem.js';
 import { runPlanetaryPerformanceBenchmark } from './planetaryPerformance.js';
 import { samplePlanetarySurface } from '../src/game/planets/planetaryTerrain.js';
+import { atmosphericDensityAtAltitude } from '../src/game/planets/planetaryAtmosphere.js';
 import {
   ControlTargetComponent,
   PlayerControllerComponent,
@@ -217,13 +218,19 @@ function countMagenta(pixels, centralOnly = false) {
 }
 
 function checkOcclusion() {
-  const visible = renderPixels();
-  demo.terrainGroup.visible = false;
+  const atmosphereVisible = demo.atmosphereRenderer?.mesh.visible;
+  if (demo.atmosphereRenderer) demo.atmosphereRenderer.mesh.visible = false;
   let unobstructed;
+  let visible;
   try {
+    visible = renderPixels();
+    demo.terrainGroup.visible = false;
     unobstructed = renderPixels();
   } finally {
     demo.terrainGroup.visible = true;
+    if (demo.atmosphereRenderer) {
+      demo.atmosphereRenderer.mesh.visible = atmosphereVisible;
+    }
   }
   return {
     visibleStars: countMagenta(visible),
@@ -234,6 +241,120 @@ function checkOcclusion() {
 }
 
 export async function runRenderingRegression() {
+  elements.oblique.checked = false;
+  await settle(100_000);
+  demo.stellarDirection.copy(engine.camera.position).normalize();
+  demo.atmosphereLightElapsed = 0;
+  const outsideAtmosphere = renderPixels();
+  demo.atmosphereRenderer.mesh.visible = false;
+  const outsideWithoutAtmosphere = renderPixels();
+  demo.atmosphereRenderer.mesh.visible = true;
+  let outsideAtmosphereDifferences = 0;
+  for (let index = 0; index < outsideAtmosphere.length; index += 4) {
+    if (
+      Math.abs(outsideAtmosphere[index] - outsideWithoutAtmosphere[index]) +
+        Math.abs(
+          outsideAtmosphere[index + 1] - outsideWithoutAtmosphere[index + 1],
+        ) +
+        Math.abs(
+          outsideAtmosphere[index + 2] - outsideWithoutAtmosphere[index + 2],
+        ) >
+      3
+    ) {
+      outsideAtmosphereDifferences += 1;
+    }
+  }
+  elements.oblique.checked = true;
+  await settle(10_000);
+  const cameraRadialUpDot = engine.camera.up
+    .clone()
+    .dot(engine.camera.position.clone().normalize());
+  demo.updateStats();
+  const expectedAtmosphereDensity = atmosphericDensityAtAltitude(
+    demo.selectedBody.atmosphere,
+    engine.camera.position.length() - demo.descriptor.radiusMetres,
+  ).toExponential(2);
+  const atmosphereDensityMatchesReference = elements.stats.textContent.includes(
+    `DENSITY ${expectedAtmosphereDensity} kg/m^3`,
+  );
+  const savedSun = demo.stellarDirection.clone();
+  const sunward = engine.camera.position.clone().normalize();
+  demo.stellarDirection.copy(sunward);
+  demo.atmosphereLightElapsed = 0;
+  const atmosphereDay = renderPixels();
+  demo.stellarDirection.copy(sunward).negate();
+  const atmosphereNight = renderPixels();
+  demo.atmosphereRenderer.mesh.visible = false;
+  const atmosphereDisabled = renderPixels();
+  demo.atmosphereRenderer.mesh.visible = true;
+  const previousBackground = engine.scene.background;
+  engine.scene.background = new THREE.Color(0xffffff);
+  const nightWithAtmosphere = renderPixels();
+  demo.atmosphereRenderer.mesh.visible = false;
+  const nightWithoutAtmosphere = renderPixels();
+  demo.atmosphereRenderer.mesh.visible = true;
+  engine.scene.background = previousBackground;
+  demo.stellarDirection.copy(savedSun);
+  let atmospherePixelDifferences = 0;
+  let atmosphereDayNightDifferences = 0;
+  let atmosphereExtinctionPixels = 0;
+  for (let index = 0; index < atmosphereDay.length; index += 4) {
+    if (
+      Math.abs(atmosphereDay[index] - atmosphereDisabled[index]) +
+        Math.abs(atmosphereDay[index + 1] - atmosphereDisabled[index + 1]) +
+        Math.abs(atmosphereDay[index + 2] - atmosphereDisabled[index + 2]) >
+      3
+    ) {
+      atmospherePixelDifferences += 1;
+    }
+    if (
+      Math.abs(atmosphereDay[index] - atmosphereNight[index]) +
+        Math.abs(atmosphereDay[index + 1] - atmosphereNight[index + 1]) +
+        Math.abs(atmosphereDay[index + 2] - atmosphereNight[index + 2]) >
+      3
+    ) {
+      atmosphereDayNightDifferences += 1;
+    }
+    if (
+      nightWithoutAtmosphere[index] -
+        nightWithAtmosphere[index] +
+        nightWithoutAtmosphere[index + 1] -
+        nightWithAtmosphere[index + 1] +
+        nightWithoutAtmosphere[index + 2] -
+        nightWithAtmosphere[index + 2] >
+      3
+    ) {
+      atmosphereExtinctionPixels += 1;
+    }
+  }
+  const savedTimeOfDay = demo.atmosphereTimeOfDayHours;
+  const rotationPeriodHours = Math.max(
+    0.5,
+    demo.selectedBody.rotationPeriodHours ?? 24,
+  );
+  const dayCycleMeans = [];
+  for (let index = 0; index <= 24; index += 1) {
+    demo.atmosphereTimeOfDayHours = (rotationPeriodHours * index) / 24;
+    demo.updateStellarIllumination();
+    const pixels = renderPixels();
+    let total = 0;
+    let channels = 0;
+    for (let pixel = 0; pixel < pixels.length; pixel += 4) {
+      total += pixels[pixel] + pixels[pixel + 1] + pixels[pixel + 2];
+      channels += 3;
+    }
+    dayCycleMeans.push(total / channels);
+  }
+  const dayCycleMaximumStep = Math.max(
+    ...dayCycleMeans
+      .slice(1)
+      .map((value, index) => Math.abs(value - dayCycleMeans[index])),
+  );
+  const dayCycleEndpointDifference = Math.abs(
+    dayCycleMeans[0] - dayCycleMeans.at(-1),
+  );
+  demo.atmosphereTimeOfDayHours = savedTimeOfDay;
+  demo.updateStellarIllumination();
   elements.oblique.checked = false;
   const orbit = await settle(10_000_000);
   const orbitOcclusion = checkOcclusion();
@@ -389,6 +510,18 @@ export async function runRenderingRegression() {
     demo.collisionDebug.manager === null &&
     diagnosticPhysics.colliders.size === 0;
   demo.disableCollisionDebug();
+  const previousAtmosphere = demo.atmosphereRenderer;
+  let atmosphereDisposed = false;
+  previousAtmosphere.geometry.addEventListener('dispose', () => {
+    atmosphereDisposed = true;
+  });
+  const airless = [...demo.bodyById.values()].find(
+    (body) => !body.atmosphere.present,
+  );
+  demo.selectBody(airless.id);
+  const airlessSwitchClean = !demo.atmosphereRenderer && atmosphereDisposed;
+  demo.selectBody(previousAtmosphereProfileId());
+  const atmosphereRecreated = Boolean(demo.atmosphereRenderer);
   const result = {
     orbit,
     near,
@@ -413,11 +546,25 @@ export async function runRenderingRegression() {
     maximumSprintSpeed,
     surfaceCrouched,
     surfaceJumpMetres,
+    atmospherePixelDifferences,
+    atmosphereDayNightDifferences,
+    outsideAtmosphereDifferences,
+    atmosphereExtinctionPixels,
+    atmosphereDensityMatchesReference,
+    cameraRadialUpDot,
+    dayCycleMaximumStep,
+    dayCycleEndpointDifference,
+    airlessSwitchClean,
+    atmosphereRecreated,
   };
   demo.dispose();
   engine.dispose();
   result.resourcesAfterDisposal = engine.resourceManager.getStats().resources;
   return result;
+}
+
+function previousAtmosphereProfileId() {
+  return [...demo.bodyById.values()].find((body) => body.atmosphere.present).id;
 }
 
 window.terrainInspection = {

@@ -4,6 +4,7 @@ import { MoonGenerator } from './moonGenerator.js';
 import { PlanetGenerator } from './planetGenerator.js';
 import { PlanetaryRingGenerator } from './planetaryRingGenerator.js';
 import { createOrbitalConfiguration } from './orbitalConfiguration.js';
+import { createPlanetaryAtmosphereDescriptor } from '../planets/planetaryAtmosphere.js';
 
 export const SOLAR_SYSTEM_GENERATOR_VERSION = '2';
 
@@ -63,6 +64,7 @@ export class PlanetarySystemGenerator {
         orbit,
         habitableZoneAu,
       });
+      planet.atmosphere = createPlanetaryAtmosphereDescriptor(planet);
       planets.push(planet);
 
       const moonCount = this.selectMoonCount(
@@ -80,6 +82,7 @@ export class PlanetarySystemGenerator {
           centralMassSolar,
         });
         if (!moon) break;
+        moon.atmosphere = createPlanetaryAtmosphereDescriptor(moon);
         moons.push(moon);
         previousMoon = moon;
       }

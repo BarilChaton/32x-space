@@ -1,0 +1,215 @@
+# Planetary atmospheres
+
+The Planetary Terrain Demo renders generated atmospheric profiles with a
+bounded scattering approximation, depth-tested atmospheric shell, and
+depth-aware haze on opaque terrain. Day/night and diagnostic atmosphere
+overrides are render-only. Clouds and weather remain data-only.
+
+## Generation and calibration
+
+`createPlanetaryAtmosphereDescriptor(body)` in
+[`planetaryAtmosphere.js`](../../src/game/planets/planetaryAtmosphere.js)
+returns deterministic data without consuming the body's random stream. It
+preserves generated body IDs, atmosphere seeds, orbital parameters, terrain
+seeds, and save data. Atmospheres are not serialized. Airless profiles have no
+physical or visual atmosphere.
+
+The physical profile contains composition, pressure, temperature, density,
+scale height, and a bounded thickness estimate. Density and scale height use
+the ideal-gas law and an isothermal exponential approximation. Gas-giant
+pressures and moon-atmosphere presence are generation estimates, not measured
+surface conditions.
+
+### Why the original sky was faint
+
+The original shader treated dimensionless generated visual values as though
+they were radiometric scattering coefficients. Its arbitrary coefficients
+were combined with density normalized to Earth's sea-level density, but there
+was no matching reference profile, optical-depth calibration, or exposure
+reference. Low relative stellar flux and the generated profile tint further
+reduced visible radiance. Increasing density alone would have made profiles
+less physically meaningful and worsened dense-atmosphere compositing.
+
+The renderer now uses Earth's sea-level density (1.225 kg/m³) as the density
+reference and a fixed RGB Rayleigh spectral basis of `[0.046, 0.108, 0.265]`,
+scaled by profile-specific Rayleigh factors. Mie, aerosol, and absorption
+remain profile data, with their optical-depth contribution explicit in the
+shader and diagnostic estimate. Atmospheric distances are normalized by the
+physical body radius; scale height and thickness remain in metres in profile
+data and are converted to body-relative units only for shell integration.
+
+The **Earth-like** diagnostic profile uses 1 atm, 288 K, nitrogen/oxygen/argon,
+and 28.97 g/mol mean molar mass. Its density follows the ideal-gas law
+(approximately 1.225 kg/m³ at Earth gravity); its scale height is calculated
+from the selected body's gravity. It is a useful reference, not a complete
+Earth radiative-transfer model. The reference profile's Rayleigh values are
+neutral multipliers; the renderer supplies the wavelength basis. Artistic
+exposure and a spectrally shaped horizon contribution make the reference
+legible at the game's display range without modifying generated density.
+
+Generated visual coefficients remain deterministic, and the composition tint
+is derived for rendering only. Diagnostic profiles are also temporary
+render-only values: choosing one never mutates the selected body's generated
+properties.
+
+## Sky, daylight, and twilight
+
+[`AtmosphereRenderer`](../../src/engine/rendering/atmosphereRenderer.js) is a
+reusable Three.js component. It accepts a profile and world-space direction
+towards the dominant star; it does not import game or demo code. It integrates
+the exponential atmosphere along shell-intersection rays with 4, 8, or 12
+samples, Rayleigh and anisotropic Mie phase functions, wavelength-dependent
+extinction, absorption, and planetary shadowing. Airless profiles do not
+allocate a shell.
+
+The demo derives local up from the observer's body-relative radial position,
+not global +Y. Local stellar elevation is the dot product of this up with the
+actual dominant-star direction. The star direction follows the selected
+body's rotation period and axial tilt. The time-of-day slider spans one body
+rotation, and the shader transitions continuously through daylight, sunrise,
+sunset, twilight, and night; the nighttime scattering term falls with stellar
+elevation instead of keeping a uniformly lit sky.
+
+The sky gradient is evaluated from the view ray and local radial up, so
+horizon and zenith radiance vary continuously at different surface locations.
+Longer near-horizon paths attenuate the direct stellar spectrum; an additional
+bounded spectral weighting makes that extinction visible while preserving
+profile-dependent colors. It does not impose a universal orange sunset.
+Generated profiles and the diagnostic desert, volcanic, frozen, toxic, and
+alien profiles therefore retain distinct spectral responses.
+
+The demo composes the reusable `NavigableStarfield` with generated system
+directions passed through a callback and deterministic decorative stars. It
+centers the field on the render camera and places the points beyond the
+selected body's atmosphere. Atmospheric alpha attenuates this background
+starfield in bright skies; airless bodies have no shell and retain black skies
+with visible stars. Separate fixed magenta points are test markers for
+terrain-occlusion regressions and are hidden in the visual captures below.
+
+## Terrain compositing and coordinates
+
+The shell is transparent, depth-tested, and does not write depth. Opaque
+terrain remains the depth occluder, so the shell does not paint over terrain.
+The renderer uses the same body-centered reference frame as the planetary
+terrain demo. It transforms the camera and stellar direction into the
+atmosphere parent's frame each update; rebasing and body-frame rotation do not
+change the normalized observer location or stellar direction.
+
+Atmospheric perspective is also applied to the existing opaque terrain
+material. A four-sample view segment estimates density and extinction between
+the camera and terrain fragment, attenuates distant terrain, and adds
+profile-tinted in-scattering. Nearby fragments accumulate little optical
+depth; the atmosphere is not used to cover missing terrain or alter terrain
+coverage.
+
+This is not a full-resolution depth-texture compositing pass. The terrain haze
+is a low-cost approximation, the reference sphere is not the displaced terrain
+surface, and a separate transparent object inside the shell may need its own
+atmospheric ordering. A low shell sample count can show limb artifacts. The
+dominant-star model does not combine binary/trinary sources or calculate
+eclipses. Generated physical data uses an isothermal atmosphere and should not
+be read as a weather or flight-physics model.
+
+## Demonstration controls
+
+In **PLANETARY TERRAIN DEMO**, expand **ATMOSPHERE DIAGNOSTICS**:
+
+- The enabled toggle turns scattering on/off.
+- The time-of-day slider inspects a complete body rotation continuously.
+- The optional stellar-elevation override sets an exact elevation from -90° to
+  +90°, preserving the current stellar azimuth; disable it to return to the
+  rotating dominant-star direction.
+- The preset selector offers generated, Earth-like, desert, volcanic, frozen,
+  toxic, alien, and airless render profiles.
+- Density, shell thickness, Rayleigh, Mie, exposure, and haze controls are
+  temporary diagnostic overrides.
+- The scattering quality selector chooses 4, 8, or 12 integration samples.
+- The stellar-angle control offsets the dominant-star direction for
+  inspection; zero uses the generated direction.
+
+Readouts include local stellar elevation, local time/phase, observer altitude,
+local atmospheric density, vertical optical depth, effective shell thickness,
+quality, FPS, and CPU time spent updating atmospheric state. CPU update time is
+not GPU cost. Optical-depth density is an estimate based on the calibrated
+reference and does not replace the shader's along-ray integration.
+
+## Visual verification captures
+
+The PNGs below are actual 1024x768 WebGL renders captured from the Electron
+offscreen rendering fixture while it ran the real Planetary Terrain Demo.
+They are **not** screenshots of the packaged Electron window. The fixture
+captures diagnostic states with the UI overlay hidden and the magenta test
+markers disabled; the generated and decorative starfield remains visible.
+
+| Render state             | Capture                                                                |
+| ------------------------ | ---------------------------------------------------------------------- |
+| Earth-like daytime sky   | ![Earth-like daytime](../screenshots/atmosphere-earth-day.png)         |
+| Sunrise                  | ![Sunrise](../screenshots/atmosphere-sunrise.png)                      |
+| Sunset                   | ![Sunset](../screenshots/atmosphere-sunset.png)                        |
+| Twilight                 | ![Twilight](../screenshots/atmosphere-twilight.png)                    |
+| Night                    | ![Night](../screenshots/atmosphere-night.png)                          |
+| Dense alien atmosphere   | ![Dense alien atmosphere](../screenshots/atmosphere-dense-alien.png)   |
+| Thin atmosphere          | ![Thin atmosphere](../screenshots/atmosphere-thin.png)                 |
+| Dusty desert atmosphere  | ![Dusty desert atmosphere](../screenshots/atmosphere-dusty-desert.png) |
+| Airless moon             | ![Airless moon](../screenshots/atmosphere-airless-moon.png)            |
+| Atmospheric terrain haze | ![Terrain haze](../screenshots/atmosphere-terrain-haze.png)            |
+| Orbital view             | ![Orbital atmosphere](../screenshots/atmosphere-orbital-view.png)      |
+| Approach at 1000 km      | ![Approach at 1000 km](../screenshots/atmosphere-approach-1000km.png)  |
+| Approach at 100 km       | ![Approach at 100 km](../screenshots/atmosphere-approach-100km.png)    |
+| Approach at 10 km        | ![Approach at 10 km](../screenshots/atmosphere-approach-10km.png)      |
+| Approach at 1 km         | ![Approach at 1 km](../screenshots/atmosphere-approach-1km.png)        |
+
+These captures show a blue daytime gradient, gradual low-sun color changes,
+dark nighttime/airless skies, composition-dependent alien/desert colors, and
+the atmosphere shell from orbit into the approach. Terrain and shell
+continuity, full-cycle brightness steps, background extinction, and terrain
+occlusion are also covered by the Electron/WebGL regression test. The
+low-poly surface and restrained atmosphere remain visibly stylized rather than
+photorealistic; the sunset gradient is intentionally subtle.
+
+## Performance
+
+The offscreen Electron/WebGL2 `orbital-approach` profile was measured for
+approximately five seconds per run at the default eight samples:
+
+| Atmosphere |  FPS | Renderer CPU average | GPU frame average | GPU median / p95 |
+| ---------- | ---: | -------------------: | ----------------: | ---------------: |
+| Disabled   | 54.4 |             1.235 ms |          2.773 ms | 2.754 / 4.074 ms |
+| Enabled    | 58.6 |             1.073 ms |          2.805 ms | 2.754 / 3.958 ms |
+
+The medians showed no measurable renderer CPU or GPU-frame increase in this
+pair. Average renderer CPU time and FPS varied with terrain scheduling and
+long-frame outliers (five frames over 33 ms disabled, one enabled); the
+enabled run included one 133 ms outlier. Draw counts were 142 disabled and
+148 enabled. These are whole-frame GPU timings, not isolated atmosphere-pass
+timings, and do not establish a hardware-independent performance guarantee.
+
+Repeat the pair in PowerShell with:
+
+```powershell
+$env:TERRAIN_ATMOSPHERE_DISABLED = '1'
+npm run profile:planetary:approach -- --approach=orbital-approach
+Remove-Item Env:\TERRAIN_ATMOSPHERE_DISABLED
+npm run profile:planetary:approach -- --approach=orbital-approach
+```
+
+## Validation and remaining limitations
+
+The automated checks cover deterministic profiles and preset isolation,
+reference optical depth, local radial stellar elevation, day/night
+continuity, extinction, shell alignment across floating-origin rebases,
+resource disposal, rendered terrain/star occlusion, and scattering changes
+through the full rotation. Run the full suite and project checks with:
+
+```powershell
+npm test
+npm run lint
+npm run package
+git diff --check
+```
+
+The scattering is a lightweight artistic approximation rather than a
+spectral radiative-transfer solution. Multiple stars, eclipses, clouds,
+weather, and physically based atmospheric flight are out of scope. Separate
+magenta background markers remain regression fixtures rather than part of the
+generated starfield.
