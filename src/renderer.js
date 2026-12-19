@@ -931,6 +931,15 @@ const togglePlanetaryTerrain = () => {
         ),
         atmosphereLightAngle: document.querySelector('#atmosphere-light-angle'),
         atmosphereQuality: document.querySelector('#atmosphere-quality'),
+        cloudEnabled: document.querySelector('#cloud-enabled'),
+        cloudPreset: document.querySelector('#cloud-preset'),
+        cloudCoverage: document.querySelector('#cloud-coverage'),
+        cloudDensity: document.querySelector('#cloud-density'),
+        cloudAltitude: document.querySelector('#cloud-altitude'),
+        cloudThickness: document.querySelector('#cloud-thickness'),
+        cloudSpeed: document.querySelector('#cloud-speed'),
+        cloudDirection: document.querySelector('#cloud-direction'),
+        cloudQuality: document.querySelector('#cloud-quality'),
         spawn: document.querySelector('#planetary-spawn'),
         orbit: document.querySelector('#planetary-orbit'),
         qualityPreset: document.querySelector('#planetary-quality-preset'),
@@ -954,7 +963,7 @@ const togglePlanetaryTerrain = () => {
         ),
         performanceGraph: document.querySelector('#planetary-frame-graph'),
       },
-      { player },
+      { player, cloudBaseline: true },
     );
     planetaryTerrainPanel.hidden = false;
     flightHud.hidden = true;

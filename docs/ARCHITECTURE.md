@@ -86,6 +86,9 @@ content rather than engine samples.
 - `game/planets/` also derives data-only atmospheric profiles from independent
   body seeds. The terrain demo passes these and generated stellar directions to
   the reusable atmosphere renderer; see [ATMOSPHERES.md](./game/ATMOSPHERES.md).
+  An incomplete cloud-rendering prototype derives a layer from the generated
+  atmosphere cloud seed and remains subject to the limitations documented
+  there.
 - `game/navigation/` owns navigation rules and UI composition for the generated
   sector. It may use the astronomical coordinate system and reusable rendering
   APIs; `engine/rendering/` must receive game-specific direction data through

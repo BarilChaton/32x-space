@@ -53,8 +53,9 @@ testing.
 - **WIP:** deterministic cube-sphere terrain sampling, worker-generated
   spherical chunks, quadtree selection and an orbital inspection demo.
 - **WIP:** deterministic atmosphere data, analytical dominant-star direction
-  and experimental atmospheric scattering in the terrain demo. Cloud rendering
-  and manual atmospheric visual verification are not yet complete.
+  and atmospheric scattering in the terrain demo. A cloud-layer prototype
+  is enabled on the reference planet but remains visually unaccepted and
+  incomplete.
   See [atmosphere documentation](./docs/game/ATMOSPHERES.md).
 
 ## Demonstration gallery

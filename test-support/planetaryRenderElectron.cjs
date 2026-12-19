@@ -38,6 +38,117 @@ app.whenReady().then(async () => {
   };
   try {
     await window.loadURL(process.argv[2]);
+    if (process.env.TERRAIN_CLOUD_VISUAL_DIR) {
+      const directory = process.env.TERRAIN_CLOUD_VISUAL_DIR;
+      const details = await window.webContents.executeJavaScript(`
+        (async () => {
+          const { demo, elements, settle } = window.terrainInspection;
+          const control = values => Object.assign({ addEventListener() {}, removeEventListener() {} }, values);
+          Object.assign(elements, {
+            atmospherePreset: control({ value: 'earth-like' }),
+            atmosphereStellarElevationOverride: control({ checked: false }),
+            atmosphereStellarElevation: control({ value: '45' }),
+            cloudEnabled: control({ checked: true }),
+          });
+          elements.stars.checked = false;
+          const system = demo.universe.systems[245];
+          const solarSystem = demo.generator.generateSolarSystem(demo.universe, system.id);
+          demo.cloudBaselineBodyId = solarSystem.planets[3].id;
+          demo.installSolarSystem(system.id, solarSystem, demo.cloudBaselineBodyId);
+          document.querySelector('#stats').style.display = 'none';
+          await settle(10000000);
+          return {
+            body: demo.selectedBody.name,
+            seed: demo.cloudRenderer.descriptor.seed,
+            altitude: demo.cloudRenderer.layer.altitudeMetres,
+            thickness: demo.cloudRenderer.layer.thicknessMetres,
+          };
+        })()
+      `);
+      const summaries = [];
+      for (const [label, altitude, sky, elevation] of [
+        ['cloud-reference-orbit', 10000000, false, 40],
+        ['cloud-reference-low-orbit', 300000, false, 40],
+        ['cloud-reference-above', 50000, false, 40],
+        ['cloud-reference-inside', -1, true, 40],
+        ['cloud-reference-below', 4000, true, 40],
+        ['cloud-reference-surface', 100, true, 40],
+        ['cloud-reference-sunset', 100, true, 2],
+        ['cloud-reference-night', 100, true, -30],
+      ]) {
+        const capture = await window.webContents.executeJavaScript(`
+          (async () => {
+            const { demo, engine, elements, settle } = window.terrainInspection;
+            const direction = [
+              Math.sin(demo.yaw) * Math.cos(demo.pitch),
+              Math.sin(demo.pitch),
+              Math.cos(demo.yaw) * Math.cos(demo.pitch),
+            ];
+            const surfaceHeight = demo.heightSampler(direction);
+            const altitude = ${altitude} < 0
+              ? Math.max(2, demo.cloudRenderer.layer.altitudeMetres - surfaceHeight)
+              : ${altitude};
+            await settle(altitude);
+            engine.stop();
+            demo.update(0);
+            const camera = engine.camera;
+            const up = camera.position.clone().normalize();
+            elements.atmosphereStellarElevationOverride.checked = ${sky};
+            elements.atmosphereStellarElevation.value = '${elevation}';
+            demo.updateStellarIllumination();
+            if (${sky}) {
+              const tangent = up.clone().set(0, 1, 0).cross(up).normalize();
+              camera.up.copy(up);
+              camera.lookAt(camera.position.clone().add(tangent.multiplyScalar(0.9)).addScaledVector(up, 0.43));
+              camera.updateMatrixWorld(true);
+            }
+            demo.atmosphereRenderer?.update(camera, demo.stellarDirection);
+            demo.cloudRenderer.update(camera, demo.stellarDirection, demo.cloudTimeSeconds, demo.atmosphereUniforms);
+            engine.renderer.render(engine.scene);
+            const gl = engine.renderer.renderer.getContext();
+            const cloudy = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+            gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, cloudy);
+            const png = engine.renderer.renderer.domElement.toDataURL('image/png');
+            demo.cloudRenderer.mesh.visible = false;
+            engine.renderer.render(engine.scene);
+            const clear = new Uint8Array(cloudy.length);
+            gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, clear);
+            let changedPixels = 0;
+            let absoluteChange = 0;
+            for (let i = 0; i < clear.length; i += 4) {
+              const difference = Math.abs(cloudy[i] - clear[i]) + Math.abs(cloudy[i+1] - clear[i+1]) + Math.abs(cloudy[i+2] - clear[i+2]);
+              if (difference > 6) changedPixels++;
+              absoluteChange += difference;
+            }
+            demo.cloudRenderer.mesh.visible = true;
+            const result = {
+              label: '${label}',
+              png,
+              altitude,
+              referenceAltitude: camera.position.length() - demo.descriptor.radiusMetres,
+              layerVisible: demo.cloudRenderer.mesh.visible,
+              coverage: demo.cloudRenderer.options.coverage,
+              density: demo.cloudRenderer.options.density,
+              changedPixels,
+              absoluteChange,
+            };
+            engine.start();
+            return result;
+          })()
+        `);
+        await writeFile(
+          path.join(directory, `${label}.png`),
+          Buffer.from(capture.png.split(',')[1], 'base64'),
+        );
+        delete capture.png;
+        summaries.push(capture);
+      }
+      console.log(
+        `TERRAIN_CLOUD_VISUAL_RESULT=${JSON.stringify({ details, summaries })}`,
+      );
+      app.exit(0);
+      return;
+    }
     const atmosphereScreenshotDirectory =
       process.env.TERRAIN_ATMOSPHERE_SCREENSHOT_DIR;
     if (atmosphereScreenshotDirectory) {
@@ -275,6 +386,14 @@ app.whenReady().then(async () => {
       );
     }
     if (process.env.TERRAIN_PERFORMANCE_PROFILE) {
+      await window.webContents.executeJavaScript(`
+        (() => {
+          const cloud = window.terrainInspection.demo.cloudRenderer;
+          if (!cloud) throw new Error('The benchmark body has no cloud profile.');
+          cloud.setOptions({ coverage: 0.7, density: 1, altitudeMetres: cloud.layer.altitudeMetres * 4 });
+          if (${Boolean(process.env.TERRAIN_CLOUDS_DISABLED)}) cloud.mesh.visible = false;
+        })()
+      `);
       if (process.env.TERRAIN_ATMOSPHERE_DISABLED) {
         await window.webContents.executeJavaScript(
           'window.terrainInspection.demo.atmosphereRenderer.mesh.visible = false',
@@ -294,6 +413,64 @@ app.whenReady().then(async () => {
       app.exit(0);
       return;
     }
+    await window.webContents.executeJavaScript(`
+      (() => {
+        const { demo, engine, elements } = window.terrainInspection;
+        const previousSystem = demo.solarSystem;
+        const previousBodyId = demo.selectedBody.id;
+        const baselineSystem = demo.universe.systems[245];
+        const baselineSolarSystem = demo.generator.generateSolarSystem(demo.universe, baselineSystem.id);
+        const baselineBodyId = baselineSolarSystem.planets[3].id;
+        demo.installSolarSystem(baselineSystem.id, baselineSolarSystem, baselineBodyId);
+        if (elements.bodySelect.value !== baselineBodyId || demo.selectedBody.id !== baselineBodyId) {
+          throw new Error('The selected cloud reference body and body control disagree.');
+        }
+        demo.installSolarSystem(previousSystem.systemId, previousSystem, previousBodyId);
+        if (!demo.cloudRenderer) throw new Error('The render test requires a cloud profile.');
+        engine.stop();
+        const camera = engine.camera;
+        const up = camera.position.clone().normalize();
+        camera.position.copy(up).multiplyScalar(demo.descriptor.radiusMetres + demo.cloudRenderer.layer.altitudeMetres * 0.5);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(camera.position.clone().add(up));
+        camera.updateMatrixWorld(true);
+        demo.terrainGroup.visible = false;
+        if (demo.atmosphereRenderer) demo.atmosphereRenderer.mesh.visible = false;
+        demo.cloudRenderer.setOptions({ coverage: 1, density: 1 });
+        demo.cloudRenderer.update(camera, up, 0);
+      })()
+    `);
+    const cloudDifferences = await window.webContents.executeJavaScript(`
+      (() => {
+        const { demo, engine } = window.terrainInspection;
+        const gl = engine.renderer.renderer.getContext();
+        const read = () => {
+          engine.renderer.render(engine.scene);
+          const pixels = new Uint8Array(gl.drawingBufferWidth * gl.drawingBufferHeight * 4);
+          gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          return pixels;
+        };
+        const cloudy = read();
+        demo.cloudRenderer.mesh.visible = false;
+        const clear = read();
+        let differences = 0;
+        for (let i = 0; i < cloudy.length; i += 4) {
+          if (cloudy[i] !== clear[i] || cloudy[i + 1] !== clear[i + 1] || cloudy[i + 2] !== clear[i + 2]) differences++;
+        }
+        return differences;
+      })()
+    `);
+    if (cloudDifferences < 100) {
+      throw new Error(`Cloud shader changed only ${cloudDifferences} pixels.`);
+    }
+    await window.webContents.executeJavaScript(`
+      (() => {
+        const { demo, engine } = window.terrainInspection;
+        demo.terrainGroup.visible = true;
+        demo.selectBody(demo.selectedBody.id);
+        engine.start();
+      })()
+    `);
     const surfaceScreenshot = process.env.TERRAIN_SURFACE_SMOKE_SCREENSHOT;
     if (surfaceScreenshot) {
       await window.webContents.executeJavaScript(

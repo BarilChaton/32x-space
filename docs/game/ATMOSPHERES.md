@@ -3,7 +3,8 @@
 The Planetary Terrain Demo renders generated atmospheric profiles with a
 bounded scattering approximation, depth-tested atmospheric shell, and
 depth-aware haze on opaque terrain. Day/night and diagnostic atmosphere
-overrides are render-only. Clouds and weather remain data-only.
+overrides are render-only. An incomplete cloud rendering prototype is described
+below; weather remains data-only.
 
 ## Generation and calibration
 
@@ -209,7 +210,92 @@ git diff --check
 ```
 
 The scattering is a lightweight artistic approximation rather than a
-spectral radiative-transfer solution. Multiple stars, eclipses, clouds,
-weather, and physically based atmospheric flight are out of scope. Separate
+spectral radiative-transfer solution. Multiple stars, eclipses, weather, and
+physically based atmospheric flight are out of scope. Separate
 magenta background markers remain regression fixtures rather than part of the
 generated starfield.
+
+## Cloud layer prototype (incomplete)
+
+The application terrain demo starts on Seraenis Major Dione, with clouds
+enabled and the Earth-like atmospheric diagnostic preset selected. That preset
+is a visual/physical reference override; it does not change the generated
+planet's composition. The **CLOUD DIAGNOSTICS** section provides transient
+coverage, density, altitude, thickness, wind and detail controls and presets.
+The readout includes the seed, altitude range, camera position relative to
+the layer, quality, fixed-step simulation time and CPU update time. The last
+number is not GPU time.
+
+The original prototype was disabled by default, and some generated cloud
+layers were lower than the terrain. Additionally, its fine noise used a
+large sine-hash input that produced nearly uniform surface views on the test
+renderer. The revised shader uses bounded arithmetic hashing and keeps the
+seed offset independent of fine-scale multiplication.
+
+`createPlanetaryCloudDescriptor` uses the existing atmosphere's cloud
+properties and derives `deriveSeed(cloudSeed, 'layer', 0)` for independent
+layer characteristics. Airless profiles allocate no layer; zero coverage
+remains possible. `PlanetaryCloudRenderer` samples a multiscale 3D noise field
+in spherical body-relative directions. A full-screen shader intersects a
+spherical layer at the generated radius and altitude and approximates opacity
+using path length through its thickness. A shader rotation uses fixed-step
+simulation time, and the body-relative observer and dominant stellar direction
+follow the parent frame. The layer depth-tests at the approximate segment
+midpoint, does not write depth, and is drawn before atmospheric scattering.
+Its resources are released on body change. This is not a volumetric
+raymarcher. Cloud shadows are deferred.
+
+The prototype has important unresolved problems:
+
+- Generated terrain relief can extend above the generated cloud altitude. On
+  the benchmark body, a sampled surface site was about 6.8 km above the
+  reference radius while the generated layer was at 4.6 km. The layer can
+  consequently intersect terrain or be below the observer at the surface.
+- The new analytic layer has not yet been validated through all transitions.
+  Midpoint depth is an approximation, particularly for foreground objects
+  inside the layer. The inspected orbital and near-surface views still show
+  flat, washed-out or overly dark regions rather than convincing clouds.
+- The fixed-step clock survives body switches within the demo and pauses with
+  the simulation, but is not persisted across demo disposal or save/load.
+  Independent wind layers, planet rotation integration, quality-preset
+  integration and full atmospheric extinction are not implemented.
+- The required complete day/night, continuous approach, environment
+  switching, foreground-occlusion and surface visual validation has not been
+  completed. In particular, a rendered-pixel regression isolates the cloud
+  shell from terrain and is not proof of correct terrain/cloud compositing.
+
+The following Electron offscreen WebGL captures are from the revised renderer
+with terrain and atmosphere enabled. The surface view uses an orbital camera
+100 m above sampled terrain, **not** the walking controller. The screenshots
+were inspected and do not establish visual acceptance. The packaged
+application was also launched and the terrain demo opened, but desktop
+capture was unavailable:
+
+![Orbital cloud prototype](../screenshots/cloud-reference-orbit.png)
+
+![Near-surface cloud prototype](../screenshots/cloud-reference-surface.png)
+
+Two approximately five-second offscreen Electron/WebGL2 orbital approach
+pairs used 70% coverage, density 1 and a four-times altitude diagnostic
+override on the benchmark body. The GPU measurements are whole-frame
+averages, not isolated cloud-pass timings:
+
+| Pair | Clouds   |  FPS | Renderer CPU | GPU frame |
+| ---- | -------- | ---: | -----------: | --------: |
+| 1    | disabled | 50.4 |      3.96 ms |   2.55 ms |
+| 1    | enabled  | 60.0 |      1.89 ms |   3.51 ms |
+| 2    | disabled | 54.0 |      3.06 ms |   2.56 ms |
+| 2    | enabled  | 46.8 |      3.02 ms |   3.45 ms |
+
+These runs suggest roughly 0.9–1.0 ms extra average GPU frame time, but FPS and
+CPU time varied substantially. One additional enabled run failed the existing
+terrain LOD progress check; another attempt lost its Electron frame. A stable
+60 FPS is therefore not established. These measurements do not cover surface
+views. To repeat a pair:
+
+```powershell
+$env:TERRAIN_CLOUDS_DISABLED = '1'
+npm run profile:planetary:approach -- --approach=orbital-approach
+Remove-Item Env:\TERRAIN_CLOUDS_DISABLED
+npm run profile:planetary:approach -- --approach=orbital-approach
+```
