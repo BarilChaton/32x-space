@@ -20,6 +20,99 @@ Heap and garbage-collection data are Chromium telemetry and can be
 implementation-dependent. Zero reported GC events does not prove that no
 collection occurred.
 
+## Predictive streaming and frame pacing
+
+The orbital observer now predicts a bounded position from its measured
+velocity. The lookahead is 1.5 seconds by default, is limited by altitude and
+local-detail distance, and cannot place the predicted observer below the
+reference sphere. Selection
+refreshes when the prediction changes, including when movement stops. The
+selected cover remains complete and balanced; prediction does not change the
+planet's physical scale. The scheduler can also prepare one additional
+subdivision branch while its parent is still generating. Immediate
+intermediate coverage and balance prerequisites retain priority.
+
+Regional replacement planning now yields between candidates and resumes within
+the existing selection time budget. Publication still waits for complete,
+balanced geometry, stitching and collision handoff. The time budget is
+cooperative: an individual planning operation can exceed it. Cache accounting
+now avoids rescanning and sorting the entire cache on every retention. A
+retained queued task can start and complete as cached geometry; previously it
+could remain stuck in the queued state and block balance prerequisites.
+
+### Isolated approach measurements
+
+The following are new runs of the three isolated Electron profiles described
+below, with the High preset and the same seed and body. Requested LOD is the
+selected predictive cover under the current observer; active LOD and spacing
+are measured from its actually visible mesh.
+
+| Approach | Active LOD | Final requested / active | Final spacing | Stop to LOD 19 | Tasks/s | Frame median / p95 / p99 / max | Frames > 33 ms |
+| -------- | ---------- | -----------------------: | ------------: | -------------: | ------: | -----------------------------: | -------------: |
+| Slow     | 4 -> 9     |                   10 / 9 |     1,449.5 m |         3.96 s |    36.6 |  16.7 / 16.8 / 16.8 / 116.6 ms |        2 / 710 |
+| Moderate | 4 -> 7     |                    9 / 7 |     5,802.4 m |         4.13 s |    79.0 |   16.7 / 16.7 / 16.8 / 66.6 ms |        1 / 298 |
+| Rapid    | 4 -> 7     |                    9 / 7 |     5,802.4 m |         4.43 s |    84.4 |  16.7 / 16.7 / 16.8 / 133.4 ms |        2 / 227 |
+
+Generation throughput is completed tasks divided by the movement interval,
+including intermediate and other terrain tasks, not just observer-tile work.
+All three runs reported zero cancellations during movement. Sampling is every
+250 ms; these representative intervals show actual sampled altitude, not
+interpolated positions. The final row of each profile is at 2 m altitude.
+
+| Approach |   Altitude | Requested / active LOD | Actual spacing | Spacing / altitude |
+| -------- | ---------: | ---------------------: | -------------: | -----------------: |
+| Slow     | 5,025.6 km |                  4 / 4 |     46,796.8 m |             0.0093 |
+| Slow     |   937.2 km |                  7 / 7 |      5,802.4 m |             0.0062 |
+| Slow     |        2 m |                 10 / 9 |      1,449.5 m |              724.8 |
+| Moderate | 4,812.8 km |                  5 / 5 |     23,139.7 m |             0.0048 |
+| Moderate | 1,222.2 km |                  7 / 7 |      5,802.4 m |             0.0047 |
+| Moderate |        2 m |                  9 / 7 |      5,802.4 m |            2,901.2 |
+| Rapid    | 5,091.0 km |                  5 / 4 |     46,796.8 m |             0.0092 |
+| Rapid    | 1,169.0 km |                  7 / 6 |     11,583.8 m |             0.0099 |
+| Rapid    |        2 m |                  9 / 7 |      5,802.4 m |            2,901.2 |
+
+The earlier results below reached LOD 7, 6 and 5 respectively while moving;
+these runs reached 9, 7 and 7. A new same-machine pre-change slow run had
+median/p95/p99/max frame intervals of 16.7/33.2/33.4/33.4 ms, and a moderate
+run measured 16.7/16.8/33.4/33.4 ms. Those short baselines had lower maximum
+intervals than the new runs, so they do **not** establish fewer worst-case
+spikes. The previous benchmark did not count long intervals, preventing a
+reliable before/after spike-frequency comparison.
+
+Before the change, slow and moderate regional planning calls peaked at 30.8
+and 35.1 ms. The new incremental planning slices peaked at 6.9, 7.4 and 7.0 ms
+in the three profiles; the measurements are per slice rather than per complete
+plan. The slow profile's mesh creation and individual disposal calls peaked at
+0.5 ms, worker-result processing and individual upload submissions at 0.1 ms,
+and measured GPU execution at 4.7 ms. The large remaining frame gaps were not
+explained by an overlapping measured operation of comparable duration. These
+instrumented calls do not cover all browser, operating-system, compositor or
+GC work, so their cause remains unconfirmed. The runs do not establish
+uniformly smooth frame pacing.
+
+Peak estimated terrain-resident memory during the slow, moderate and rapid
+approaches was 36.8, 35.7 and 34.7 MiB, respectively, below the High preset's
+96 MiB budget. At their end 1,086, 1,070 and 1,102 chunk records were tracked;
+these include cached and in-flight records, not just active geometry. This is
+not a bound on total JavaScript heap or pending worker-result buffers.
+
+### Surface and extended validation
+
+The full benchmark also completed 30 seconds each of walking and sprinting:
+119.5 m and 179.0 m, crossing six and eight terrain tiles. All 3,404 sampled
+frames retained terrain and collision support, as did two repeated surface
+spawns. Estimated terrain memory during the extended walk started and peaked
+at 38.2 MiB and ended at 36.5 MiB; sprinting peaked at 37.1 MiB. This finite
+test and the bounded cache do not establish multi-minute heap stability.
+
+Surface frame tails remain a limitation: extended walking measured
+16.7/16.8/100.0 ms median/p95/p99, with 21 frames over 50 ms; sprinting
+measured 16.7/16.8/33.3 ms, with 17 over 50 ms. The maximum in each was about
+133 ms. Across the full profile, physics peaked at 6.1 ms, GPU timing at
+8.3 ms and an individual quadtree scheduling call at 31.1 ms. No GC events
+were reported, which does not rule out GC. Further profiling on representative
+hardware is needed before attributing or resolving the remaining stalls.
+
 ## Continuous approach task lifecycle and publication
 
 The generation identity is independent of observer position and refinement
@@ -170,9 +263,9 @@ remaining outliers below still need attention.
 
 ## Remaining limitations
 
-- Orbital approach still produced a `116.7 ms` maximum frame and quadtree work
-  still reached `61.5 ms`. The benchmark is near 60 FPS for most frames, but
-  these outliers mean LOD transitions are not uniformly smooth.
+- The latest orbital and surface runs still contain frame intervals up to
+  `133.4 ms`, and the extended walk's p99 was `100 ms`. The source of those
+  intervals is not established by the available instrumentation.
 - The active-chunk ceiling reserves capacity for the old visible cover,
   fallback roots and the replacement; the generation queue separately limits
   each target cover. This trades the original 512 active-chunk ceiling for a

@@ -54,16 +54,23 @@ async function settle(altitudeMetres) {
       engine.camera.position.length() - demo.descriptor.radiusMetres,
     );
     const movementThreshold = Math.max(0.5, Math.min(20, altitude * 0.01));
+    const diagnostics = demo.getDiagnostics();
     if (
       demo.targetKey &&
       demo.targetKey === demo.pendingTargetKey &&
       !demo.selectionTraversal &&
+      !demo.regionalTraversal &&
+      !demo.stitchState &&
+      !demo.regionalPlanDirty &&
       demo.selectionObserverPosition?.distanceToSquared(
         engine.camera.position,
       ) <=
         movementThreshold ** 2 &&
       engine.workerPool.getStats().activeTasks === 0 &&
-      engine.workerPool.getStats().queuedTasks === 0
+      engine.workerPool.getStats().queuedTasks === 0 &&
+      diagnostics.requestedDepth !== null &&
+      diagnostics.nearestDepth !== null &&
+      diagnostics.nearestDepth >= diagnostics.requestedDepth
     ) {
       stableSince ??= performance.now();
       if (performance.now() - stableSince > 600) {

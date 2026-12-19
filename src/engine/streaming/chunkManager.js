@@ -85,6 +85,7 @@ export class ChunkManager {
     this.onStateChange = onStateChange;
     this.runtime = runtime;
     this.chunks = new Map();
+    this.cachedChunks = new Set();
     this.pendingBuilds = [];
     this.generationTimes = [];
     this.completedGenerationTasks = 0;
@@ -139,6 +140,7 @@ export class ChunkManager {
     }
     chunk.wanted = true;
     chunk.cached = false;
+    this.cachedChunks.delete(chunk);
     chunk.lastUsedAt = now();
     chunk.payload = payload;
     chunk.descriptor = descriptor;
@@ -176,7 +178,8 @@ export class ChunkManager {
     chunk.queuedAt = now();
     this.setState(chunk, CHUNK_STATES.QUEUED);
     const onStart = () => {
-      if (chunk.revision !== revision || !chunk.wanted) return;
+      if (chunk.revision !== revision || (!chunk.wanted && !chunk.cached))
+        return;
       chunk.generationStartedAt = now();
       this.setState(chunk, CHUNK_STATES.GENERATING);
     };
@@ -347,6 +350,7 @@ export class ChunkManager {
     if (wanted) {
       chunk.wanted = true;
       chunk.cached = false;
+      this.cachedChunks.delete(chunk);
       chunk.lastUsedAt = now();
       if (
         chunk.state === CHUNK_STATES.FAILED &&
@@ -376,6 +380,7 @@ export class ChunkManager {
     if (chunk.cached) return true;
     chunk.wanted = false;
     chunk.cached = true;
+    this.cachedChunks.add(chunk);
     chunk.cachedAt = now();
     if (chunk.state === CHUNK_STATES.ACTIVE) {
       this.deactivateChunk(chunk.value, chunk, this.runtime);
@@ -386,14 +391,12 @@ export class ChunkManager {
   }
 
   trimCachedChunks(protectedChunk = null) {
-    const cached = [...this.chunks.values()]
-      .filter((chunk) => chunk.cached && chunk !== protectedChunk)
+    if (this.cachedChunks.size <= this.maxCachedChunks) return;
+    const cached = [...this.cachedChunks]
+      .filter((chunk) => chunk !== protectedChunk)
       .sort((left, right) => left.lastUsedAt - right.lastUsedAt);
-    while (
-      [...this.chunks.values()].filter((chunk) => chunk.cached).length >
-      this.maxCachedChunks
-    ) {
-      const chunk = cached.shift();
+    while (this.cachedChunks.size > this.maxCachedChunks) {
+      const chunk = cached.shift() ?? protectedChunk;
       if (!chunk) break;
       this.unload(chunk.id);
       if (chunk.state === CHUNK_STATES.UNLOADED) this.forget(chunk.id);
@@ -403,7 +406,7 @@ export class ChunkManager {
   evictCachedForMemory(requiredBytes, protectedChunk) {
     if (this.residentMemoryBytes + requiredBytes <= this.memoryBudgetBytes)
       return;
-    const cached = [...this.chunks.values()]
+    const cached = [...this.cachedChunks]
       .filter(
         (chunk) =>
           chunk.cached &&
@@ -439,11 +442,16 @@ export class ChunkManager {
       chunk.state === CHUNK_STATES.UNLOADED ||
       chunk.state === CHUNK_STATES.UNLOADING
     ) {
-      if (chunk) chunk.wanted = false;
+      if (chunk) {
+        chunk.wanted = false;
+        chunk.cached = false;
+        this.cachedChunks.delete(chunk);
+      }
       return false;
     }
     chunk.wanted = false;
     chunk.cached = false;
+    this.cachedChunks.delete(chunk);
     chunk.revision += 1;
     const task = chunk.task;
     if (task) this.cancelledGenerationTasks += 1;
@@ -529,6 +537,7 @@ export class ChunkManager {
         `Chunk "${id}" must be unloaded before it can be forgotten.`,
       );
     }
+    this.cachedChunks.delete(chunk);
     return this.chunks.delete(id);
   }
 
@@ -550,8 +559,7 @@ export class ChunkManager {
       averageGenerationMs,
       completedGenerationTasks: this.completedGenerationTasks,
       cancelledGenerationTasks: this.cancelledGenerationTasks,
-      cachedChunks: [...this.chunks.values()].filter((chunk) => chunk.cached)
-        .length,
+      cachedChunks: this.cachedChunks.size,
       oldestPendingTaskAgeMs: Math.max(
         0,
         ...[...this.chunks.values()]

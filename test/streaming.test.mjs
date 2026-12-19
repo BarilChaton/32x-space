@@ -452,8 +452,67 @@ test('chunk generation and completed geometry survive target-plan changes in cac
   );
   assert.equal(reused, original);
   assert.equal(reused.state, CHUNK_STATES.ACTIVE);
+  assert.equal(manager.getStats().cachedChunks, 0);
   assert.equal(pool.tasks.length, 1);
   assert.equal(built, 1);
+  manager.dispose();
+});
+
+test('cached chunk capacity remains bounded across retention and reuse', () => {
+  const pool = fakeGenerationPool();
+  const manager = new ChunkManager({
+    workerPool: pool,
+    generateTaskType: 'unused',
+    maxCachedChunks: 2,
+  });
+  for (const id of ['one', 'two', 'three']) {
+    manager.request(id, {});
+    manager.retain(id);
+  }
+  assert.equal(manager.getStats().cachedChunks, 2);
+  assert.equal(manager.get('one'), undefined);
+  manager.request('two', {});
+  assert.equal(manager.getStats().cachedChunks, 1);
+  manager.unload('three');
+  assert.equal(manager.getStats().cachedChunks, 0);
+  manager.dispose();
+});
+
+test('a retained queued task can start and publish reusable geometry', async () => {
+  const pending = deferred();
+  let start;
+  const manager = new ChunkManager({
+    workerPool: {
+      submit(_type, _payload, options) {
+        start = options.onStart;
+        return { id: 'queued', promise: pending.promise };
+      },
+    },
+    generateTaskType: 'terrain',
+  });
+  const chunk = manager.request('queued', {});
+  manager.retain(chunk.id);
+  start();
+  assert.equal(chunk.state, CHUNK_STATES.GENERATING);
+  pending.resolve({ geometry: true });
+  await flushPromises();
+  manager.processFrame();
+  assert.equal(chunk.state, CHUNK_STATES.READY);
+  assert.equal(manager.request('queued', {}), chunk);
+  assert.equal(chunk.state, CHUNK_STATES.ACTIVE);
+  manager.dispose();
+});
+
+test('zero cache capacity evicts the retained chunk', () => {
+  const manager = new ChunkManager({
+    workerPool: fakeGenerationPool(),
+    generateTaskType: 'unused',
+    maxCachedChunks: 0,
+  });
+  manager.request('one', {});
+  manager.retain('one');
+  assert.equal(manager.getStats().cachedChunks, 0);
+  assert.equal(manager.get('one'), undefined);
   manager.dispose();
 });
 

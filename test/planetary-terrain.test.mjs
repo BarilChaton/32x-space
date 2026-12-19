@@ -44,6 +44,7 @@ import {
   PlanetaryTerrainDemo,
   DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
   PLANETARY_TERRAIN_QUALITY_PRESETS,
+  predictTerrainObserverPosition,
 } from '../src/demos/planetaryTerrainDemo.js';
 
 const rockyBody = (overrides = {}) => ({
@@ -299,6 +300,109 @@ test('moving an observer does not restart an in-progress quadtree traversal', ()
   assert.ok(demo.selectionObserverPosition.distanceTo(position) > 0);
 });
 
+test('terrain prediction follows motion without crossing the planet or looking unboundedly ahead', () => {
+  const radius = 6_371_000;
+  const position = [0, 0, radius + 1000];
+  assert.deepEqual(
+    predictTerrainObserverPosition(position, [0, 0, 0], radius, 1.5, 64),
+    position,
+  );
+  const forward = predictTerrainObserverPosition(
+    position,
+    [100, 0, -100],
+    radius,
+    1.5,
+    64,
+  );
+  assert.ok(forward[0] > 0 && forward[2] < position[2]);
+  const fast = predictTerrainObserverPosition(
+    position,
+    [0, 0, -1e9],
+    radius,
+    1.5,
+    64,
+  );
+  assert.ok(fast[2] >= radius + 250);
+  assert.ok(position[2] - fast[2] <= 750);
+  const surface = predictTerrainObserverPosition(
+    [0, 0, radius + 2],
+    [0, 0, -1000],
+    radius,
+    1.5,
+    64,
+  );
+  assert.ok(Math.hypot(...surface) >= radius);
+});
+
+test('stopping an observer refreshes an otherwise unchanged predictive selection', () => {
+  const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
+    descriptor: { radiusMetres: 6_371_000 },
+    engine: {
+      camera: { position: new THREE.Vector3(0, 0, 6_381_000), fov: 60 },
+      input: { canvas: { clientHeight: 720 } },
+    },
+    elements: {},
+    config: {
+      ...DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
+      maxQueuedGenerationTasks: 32,
+    },
+    roots: createSphericalQuadtree('planet'),
+    heightSampler: () => 0,
+    currentVisibleIds: new Set(),
+    observerVelocity: new THREE.Vector3(0, 0, -1000),
+    selectionTraversal: null,
+    applySelection() {
+      this.selections = (this.selections ?? 0) + 1;
+    },
+  });
+  do demo.updateSelection();
+  while (demo.selectionTraversal);
+  assert.equal(demo.selections, 1);
+  demo.observerVelocity.set(0, 0, 0);
+  do demo.updateSelection();
+  while (demo.selectionTraversal);
+  assert.equal(demo.selections, 2);
+});
+
+test('intermediate scheduling prepares one deeper branch while its parent is generating', () => {
+  const root = createSphericalQuadtree('planet')[4];
+  const children = subdivideSphericalNode(root);
+  const grandchildren = subdivideSphericalNode(children[0]);
+  const target = subdivideSphericalNode(grandchildren[0])[0];
+  target.priority = 100;
+  const chunks = new Map(
+    children.map((node) => [
+      node.id,
+      { state: CHUNK_STATES.GENERATING, priority: 1 },
+    ]),
+  );
+  const requested = [];
+  const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
+    currentVisibleLeaves: [root],
+    targetNodes: [target],
+    balancePrerequisiteIds: new Set(),
+    elements: {},
+    config: {
+      workerCount: 3,
+      maxActiveChunks: 100,
+      chunkResolution: 16,
+    },
+    meshes: new Map(),
+    descriptor: { radiusMetres: 1000, profile: {} },
+    chunkManager: {
+      get: (id) => chunks.get(id),
+      request: (id) => requested.push(id),
+    },
+    chunkIdentity: () => 'identity',
+  });
+  demo.scheduleIntermediateTerrain();
+  assert.deepEqual(
+    requested.sort(),
+    grandchildren.map((node) => node.id).sort(),
+  );
+  assert.equal(demo.currentVisibleLeaves[0], root);
+});
+
 test('quadtree budget retains complete nonoverlapping coverage of all faces', () => {
   const roots = createSphericalQuadtree('planet');
   for (const maxChunks of [6, 12, 32, 80]) {
@@ -472,6 +576,7 @@ test('regional terrain publication preserves coverage and ignores unrelated pend
       maxStitchesPerFrame: 1,
       buildTimeBudgetMs: 100,
       maxSubdivisionDepth: 8,
+      selectionTimeBudgetMs: 100,
     },
     descriptor: { planetId: 'planet' },
     elements: { baseline: { checked: false } },
@@ -519,6 +624,11 @@ test('regional terrain publication preserves coverage and ignores unrelated pend
     active: true,
     prepareRenderCover: () => false,
   };
+  demo.config.selectionTimeBudgetMs = Number.MIN_VALUE;
+  for (let index = 0; index < 5; index += 1)
+    PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
+  assert.equal(demo.currentVisibleIds.has(root.id), true);
+  demo.config.selectionTimeBudgetMs = 100;
   for (let index = 0; index < 20; index += 1)
     PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
   assert.equal(demo.currentVisibleIds.has(root.id), true);

@@ -75,6 +75,8 @@ export async function runPlanetaryPerformanceBenchmark({
     visibility: [],
     diagnostics: [],
     meshBuild: [],
+    chunkDisposal: [],
+    workerResultProcessing: [],
     physics: [],
     collisionCoverage: [],
     renderCpu: [],
@@ -88,6 +90,8 @@ export async function runPlanetaryPerformanceBenchmark({
   let gpuExtension = null;
   let gpuContext = null;
   const pendingGpuQueries = [];
+  const slowOperations = [];
+  const longFrames = [];
   const renderer = engine.renderer.renderer;
   const gl = renderer.getContext();
   const telemetryLimitations = [];
@@ -126,7 +130,15 @@ export async function runPlanetaryPerformanceBenchmark({
           ? operation.call(this, original, args)
           : original.apply(this, args);
       } finally {
-        timingSamples.push(performance.now() - started);
+        const duration = performance.now() - started;
+        timingSamples.push(duration);
+        if (duration >= 2) {
+          slowOperations.push({
+            operation: `${object.constructor?.name ?? 'object'}.${property}`,
+            started,
+            duration,
+          });
+        }
       }
     };
     restore.push(() => {
@@ -150,7 +162,7 @@ export async function runPlanetaryPerformanceBenchmark({
     ['applySelection', timers.selectionApplication],
     ['scheduleIntermediateTerrain', timers.intermediateScheduling],
     ['publishReadyTarget', timers.terrainPublication],
-    ['createRegionalReplacement', timers.regionalCoverPlanning],
+    ['advanceRegionalPlanning', timers.regionalCoverPlanning],
     ['applyVisibility', timers.visibility],
     ['updateStats', timers.diagnostics],
   ]) {
@@ -167,6 +179,18 @@ export async function runPlanetaryPerformanceBenchmark({
     'buildChunk',
     (original, args) => original.apply(demo, args),
     timers.meshBuild,
+  );
+  wrap(
+    demo,
+    'disposeChunk',
+    (original, args) => original.apply(demo, args),
+    timers.chunkDisposal,
+  );
+  wrap(
+    demo.chunkManager,
+    'generationCompleted',
+    (original, args) => original.apply(demo.chunkManager, args),
+    timers.workerResultProcessing,
   );
   wrap(
     renderer,
@@ -232,7 +256,21 @@ export async function runPlanetaryPerformanceBenchmark({
   let recording = true;
   const collectFrames = (timestamp) => {
     if (!recording) return;
-    if (previousFrame !== null) rafSamples.push(timestamp - previousFrame);
+    if (previousFrame !== null) {
+      const duration = timestamp - previousFrame;
+      rafSamples.push(duration);
+      if (duration > 33) {
+        longFrames.push({
+          timestamp,
+          durationMs: duration,
+          overlappingOperations: slowOperations.filter(
+            (operation) =>
+              operation.started <= timestamp &&
+              operation.started + operation.duration >= previousFrame,
+          ),
+        });
+      }
+    }
     previousFrame = timestamp;
     if (gpuExtension && gpuContext) {
       for (let index = pendingGpuQueries.length - 1; index >= 0; index -= 1) {
@@ -258,6 +296,7 @@ export async function runPlanetaryPerformanceBenchmark({
   const capture = async (name, durationMs, step = null) => {
     const start = performance.now();
     const startFrame = rafSamples.length;
+    const startLongFrame = longFrames.length;
     const heapSamples = [];
     const starts = Object.fromEntries(
       Object.entries(timers).map(([key, value]) => [
@@ -265,7 +304,7 @@ export async function runPlanetaryPerformanceBenchmark({
         Array.isArray(value) ? value.length : value,
       ]),
     );
-    const generationStart = demo.chunkManager?.generationTimes.length ?? 0;
+    const generationStart = demo.chunkManager?.completedGenerationTasks ?? 0;
     const terrainMemoryStart = demo.chunkManager?.residentMemoryBytes ?? 0;
     const surfaceSafety = {
       samples: 0,
@@ -441,7 +480,12 @@ export async function runPlanetaryPerformanceBenchmark({
         ? (frameTimes.length * 1000) /
           frameTimes.reduce((sum, value) => sum + value, 0)
         : 0,
-      frameTime: summarizeSamples(frameTimes),
+      frameTime: {
+        ...summarizeSamples(frameTimes),
+        over33Ms: frameTimes.filter((duration) => duration > 33).length,
+        over50Ms: frameTimes.filter((duration) => duration > 50).length,
+      },
+      longFrames: longFrames.slice(startLongFrame),
       cpuUpdate: summarizeSamples(timers.update.slice(starts.update)),
       quadtreeScheduling: summarizeSamples(
         timers.selection.slice(starts.selection),
@@ -468,13 +512,26 @@ export async function runPlanetaryPerformanceBenchmark({
       mainThreadMeshCreation: summarizeSamples(
         timers.meshBuild.slice(starts.meshBuild),
       ),
+      chunkDisposal: summarizeSamples(
+        timers.chunkDisposal.slice(starts.chunkDisposal),
+      ),
+      workerResultProcessing: summarizeSamples(
+        timers.workerResultProcessing.slice(starts.workerResultProcessing),
+      ),
       physics: summarizeSamples(timers.physics.slice(starts.physics)),
       collisionCoverage: summarizeSamples(
         timers.collisionCoverage.slice(starts.collisionCoverage),
       ),
-      terrainGeneration: summarizeSamples(
-        demo.chunkManager?.generationTimes.slice(generationStart) ?? [],
-      ),
+      terrainGeneration: {
+        completed:
+          (demo.chunkManager?.completedGenerationTasks ?? 0) - generationStart,
+        tasksPerSecond:
+          (((demo.chunkManager?.completedGenerationTasks ?? 0) -
+            generationStart) *
+            1000) /
+          Math.max(1, performance.now() - start),
+        recentAverageMs: demo.chunkManager?.getStats().averageGenerationMs ?? 0,
+      },
       renderCpu: summarizeSamples(timers.renderCpu.slice(starts.renderCpu)),
       gpuUploadSubmissionCpu: summarizeSamples(
         timers.uploadCpu.slice(starts.uploadCpu),
@@ -601,26 +658,16 @@ export async function runPlanetaryPerformanceBenchmark({
     }
     if (continuousApproachOnly) {
       const settleStarted = performance.now();
-      try {
-        const settledApproach = await settleNearest(2, 180_000);
-        return {
-          continuousApproaches: approaches,
-          settleAfterMovement: {
-            durationMs: performance.now() - settleStarted,
-            activeLod: settledApproach.nearestDepth,
-            requestedLod: settledApproach.requestedDepth,
-            pendingTasks: settledApproach.pendingRefinementTasks,
-          },
-        };
-      } catch (error) {
-        return {
-          continuousApproaches: approaches,
-          settleAfterMovement: {
-            durationMs: performance.now() - settleStarted,
-            error: error.message,
-          },
-        };
-      }
+      const settledApproach = await settleNearest(2, 180_000);
+      return {
+        continuousApproaches: approaches,
+        settleAfterMovement: {
+          durationMs: performance.now() - settleStarted,
+          activeLod: settledApproach.nearestDepth,
+          requestedLod: settledApproach.requestedDepth,
+          pendingTasks: settledApproach.pendingRefinementTasks,
+        },
+      };
     }
 
     await settleNearest(2);

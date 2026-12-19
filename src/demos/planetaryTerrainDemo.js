@@ -12,7 +12,6 @@ import {
   createSphericalQuadtree,
   getSphericalCoverBalanceViolations,
   getSphericalCoarserEdges,
-  isSphericalCoverBalanced,
   measureSphericalNode,
   selectSphericalQuadtreeIncrementally,
   subdivideSphericalNode,
@@ -63,6 +62,7 @@ export const DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG = Object.freeze({
   maxStitchesPerFrame: 32,
   buildTimeBudgetMs: 3,
   selectionTimeBudgetMs: 1.5,
+  predictionLookaheadSeconds: 1.5,
   workerCount: 3,
   memoryBudgetBytes: 96 * 1024 * 1024,
   lodHysteresis: 0.2,
@@ -179,13 +179,17 @@ export class PlanetaryTerrainDemo {
     this.targetKey = '';
     this.pendingTargetKey = '';
     this.stitchState = null;
+    this.regionalTraversal = null;
     this.balancePrerequisiteIds = new Set();
     this.regionalPlanDirty = true;
     this.lastRegionalPlanAt = -Infinity;
     this.selectionObserverPosition = null;
+    this.selectionPredictedPosition = null;
     this.selectionBaseline = null;
     this.selectionTraversal = null;
     this.selectionElapsed = 0;
+    this.motionSample = null;
+    this.observerVelocity = new THREE.Vector3();
     this.lastSelectionMs = 0;
     this.distance = 1;
     this.yaw = 0;
@@ -571,12 +575,16 @@ export class PlanetaryTerrainDemo {
     this.targetKey = '';
     this.pendingTargetKey = '';
     this.stitchState = null;
+    this.regionalTraversal = null;
     this.balancePrerequisiteIds.clear();
     this.regionalPlanDirty = true;
     this.lastRegionalPlanAt = -Infinity;
     this.selectionObserverPosition = null;
+    this.selectionPredictedPosition = null;
     this.selectionBaseline = null;
     this.selectionTraversal = null;
+    this.motionSample = null;
+    this.observerVelocity.set(0, 0, 0);
     this.selectionElapsed = 1;
   }
 
@@ -652,6 +660,16 @@ export class PlanetaryTerrainDemo {
     this.material.wireframe = Boolean(this.elements.wireframe?.checked);
     this.diagnosticMaterial.wireframe = this.material.wireframe;
     if (!this.surfaceSession) this.updateCamera(delta);
+    if (delta > 0) {
+      const position = this.engine.camera.position;
+      if (this.motionSample) {
+        this.observerVelocity
+          .copy(position)
+          .sub(this.motionSample)
+          .divideScalar(delta);
+      }
+      this.motionSample = position.clone();
+    }
     this.diagnosticStars.points.visible = Boolean(this.elements.stars?.checked);
     this.diagnosticStars.update(
       this.engine.camera,
@@ -706,6 +724,8 @@ export class PlanetaryTerrainDemo {
       (this.elements.baseline?.checked ? 0 : this.heightSampler(direction)) +
       altitudeMetres;
     this.updateCamera(0);
+    this.motionSample = null;
+    this.observerVelocity.set(0, 0, 0);
     this.selectionElapsed = 1;
   }
 
@@ -776,15 +796,28 @@ export class PlanetaryTerrainDemo {
       const baseline = Boolean(this.elements.baseline?.checked);
       const altitude = Math.max(2, cameraPosition.length() - radius);
       const movementThreshold = Math.max(0.5, Math.min(20, altitude * 0.01));
+      const predictedPosition = new THREE.Vector3().fromArray(
+        predictTerrainObserverPosition(
+          cameraPosition.toArray(),
+          this.observerVelocity?.toArray() ?? [0, 0, 0],
+          radius,
+          this.config.predictionLookaheadSeconds,
+          this.config.surfaceDetailDistanceMetres,
+        ),
+      );
       if (
         this.selectionObserverPosition &&
+        this.selectionPredictedPosition &&
         this.selectionBaseline === baseline &&
         this.selectionObserverPosition.distanceToSquared(cameraPosition) <=
+          movementThreshold ** 2 &&
+        this.selectionPredictedPosition.distanceToSquared(predictedPosition) <=
           movementThreshold ** 2
       ) {
         return;
       }
       this.selectionObserverPosition = cameraPosition.clone();
+      this.selectionPredictedPosition = predictedPosition;
       this.selectionBaseline = baseline;
       if (baseline) {
         this.applySelection(this.roots, radius, baseline);
@@ -793,7 +826,7 @@ export class PlanetaryTerrainDemo {
       this.selectionTraversal = selectSphericalQuadtreeIncrementally({
         roots: this.roots,
         bodyRadiusMetres: radius + this.heightSampler(cameraPosition.toArray()),
-        observerPosition: cameraPosition.toArray(),
+        observerPosition: predictedPosition.toArray(),
         fieldOfViewRadians: THREE.MathUtils.degToRad(this.engine.camera.fov),
         viewportHeight: Math.max(1, this.engine.input.canvas.clientHeight),
         pixelError: this.config.screenSpaceErrorPixels,
@@ -922,6 +955,7 @@ export class PlanetaryTerrainDemo {
     if (!this.chunkManager || !this.currentVisibleLeaves.length) return;
     if (this.elements.baseline?.checked) return;
     const candidates = [];
+    let futureBranch = null;
     for (const source of this.currentVisibleLeaves) {
       const descendants = this.targetNodes.filter(
         (node) =>
@@ -934,15 +968,56 @@ export class PlanetaryTerrainDemo {
         (this.balancePrerequisiteIds.has(source.id) ? 1e15 : 1_000_000);
       for (const child of subdivideSphericalNode(source)) {
         const existing = this.chunkManager.get(child.id);
+        const deeper = descendants.filter(
+          (node) =>
+            node.level > child.level && isSphericalDescendant(node, child),
+        );
+        if (
+          deeper.length &&
+          existing &&
+          existing.state !== CHUNK_STATES.UNLOADED &&
+          existing.state !== CHUNK_STATES.FAILED
+        ) {
+          const futurePriority = Math.max(
+            ...deeper.map((node) => node.priority ?? 0),
+          );
+          if (!futureBranch || futurePriority > futureBranch.priority) {
+            futureBranch = { node: child, priority: futurePriority };
+          }
+        }
         if (
           existing &&
           existing.state !== CHUNK_STATES.UNLOADED &&
-          existing.state !== CHUNK_STATES.FAILED &&
-          existing.state !== CHUNK_STATES.QUEUED
+          existing.state !== CHUNK_STATES.FAILED
         ) {
+          if (
+            existing.state === CHUNK_STATES.QUEUED &&
+            existing.priority < priority
+          ) {
+            this.chunkManager.request(child.id, existing.payload, {
+              priority,
+              identity: existing.identity,
+            });
+          }
           continue;
         }
         candidates.push({ node: child, priority });
+      }
+    }
+    if (futureBranch && this.meshes.size + 4 <= this.config.maxActiveChunks) {
+      for (const node of subdivideSphericalNode(futureBranch.node)) {
+        const existing = this.chunkManager.get(node.id);
+        if (
+          existing &&
+          existing.state !== CHUNK_STATES.UNLOADED &&
+          existing.state !== CHUNK_STATES.FAILED
+        ) {
+          continue;
+        }
+        candidates.push({
+          node,
+          priority: 900_000 + futureBranch.priority,
+        });
       }
     }
     candidates.sort((left, right) => right.priority - left.priority);
@@ -1024,15 +1099,31 @@ export class PlanetaryTerrainDemo {
     }
     if (!this.currentVisibleIds.size) return;
     if (!this.stitchState) {
-      if (!this.regionalPlanDirty) return;
-      const now = performance.now();
-      if (now - this.lastRegionalPlanAt < REGIONAL_PLANNING_INTERVAL_MS) return;
-      this.lastRegionalPlanAt = now;
-      this.regionalPlanDirty = false;
-      this.stitchState = this.createRegionalReplacement();
+      if (!this.regionalTraversal) {
+        if (!this.regionalPlanDirty) return;
+        const now = performance.now();
+        if (now - this.lastRegionalPlanAt < REGIONAL_PLANNING_INTERVAL_MS)
+          return;
+        this.lastRegionalPlanAt = now;
+        this.regionalPlanDirty = false;
+        this.regionalTraversal = this.createRegionalReplacement();
+      }
+      const step = this.advanceRegionalPlanning();
+      if (!step.done) return;
+      this.regionalTraversal = null;
+      this.stitchState = step.value;
     }
     const stitchState = this.stitchState;
     if (!stitchState) return;
+    if (
+      stitchState.candidate.some(
+        (node) => !this.chunkManager.get(node.id)?.value,
+      )
+    ) {
+      this.stitchState = null;
+      this.regionalPlanDirty = true;
+      return;
+    }
     const started = performance.now();
     let completed = 0;
     while (
@@ -1104,14 +1195,28 @@ export class PlanetaryTerrainDemo {
     this.stitchState = null;
   }
 
-  createRegionalReplacement() {
+  advanceRegionalPlanning() {
+    const started = performance.now();
+    let step;
+    do {
+      step = this.regionalTraversal.next();
+    } while (
+      !step.done &&
+      performance.now() - started < this.config.selectionTimeBudgetMs
+    );
+    return step;
+  }
+
+  *createRegionalReplacement() {
     const current = this.currentVisibleLeaves;
+    const targetNodes = this.targetNodes;
     if (!current.length) return null;
     const chunks = this.chunkManager.getStats().chunks;
     const byAddress = new Map();
     const descendantAddresses = new Set();
     const maxLevel = this.config.maxSubdivisionDepth;
     for (const chunk of chunks) {
+      yield;
       if (
         chunk.identity !== this.chunkIdentity(chunk.payload, false) ||
         !chunk.value ||
@@ -1159,7 +1264,8 @@ export class PlanetaryTerrainDemo {
     let refinementCandidates = 0;
     let balanceRejected = 0;
     for (const source of current) {
-      const desiredDescendants = this.targetNodes.filter(
+      yield;
+      const desiredDescendants = targetNodes.filter(
         (node) =>
           node.level > source.level && isSphericalDescendant(node, source),
       );
@@ -1187,7 +1293,8 @@ export class PlanetaryTerrainDemo {
         priority: desiredPriority,
       });
     }
-    for (const target of this.targetNodes) {
+    for (const target of targetNodes) {
+      yield;
       const descendants = current.filter(
         (node) =>
           node.level > target.level && isSphericalDescendant(node, target),
@@ -1210,6 +1317,7 @@ export class PlanetaryTerrainDemo {
     while (madeProgress) {
       madeProgress = false;
       for (let index = 0; index < operations.length; index += 1) {
+        yield;
         const operation = operations[index];
         if (
           !operation.removeIds.every((id) =>
@@ -1272,11 +1380,10 @@ export class PlanetaryTerrainDemo {
     }
     this.lastRegionalDiagnostics = {
       currentLeaves: current.length,
-      targetLeaves: this.targetNodes.length,
+      targetLeaves: targetNodes.length,
       refinementCandidates,
       balanceRejected,
       balancedCandidates: replacements.length,
-      currentBalanced: isSphericalCoverBalanced(current),
       firstRejectedSource: operations[0]?.removeIds ?? null,
       firstFailedCandidate,
       firstFailedViolations,
@@ -1525,6 +1632,7 @@ export class PlanetaryTerrainDemo {
     this.currentVisibleLeaves = [];
     this.targetNodes = [];
     this.stitchState = null;
+    this.regionalTraversal = null;
   }
 
   dispose() {
@@ -1814,6 +1922,55 @@ export class PlanetaryTerrainDemo {
   }
 }
 
+/** Predicts a bounded, above-surface observer position for terrain selection. */
+export function predictTerrainObserverPosition(
+  position,
+  velocity,
+  radius,
+  lookaheadSeconds,
+  minimumDistanceMetres,
+) {
+  if (
+    ![position, velocity].every(
+      (vector) =>
+        Array.isArray(vector) &&
+        vector.length === 3 &&
+        vector.every(Number.isFinite),
+    ) ||
+    !Number.isFinite(radius) ||
+    radius <= 0 ||
+    !Number.isFinite(lookaheadSeconds) ||
+    lookaheadSeconds < 0 ||
+    !Number.isFinite(minimumDistanceMetres) ||
+    minimumDistanceMetres <= 0
+  ) {
+    throw new RangeError('Invalid terrain observer prediction.');
+  }
+  const altitude = Math.max(0, Math.hypot(...position) - radius);
+  const displacement = velocity.map(
+    (component) => component * lookaheadSeconds,
+  );
+  const distance = Math.hypot(...displacement);
+  const limit = Math.max(minimumDistanceMetres, altitude * 0.75);
+  const scale = distance > limit ? limit / distance : 1;
+  const predicted = position.map(
+    (component, axis) => component + displacement[axis] * scale,
+  );
+  const predictedRadius = Math.hypot(...predicted);
+  const minimumRadius = radius + Math.min(2, altitude * 0.25);
+  if (predictedRadius < minimumRadius) {
+    const direction =
+      predictedRadius > 0
+        ? predicted
+        : Math.hypot(...position) > 0
+          ? position
+          : [0, 0, 1];
+    const length = Math.hypot(...direction);
+    return direction.map((component) => (component * minimumRadius) / length);
+  }
+  return predicted;
+}
+
 function terrainChunkIdentity(
   descriptor,
   payload,
@@ -1902,6 +2059,8 @@ function validateDemoConfig(config) {
     config.buildTimeBudgetMs <= 0 ||
     !Number.isFinite(config.selectionTimeBudgetMs) ||
     config.selectionTimeBudgetMs <= 0 ||
+    !Number.isFinite(config.predictionLookaheadSeconds) ||
+    config.predictionLookaheadSeconds < 0 ||
     !Number.isFinite(config.memoryBudgetBytes) ||
     config.memoryBudgetBytes <= 0 ||
     !Number.isFinite(config.lodHysteresis) ||
