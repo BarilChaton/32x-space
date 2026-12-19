@@ -73,6 +73,17 @@ export class PlanetaryTerrainColliderManager {
         'A terrain cover and finite body-local observer are required.',
       );
     }
+    if (
+      this.coverageDirection &&
+      surfaceDistanceMetres(
+        observerPosition,
+        this.coverageDirection,
+        this.radiusMetres,
+      ) <=
+        this.regionRadiusMetres * 0.5
+    ) {
+      return true;
+    }
     const direction = observerPosition.clone().normalize();
     const selected = leaves.filter((node) =>
       intersectsRegion(
@@ -258,6 +269,15 @@ export class PlanetaryTerrainColliderManager {
     this.coverageDirection = null;
     this.disposed = true;
   }
+}
+
+function surfaceDistanceMetres(observer, normalizedDirection, radius) {
+  const cosine = THREE.MathUtils.clamp(
+    observer.dot(normalizedDirection) / observer.length(),
+    -1,
+    1,
+  );
+  return Math.acos(cosine) * radius;
 }
 
 function intersectsRegion(node, direction, radius, regionRadius) {

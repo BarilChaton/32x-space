@@ -37,6 +37,21 @@ app.whenReady().then(async () => {
   };
   try {
     await window.loadURL(process.argv[2]);
+    if (process.env.TERRAIN_PERFORMANCE_PROFILE) {
+      const result = await window.webContents.executeJavaScript(
+        `import('/test-support/planetaryRender.js').then(() => window.terrainInspection.runPerformanceBenchmark(${JSON.stringify(
+          {
+            continuousApproachOnly: Boolean(
+              process.env.TERRAIN_CONTINUOUS_APPROACH_ONLY,
+            ),
+            approachProfile: process.env.TERRAIN_APPROACH_PROFILE ?? null,
+          },
+        )}))`,
+      );
+      console.log(`TERRAIN_PERFORMANCE_RESULT=${JSON.stringify(result)}`);
+      app.exit(0);
+      return;
+    }
     const surfaceScreenshot = process.env.TERRAIN_SURFACE_SMOKE_SCREENSHOT;
     if (surfaceScreenshot) {
       await window.webContents.executeJavaScript(

@@ -16,6 +16,7 @@ export class PhysicsSystem {
     this.colliders = new Map();
     this.colliderOwners = new Map();
     this.controllers = new Map();
+    this.lastStepMs = 0;
   }
 
   initialize(world) {
@@ -233,9 +234,15 @@ export class PhysicsSystem {
   }
 
   fixedUpdate(delta) {
-    this.syncColliderPoses();
-    this.physics.timestep = delta;
-    this.physics.step();
+    const started = globalThis.performance?.now?.() ?? Date.now();
+    try {
+      this.syncColliderPoses();
+      this.physics.timestep = delta;
+      this.physics.step();
+    } finally {
+      this.lastStepMs =
+        (globalThis.performance?.now?.() ?? Date.now()) - started;
+    }
   }
 
   /** Synchronizes all colliders from current ECS transforms after an origin shift. */

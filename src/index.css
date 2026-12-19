@@ -579,6 +579,7 @@ button:focus-visible {
 }
 
 .solar-system-panel input[type='text'],
+.solar-system-panel input[type='number'],
 .solar-system-panel select {
   width: 100%;
   min-height: 30px;
@@ -610,6 +611,49 @@ button:focus-visible {
 .solar-system-panel p {
   margin-bottom: 0;
   font-size: 8px;
+}
+
+.planetary-quality-settings {
+  margin: 12px 0;
+  padding: 8px;
+  border: 1px solid rgb(52 113 132 / 45%);
+}
+
+.planetary-quality-settings summary {
+  color: #d3faff;
+  cursor: pointer;
+}
+
+.planetary-performance-panel {
+  position: fixed;
+  z-index: 20;
+  top: 24px;
+  right: 24px;
+  width: min(460px, calc(100vw - 48px));
+  margin: 0;
+  padding: 12px;
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 90%);
+  color: #a4d5dc;
+  font-size: 10px;
+  line-height: 1.65;
+  pointer-events: none;
+}
+
+.planetary-frame-graph {
+  position: fixed;
+  z-index: 20;
+  top: 218px;
+  right: 24px;
+  width: min(460px, calc(100vw - 48px));
+  height: 72px;
+  border: 1px solid #347184;
+  pointer-events: none;
+}
+
+.planetary-performance-panel[hidden],
+.planetary-frame-graph[hidden] {
+  display: none;
 }
 
 .solar-system-checkbox {

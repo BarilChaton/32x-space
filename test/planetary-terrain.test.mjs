@@ -9,9 +9,12 @@ import {
 import { getCubeSphereFaces } from '../src/engine/procedural/cubeSphere.js';
 import {
   createSphericalQuadtree,
+  getSphericalCoverBalanceViolations,
   getSphericalCoarserEdges,
+  isSphericalCoverBalanced,
   measureSphericalNode,
   selectSphericalQuadtree,
+  selectSphericalQuadtreeIncrementally,
   subdivideSphericalNode,
 } from '../src/engine/streaming/sphericalQuadtree.js';
 import {
@@ -40,6 +43,7 @@ import {
 import {
   PlanetaryTerrainDemo,
   DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
+  PLANETARY_TERRAIN_QUALITY_PRESETS,
 } from '../src/demos/planetaryTerrainDemo.js';
 
 const rockyBody = (overrides = {}) => ({
@@ -236,6 +240,65 @@ test('quadtree subdivision and view selection respect depth, budget and hysteres
   );
 });
 
+test('incremental quadtree traversal resumes and matches synchronous selection', () => {
+  const options = {
+    roots: createSphericalQuadtree('planet'),
+    bodyRadiusMetres: 6_371_000,
+    observerPosition: [0, 0, 6_371_100],
+    fieldOfViewRadians: Math.PI / 3,
+    viewportHeight: 720,
+    maxDepth: 12,
+    maxChunks: 80,
+  };
+  const expected = selectSphericalQuadtree(options);
+  const traversal = selectSphericalQuadtreeIncrementally(options);
+  let step = traversal.next();
+  let slices = 0;
+  while (!step.done) {
+    for (let count = 0; count < 3 && !step.done; count += 1) {
+      step = traversal.next();
+    }
+    slices += 1;
+  }
+  assert.ok(slices > 1);
+  assert.deepEqual(step.value, expected);
+});
+
+test('moving an observer does not restart an in-progress quadtree traversal', () => {
+  const position = new THREE.Vector3(0, 0, 6_371_100);
+  const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
+    descriptor: { radiusMetres: 6_371_000 },
+    engine: {
+      camera: { position, fov: 60 },
+      input: { canvas: { clientHeight: 720 } },
+    },
+    elements: {},
+    config: {
+      ...DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
+      selectionTimeBudgetMs: Number.MIN_VALUE,
+      maxQueuedGenerationTasks: 32,
+    },
+    roots: createSphericalQuadtree('planet'),
+    heightSampler: () => 0,
+    currentVisibleIds: new Set(),
+    selectionTraversal: null,
+    selectionObserverPosition: null,
+    applySelection(selected) {
+      this.result = selected;
+    },
+  });
+  demo.updateSelection();
+  const traversal = demo.selectionTraversal;
+  assert.ok(traversal);
+  for (let frame = 0; frame < 1000 && !demo.result; frame += 1) {
+    position.z += 100;
+    demo.updateSelection();
+    if (!demo.result) assert.equal(demo.selectionTraversal, traversal);
+  }
+  assert.ok(demo.result);
+  assert.ok(demo.selectionObserverPosition.distanceTo(position) > 0);
+});
+
 test('quadtree budget retains complete nonoverlapping coverage of all faces', () => {
   const roots = createSphericalQuadtree('planet');
   for (const maxChunks of [6, 12, 32, 80]) {
@@ -264,7 +327,29 @@ test('quadtree budget retains complete nonoverlapping coverage of all faces', ()
         }
       }
     }
+    assert.equal(isSphericalCoverBalanced(leaves), true);
   }
+});
+
+test('regional balance checks inspect replacements while retaining neighbor checks', () => {
+  const roots = createSphericalQuadtree('planet');
+  const root = roots.find((node) => node.face === 'positive-z');
+  const children = subdivideSphericalNode(root);
+  const cover = roots.filter((node) => node !== root).concat(children);
+
+  assert.equal(getSphericalCoverBalanceViolations(cover, children).length, 0);
+
+  const edgeChild = children.find((node) => node.x === 0 && node.y === 0);
+  const grandchildren = subdivideSphericalNode(edgeChild);
+  const unbalancedCover = cover
+    .filter((node) => node !== edgeChild)
+    .concat(grandchildren);
+
+  assert.ok(getSphericalCoverBalanceViolations(unbalancedCover).length > 0);
+  assert.ok(
+    getSphericalCoverBalanceViolations(unbalancedCover, grandchildren).length >
+      0,
+  );
 });
 
 test('budgeted quadtree leaves remain balanced across face boundaries', () => {
@@ -326,77 +411,155 @@ test('budgeted quadtree leaves remain balanced across face boundaries', () => {
   }
 });
 
-test('terrain publication keeps its parent until every replacement is ready', () => {
-  const root = createSphericalQuadtree('planet')[0];
+test('regional terrain publication preserves coverage and ignores unrelated pending regions', () => {
+  const roots = createSphericalQuadtree('planet');
+  const [root, unrelatedRoot] = roots;
   const children = subdivideSphericalNode(root);
-  const states = new Map([
-    [root.id, CHUNK_STATES.ACTIVE],
-    ...children.map(({ id }) => [id, CHUNK_STATES.ACTIVE]),
-  ]);
-  states.set(children[3].id, CHUNK_STATES.GENERATING);
-  const meshes = new Map(
-    [root, ...children].map(({ id }) => {
-      const geometry = new THREE.BufferGeometry();
-      const positions = new Float32Array(27);
-      geometry.setAttribute(
-        'position',
-        new THREE.BufferAttribute(positions, 3),
-      );
-      geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(0), 1));
-      return [
-        id,
-        {
-          resolution: 2,
-          originalPositions: positions.slice(),
-          originalIndices: new Uint32Array(0),
-          localOrigin: [0, 0, 0],
-          mesh: {
-            geometry,
-          },
-        },
-      ];
-    }),
-  );
-  const demo = {
-    roots: [root],
-    targetNodes: children,
-    pendingTargetKey: 'children',
-    currentVisibleIds: new Set([root.id]),
-    meshes,
-    chunkManager: {
-      get: (id) => ({ state: states.get(id) }),
-      getStats: () => ({ chunks: [] }),
+  const unrelatedChildren = subdivideSphericalNode(unrelatedRoot);
+  const makeChunk = (node, state) => {
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(27);
+    const indices = new Uint32Array(24);
+    geometry.setAttribute(
+      'position',
+      new THREE.BufferAttribute(positions.slice(), 3),
+    );
+    geometry.setIndex(new THREE.BufferAttribute(indices.slice(), 1));
+    const value = {
+      id: node.id,
+      resolution: 2,
+      originalPositions: positions,
+      originalIndices: indices,
+      localOrigin: [0, 0, 0],
+      mesh: { geometry },
+    };
+    return {
+      id: node.id,
+      payload: {
+        ...node,
+        radiusMetres: 1,
+        resolution: 2,
+        skirtDepthMetres: 0,
+      },
+      identity: 'valid-geometry',
+      priority: 1,
+      state,
+      value: state === CHUNK_STATES.GENERATING ? null : value,
+    };
+  };
+  const chunks = [
+    ...roots.map((node) => makeChunk(node, CHUNK_STATES.ACTIVE)),
+    ...children.map((node, index) =>
+      makeChunk(
+        node,
+        index === 3 ? CHUNK_STATES.GENERATING : CHUNK_STATES.ACTIVE,
+      ),
+    ),
+    ...unrelatedChildren.map((node) =>
+      makeChunk(node, CHUNK_STATES.GENERATING),
+    ),
+  ];
+  const byId = new Map(chunks.map((chunk) => [chunk.id, chunk]));
+  const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
+    roots,
+    targetNodes: [
+      ...children,
+      ...roots.filter((node) => node.id !== root.id),
+      ...unrelatedChildren,
+    ],
+    pendingTargetKey: 'moving-target',
+    config: {
+      maxStitchesPerFrame: 1,
+      buildTimeBudgetMs: 100,
+      maxSubdivisionDepth: 8,
     },
+    descriptor: { planetId: 'planet' },
+    elements: { baseline: { checked: false } },
+    currentVisibleIds: new Set(roots.map(({ id }) => id)),
+    currentVisibleLeaves: roots.map((node) => ({
+      ...node,
+      planetId: 'planet',
+    })),
+    balancePrerequisiteIds: new Set(),
+    regionalPlanDirty: true,
+    lastRegionalPlanAt: -Infinity,
+    meshes: new Map(
+      chunks
+        .filter((chunk) => chunk.value)
+        .map((chunk) => [chunk.id, chunk.value]),
+    ),
+    chunkManager: {
+      get: (id) => byId.get(id),
+      getStats: () => ({ chunks }),
+      request(id) {
+        return byId.get(id);
+      },
+    },
+    chunkIdentity: () => 'valid-geometry',
     setVisible(ids) {
       this.currentVisibleIds = new Set(ids);
+      this.currentVisibleLeaves = ids.map((id) => ({
+        ...byId.get(id).payload,
+        planetId: 'planet',
+      }));
     },
-  };
+  });
   PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
-  assert.deepEqual([...demo.currentVisibleIds], [root.id]);
-  states.set(children[3].id, CHUNK_STATES.ACTIVE);
+  assert.equal(demo.currentVisibleIds.has(root.id), true);
+  assert.equal(demo.currentVisibleIds.has(children[0].id), false);
+
+  byId.get(children[3].id).state = CHUNK_STATES.ACTIVE;
+  byId.get(children[3].id).value = chunks.find(
+    (chunk) => chunk.id === children[3].id,
+  ).value = makeChunk(children[3], CHUNK_STATES.ACTIVE).value;
+  demo.meshes.set(children[3].id, byId.get(children[3].id).value);
+  demo.regionalPlanDirty = true;
+  demo.lastRegionalPlanAt = -Infinity;
   demo.surfaceSession = {
     active: true,
     prepareRenderCover: () => false,
   };
-  PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
-  assert.deepEqual([...demo.currentVisibleIds], [root.id]);
+  for (let index = 0; index < 20; index += 1)
+    PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
+  assert.equal(demo.currentVisibleIds.has(root.id), true);
   demo.surfaceSession.prepareRenderCover = () => true;
-  PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
-  assert.deepEqual(
-    [...demo.currentVisibleIds],
-    children.map(({ id }) => id),
+  for (
+    let index = 0;
+    index < 20 && demo.currentVisibleIds.has(root.id);
+    index += 1
+  )
+    PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
+  assert.equal(demo.currentVisibleIds.has(root.id), false);
+  assert.ok(children.every(({ id }) => demo.currentVisibleIds.has(id)));
+  assert.ok(
+    unrelatedChildren.every(
+      ({ id }) => byId.get(id).state === CHUNK_STATES.GENERATING,
+    ),
   );
-  demo.targetNodes = [root];
-  demo.pendingTargetKey = 'parent';
-  states.set(root.id, CHUNK_STATES.GENERATING);
-  PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
-  assert.deepEqual(
-    [...demo.currentVisibleIds],
-    children.map(({ id }) => id),
+  assert.equal(isSphericalCoverBalanced(demo.currentVisibleLeaves), true);
+  assert.equal(
+    demo.currentVisibleLeaves.reduce(
+      (area, node) => area + 4 ** -node.level,
+      0,
+    ),
+    6,
   );
-  states.set(root.id, CHUNK_STATES.ACTIVE);
-  PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
-  assert.deepEqual([...demo.currentVisibleIds], [root.id]);
+
+  demo.targetNodes = roots;
+  demo.pendingTargetKey = 'coarse-target';
+  demo.regionalPlanDirty = true;
+  demo.lastRegionalPlanAt = -Infinity;
+  for (
+    let index = 0;
+    index < 20 && !roots.every(({ id }) => demo.currentVisibleIds.has(id));
+    index += 1
+  ) {
+    PlanetaryTerrainDemo.prototype.publishReadyTarget.call(demo);
+  }
+  assert.deepEqual(
+    [...demo.currentVisibleIds].sort(),
+    roots.map(({ id }) => id).sort(),
+  );
 });
 
 test('terrain demo rejects a memory budget too small for a safe handoff', () => {
@@ -411,8 +574,49 @@ test('terrain demo rejects a memory budget too small for a safe handoff', () => 
   );
 });
 
+test('quality presets apply bounded settings and keep collision mesh resolution matched', () => {
+  const workerCounts = [];
+  const selectedBodies = [];
+  const updatedPresets = [];
+  const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
+    config: { ...DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG },
+    surfaceSession: null,
+    descriptor: { planetId: 'test-planet' },
+    engine: {
+      workerPool: {
+        setWorkerCount: (count) => workerCounts.push(count),
+      },
+    },
+    elements: {
+      bodySelect: { value: 'test-body' },
+      collisionResolution: { value: '16' },
+      meshResolution: { value: '16' },
+    },
+    selectBody: (bodyId) => selectedBodies.push(bodyId),
+    updateQualityControls: (preset) => updatedPresets.push(preset),
+  });
+  PlanetaryTerrainDemo.prototype.selectQualityPreset.call(demo, 'Low');
+  assert.equal(
+    demo.config.workerCount,
+    PLANETARY_TERRAIN_QUALITY_PRESETS.Low.workerCount,
+  );
+  assert.equal(demo.config.chunkResolution, demo.config.collisionResolution);
+  assert.equal(
+    demo.config.maxQueuedGenerationTasks,
+    PLANETARY_TERRAIN_QUALITY_PRESETS.Low.maxQueuedGenerationTasks,
+  );
+  assert.ok(
+    demo.config.maxActiveChunks >= demo.config.maxQueuedGenerationTasks * 2,
+  );
+  assert.deepEqual(workerCounts, [1]);
+  assert.deepEqual(selectedBodies, ['test-body']);
+  assert.equal(updatedPresets.at(-1), 'Low');
+});
+
 test('physical surface refinement reaches metre spacing without refining the whole planet', () => {
   const config = DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG;
+  const maxTargetChunks =
+    Math.min(config.maxActiveChunks, config.maxQueuedGenerationTasks) - 6;
   for (const radius of [3_000_000, 6_371_000, 12_000_000]) {
     for (const direction of [
       [0, 0.2, 1],
@@ -430,7 +634,7 @@ test('physical surface refinement reaches metre spacing without refining the who
         fieldOfViewRadians: Math.PI / 3,
         viewportHeight: 720,
         maxDepth: config.maxSubdivisionDepth,
-        maxChunks: config.maxActiveChunks - 6,
+        maxChunks: maxTargetChunks,
         chunkResolution: config.chunkResolution,
         targetVertexSpacingMetres: config.targetVertexSpacingMetres,
         surfaceDetailDistanceMetres: config.surfaceDetailDistanceMetres,
@@ -447,7 +651,7 @@ test('physical surface refinement reaches metre spacing without refining the who
       assert.ok(
         leaves.filter((leaf) => leaf.level >= 18).length < leaves.length / 2,
       );
-      assert.ok(leaves.length <= config.maxActiveChunks - 6);
+      assert.ok(leaves.length <= maxTargetChunks);
       for (const { id: face } of getCubeSphereFaces()) {
         assert.equal(
           leaves

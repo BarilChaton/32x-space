@@ -916,6 +916,26 @@ const togglePlanetaryTerrain = () => {
         stats: document.querySelector('#planetary-terrain-stats'),
         spawn: document.querySelector('#planetary-spawn'),
         orbit: document.querySelector('#planetary-orbit'),
+        qualityPreset: document.querySelector('#planetary-quality-preset'),
+        screenError: document.querySelector('#planetary-screen-error'),
+        buildsPerFrame: document.querySelector('#planetary-builds-per-frame'),
+        buildBudget: document.querySelector('#planetary-build-budget'),
+        workerCount: document.querySelector('#planetary-worker-count'),
+        maxChunks: document.querySelector('#planetary-max-chunks'),
+        meshResolution: document.querySelector('#planetary-mesh-resolution'),
+        detailRadius: document.querySelector('#planetary-detail-radius'),
+        collisionRadius: document.querySelector('#planetary-collision-radius'),
+        collisionResolution: document.querySelector(
+          '#planetary-collision-resolution',
+        ),
+        cacheLimit: document.querySelector('#planetary-cache-limit'),
+        performanceToggle: document.querySelector(
+          '#planetary-performance-toggle',
+        ),
+        performancePanel: document.querySelector(
+          '#planetary-performance-panel',
+        ),
+        performanceGraph: document.querySelector('#planetary-frame-graph'),
       },
       { player },
     );
@@ -1130,6 +1150,5 @@ engine.start({
   update: (delta) => {
     cubeDemo?.update(delta);
     resourceDemo?.update(delta);
-    planetaryTerrainDemo?.update(delta);
   },
 });

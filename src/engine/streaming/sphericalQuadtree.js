@@ -39,7 +39,19 @@ export function subdivideSphericalNode(node) {
  * Selects a budgeted, balanced six-face cover from projected geometric error.
  * Callers retain the current cover until its replacement is ready to publish.
  */
-export function selectSphericalQuadtree({
+export function selectSphericalQuadtree(options) {
+  const selection = selectSphericalQuadtreeIncrementally(options);
+  let step = selection.next();
+  while (!step.done) step = selection.next();
+  return step.value;
+}
+
+/**
+ * Traverses the same balanced cover incrementally. Each iterator step processes
+ * at most one refinement candidate; the final return value is the selected cover.
+ * The observer and configuration belong to this traversal's snapshot.
+ */
+export function* selectSphericalQuadtreeIncrementally({
   roots,
   bodyRadiusMetres,
   observerPosition,
@@ -105,18 +117,31 @@ export function selectSphericalQuadtree({
     targetVertexSpacingMetres,
     surfaceDetailDistanceMetres,
   };
+  const measurements = new Map();
+  const measure = (node) => {
+    let measured = measurements.get(node.id);
+    if (!measured) {
+      measured = measureNode(node, measurementOptions);
+      measurements.set(node.id, measured);
+    }
+    return measured;
+  };
   const visible = new Map(roots.map((node) => [node.id, node]));
-  const queue = roots.map((node) => measureNode(node, measurementOptions));
+  const queue = [];
+  let queueSequence = 0;
+  for (const node of roots) {
+    pushRefinement(queue, {
+      ...measure(node),
+      sequence: queueSequence++,
+    });
+  }
+  const previousSubdividedNodes = collectPreviousSubdivisions(previousLeaves);
   while (queue.length) {
-    queue.sort(
-      (left, right) =>
-        right.refinementPriority - left.refinementPriority ||
-        left.node.level - right.node.level,
-    );
+    yield;
     const { node, projectedError, surfaceRefinement, vertexSpacingMetres } =
-      queue.shift();
+      popRefinement(queue);
     if (!visible.has(node.id)) continue;
-    const wasSubdivided = hasPreviousDescendant(node, previousLeaves);
+    const wasSubdivided = previousSubdividedNodes.has(node.id);
     const splitThreshold =
       pixelError * (wasSubdivided ? 1 - hysteresis : 1 + hysteresis);
     const spacingSatisfied =
@@ -134,14 +159,17 @@ export function selectSphericalQuadtree({
         visible.delete(split.id);
         for (const child of subdivideSphericalNode(split)) {
           visible.set(child.id, child);
-          queue.push(measureNode(child, measurementOptions));
+          pushRefinement(queue, {
+            ...measure(child),
+            sequence: queueSequence++,
+          });
         }
       }
     }
   }
   return [...visible.values()]
     .map((node) => {
-      const measured = measureNode(node, measurementOptions);
+      const measured = measure(node);
       const spacingSatisfied =
         targetVertexSpacingMetres !== null &&
         measured.vertexSpacingMetres <= targetVertexSpacingMetres;
@@ -150,7 +178,7 @@ export function selectSphericalQuadtree({
         (measured.surfaceRefinement ||
           measured.projectedError >
             pixelError *
-              (hasPreviousDescendant(node, previousLeaves)
+              (previousSubdividedNodes.has(node.id)
                 ? 1 - hysteresis
                 : 1 + hysteresis));
       return {
@@ -186,6 +214,90 @@ export function getSphericalCoarserEdges(leaves) {
     if (edges.length) result.set(node.id, edges);
   }
   return result;
+}
+
+/** Returns whether every sampled edge neighbor is at most one LOD away. */
+export function isSphericalCoverBalanced(leaves) {
+  return getSphericalCoverBalanceViolations(leaves).length === 0;
+}
+
+/** Returns missing or over-separated neighbors along sampled leaf edges. */
+export function getSphericalCoverBalanceViolations(
+  leaves,
+  checkedLeaves = leaves,
+) {
+  if (
+    !Array.isArray(leaves) ||
+    leaves.length === 0 ||
+    !Array.isArray(checkedLeaves)
+  ) {
+    return [{ nodeId: null, neighborId: null }];
+  }
+  const lookup = new Map(leaves.map((node) => [node.id, node]));
+  const maxLevel = Math.max(...leaves.map((node) => node.level));
+  const violations = [];
+  for (const node of checkedLeaves) {
+    const divisions = 2 ** node.level;
+    const size = 2 / divisions;
+    const basis = getCubeSphereFaces().find(({ id }) => id === node.face);
+    for (const edge of EDGES) {
+      for (const fraction of [0.25, 0.5, 0.75]) {
+        let u = -1 + (node.x + fraction) * size;
+        let v = -1 + (node.y + fraction) * size;
+        if (edge === 'left' || edge === 'right') {
+          u = -1 + (node.x + (edge === 'right' ? 1 : 0)) * size;
+          u += (edge === 'right' ? 1 : -1) * size * 0.00001;
+        } else {
+          v = -1 + (node.y + (edge === 'top' ? 1 : 0)) * size;
+          v += (edge === 'top' ? 1 : -1) * size * 0.00001;
+        }
+        const direction = basis.normal.map(
+          (component, axis) =>
+            component + basis.u[axis] * u + basis.v[axis] * v,
+        );
+        const coordinates = directionToCubeSphere(direction);
+        const findNeighborAtLevel = (level) => {
+          const count = 2 ** level;
+          const x = Math.min(
+            count - 1,
+            Math.max(0, Math.floor(((coordinates.u + 1) * count) / 2)),
+          );
+          const y = Math.min(
+            count - 1,
+            Math.max(0, Math.floor(((coordinates.v + 1) * count) / 2)),
+          );
+          const id = createTerrainChunkId(
+            node.planetId,
+            coordinates.face,
+            level,
+            x,
+            y,
+          );
+          return lookup.get(id);
+        };
+        let neighbor = findNeighborAtLevel(node.level);
+        for (
+          let level = node.level + 1;
+          !neighbor && level <= maxLevel;
+          level += 1
+        ) {
+          neighbor = findNeighborAtLevel(level);
+        }
+        for (let level = node.level - 1; !neighbor && level >= 0; level -= 1) {
+          neighbor = findNeighborAtLevel(level);
+        }
+        if (!neighbor) {
+          violations.push({ nodeId: node.id, neighborId: null });
+        } else if (Math.abs(node.level - neighbor.level) > 1) {
+          violations.push({
+            nodeId: node.id,
+            neighborId: neighbor.id,
+          });
+        }
+      }
+    }
+  }
+  return violations;
 }
 
 function collectBalancingSplits(node, leaves, splits) {
@@ -377,25 +489,72 @@ export function measureSphericalNode(
   };
 }
 
-function hasPreviousDescendant(node, previousLeaves) {
+function collectPreviousSubdivisions(previousLeaves) {
+  const ancestors = new Set();
   for (const id of previousLeaves) {
-    if (id === node.id) continue;
     const parts = id.split('/');
-    const level = Number(parts.at(-3));
-    const x = Number(parts.at(-2));
-    const y = Number(parts.at(-1));
+    const face = parts.at(-4);
+    const leafLevel = Number(parts.at(-3));
+    let x = Number(parts.at(-2));
+    let y = Number(parts.at(-1));
     if (
-      parts.at(-4) === node.face &&
-      Number.isInteger(level) &&
-      level > node.level &&
-      Number.isInteger(x) &&
-      Number.isInteger(y)
+      typeof face !== 'string' ||
+      !Number.isInteger(leafLevel) ||
+      leafLevel < 1 ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y)
     ) {
-      const shift = level - node.level;
-      if (x >> shift === node.x && y >> shift === node.y) return true;
+      continue;
+    }
+    for (let level = leafLevel - 1; level >= 0; level -= 1) {
+      x = Math.floor(x / 2);
+      y = Math.floor(y / 2);
+      ancestors.add([...parts.slice(0, -4), face, level, x, y].join('/'));
     }
   }
-  return false;
+  return ancestors;
+}
+
+function compareRefinement(left, right) {
+  return (
+    right.refinementPriority - left.refinementPriority ||
+    left.node.level - right.node.level ||
+    left.sequence - right.sequence
+  );
+}
+
+function pushRefinement(queue, value) {
+  let index = queue.length;
+  queue.push(value);
+  while (index > 0) {
+    const parent = Math.floor((index - 1) / 2);
+    if (compareRefinement(queue[parent], value) <= 0) break;
+    queue[index] = queue[parent];
+    index = parent;
+  }
+  queue[index] = value;
+}
+
+function popRefinement(queue) {
+  const first = queue[0];
+  const last = queue.pop();
+  if (queue.length) {
+    let index = 0;
+    while (true) {
+      const left = index * 2 + 1;
+      const right = left + 1;
+      if (left >= queue.length) break;
+      const child =
+        right < queue.length && compareRefinement(queue[right], queue[left]) < 0
+          ? right
+          : left;
+      if (compareRefinement(last, queue[child]) <= 0) break;
+      queue[index] = queue[child];
+      index = child;
+    }
+    queue[index] = last;
+  }
+  return first;
 }
 
 function makeChild(parent, level, x, y) {

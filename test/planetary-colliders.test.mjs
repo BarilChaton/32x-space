@@ -122,6 +122,34 @@ test('colliders reuse terrain vertices and raycast the generated surface; dispos
   f.world.dispose();
 });
 
+test('collider coverage retains support across nearby visual LOD changes', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId);
+  const f = await fixture(leaves);
+  let sourceReads = 0;
+  const getChunk = (id) => {
+    sourceReads += 1;
+    return f.sources.get(id);
+  };
+  assert.equal(f.manager.update(leaves, f.observer, getChunk), true);
+  const originalEntities = [...f.manager.active.values()].map(
+    (value) => value.entity,
+  );
+  const readsAfterPublish = sourceReads;
+  const nearbyObserver = f.observer.clone().add(new THREE.Vector3(0, 0.1, 0));
+  const visualRefinement = leaves.flatMap(subdivideSphericalNode);
+  assert.equal(
+    f.manager.update(visualRefinement, nearbyObserver, () => null),
+    true,
+  );
+  assert.equal(sourceReads, readsAfterPublish);
+  assert.deepEqual(
+    [...f.manager.active.values()].map((value) => value.entity),
+    originalEntities,
+  );
+  assert.equal(f.manager.covers(nearbyObserver), true);
+  close(f);
+});
+
 test('LOD handoff waits for every replacement and releases old colliders', async () => {
   const roots = createSphericalQuadtree(descriptor.planetId);
   const f = await fixture(roots);
@@ -129,8 +157,9 @@ test('LOD handoff waits for every replacement and releases old colliders', async
   step(f);
   const previous = [...f.manager.active.values()].map((value) => value.entity);
   const fine = roots.flatMap(subdivideSphericalNode);
+  const movedObserver = f.observer.clone().add(new THREE.Vector3(60, 0, 0));
   assert.equal(
-    f.manager.update(fine, f.observer, () => null),
+    f.manager.update(fine, movedObserver, () => null),
     false,
   );
   assert.deepEqual(
@@ -140,7 +169,7 @@ test('LOD handoff waits for every replacement and releases old colliders', async
   assert.ok(probe(f, new THREE.Vector3(0, 0, 1)));
   for (const node of fine) f.sources.set(node.id, await mesh(node));
   assert.equal(
-    f.manager.update(fine, f.observer, (id) => f.sources.get(id), {
+    f.manager.update(fine, movedObserver, (id) => f.sources.get(id), {
       canReplace: () => false,
     }),
     false,
@@ -155,7 +184,7 @@ test('LOD handoff waits for every replacement and releases old colliders', async
     throw new Error('injected collider failure');
   };
   assert.throws(
-    () => f.manager.update(fine, f.observer, (id) => f.sources.get(id)),
+    () => f.manager.update(fine, movedObserver, (id) => f.sources.get(id)),
     /injected collider failure/,
   );
   assert.deepEqual(
@@ -165,7 +194,7 @@ test('LOD handoff waits for every replacement and releases old colliders', async
   assert.equal(f.physics.colliders.size, previous.length);
   f.physics.createTrimesh = create;
   assert.equal(
-    f.manager.update(fine, f.observer, (id) => f.sources.get(id)),
+    f.manager.update(fine, movedObserver, (id) => f.sources.get(id)),
     true,
   );
   assert.ok(previous.every((entity) => !f.world.entities.has(entity)));

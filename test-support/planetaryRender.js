@@ -3,6 +3,8 @@ import { Engine } from '../src/engine/core/engine.js';
 import { PlanetaryTerrainDemo } from '../src/demos/planetaryTerrainDemo.js';
 import { TransformComponent } from '../src/engine/ecs/components.js';
 import { ReferenceFrameComponent } from '../src/engine/coordinates/referenceFrameSystem.js';
+import { runPlanetaryPerformanceBenchmark } from './planetaryPerformance.js';
+import { samplePlanetarySurface } from '../src/game/planets/planetaryTerrain.js';
 import {
   ControlTargetComponent,
   PlayerControllerComponent,
@@ -33,7 +35,7 @@ engine.world.addComponent(player, new TransformComponent());
 engine.world.addComponent(player, new PlayerControllerComponent('unused'));
 engine.world.addComponent(player, new ControlTargetComponent());
 const demo = new PlanetaryTerrainDemo(engine, elements, { player });
-engine.start({ update: (delta) => demo.update(delta) });
+engine.start();
 
 async function settle(altitudeMetres) {
   demo.setObservationAltitudeMetres(altitudeMetres);
@@ -47,9 +49,19 @@ async function settle(altitudeMetres) {
       .getStats()
       .chunks.find((chunk) => chunk.error);
     if (failed) throw failed.error;
+    const altitude = Math.max(
+      2,
+      engine.camera.position.length() - demo.descriptor.radiusMetres,
+    );
+    const movementThreshold = Math.max(0.5, Math.min(20, altitude * 0.01));
     if (
       demo.targetKey &&
       demo.targetKey === demo.pendingTargetKey &&
+      !demo.selectionTraversal &&
+      demo.selectionObserverPosition?.distanceToSquared(
+        engine.camera.position,
+      ) <=
+        movementThreshold ** 2 &&
       engine.workerPool.getStats().activeTasks === 0 &&
       engine.workerPool.getStats().queuedTasks === 0
     ) {
@@ -63,6 +75,99 @@ async function settle(altitudeMetres) {
     }
   }
   throw new Error(`Terrain did not settle at ${altitudeMetres} m.`);
+}
+
+async function settleNearest(altitudeMetres, timeoutMs = 90_000) {
+  demo.setObservationAltitudeMetres(altitudeMetres);
+  demo.update(0);
+  const deadline = performance.now() + timeoutMs;
+  let stableSince = null;
+  while (performance.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    demo.update(0);
+    const sample = samplePlanetarySurface(
+      demo.descriptor,
+      engine.camera.position.toArray(),
+    );
+    const containsObserver = (node) => {
+      const count = 2 ** node.level;
+      return (
+        node.face === sample.surfaceCoordinates.face &&
+        node.x ===
+          Math.min(
+            count - 1,
+            Math.floor(((sample.surfaceCoordinates.u + 1) * count) / 2),
+          ) &&
+        node.y ===
+          Math.min(
+            count - 1,
+            Math.floor(((sample.surfaceCoordinates.v + 1) * count) / 2),
+          )
+      );
+    };
+    const requested = demo.targetNodes.find(containsObserver);
+    const active = demo.currentVisibleLeaves.find(containsObserver);
+    const chunk = active ? demo.chunkManager.get(active.id) : null;
+    if (
+      !demo.selectionTraversal &&
+      demo.targetKey === demo.pendingTargetKey &&
+      requested &&
+      active &&
+      chunk?.state === 'active' &&
+      active.level >= requested.level &&
+      !demo.stitchState
+    ) {
+      stableSince ??= performance.now();
+      if (performance.now() - stableSince >= 600) {
+        demo.updateStats();
+        return demo.getDiagnostics();
+      }
+    } else {
+      stableSince = null;
+    }
+    const failed = demo.chunkManager
+      .getStats()
+      .chunks.find((candidate) => candidate.error);
+    if (failed) throw failed.error;
+  }
+  const diagnostics = demo.getDiagnostics();
+  const observer = samplePlanetarySurface(
+    demo.descriptor,
+    engine.camera.position.toArray(),
+  );
+  const requested = demo.targetNodes.find((node) => {
+    const count = 2 ** node.level;
+    return (
+      node.face === observer.surfaceCoordinates.face &&
+      node.x ===
+        Math.min(
+          count - 1,
+          Math.floor(((observer.surfaceCoordinates.u + 1) * count) / 2),
+        ) &&
+      node.y ===
+        Math.min(
+          count - 1,
+          Math.floor(((observer.surfaceCoordinates.v + 1) * count) / 2),
+        )
+    );
+  });
+  const workerStats = engine.workerPool.getStats();
+  throw new Error(
+    `Nearest terrain did not settle at ${altitudeMetres} m: ${JSON.stringify({
+      activeLod: diagnostics.nearestDepth,
+      requestedLod: diagnostics.requestedDepth,
+      requestedChunk: requested
+        ? {
+            id: requested.id,
+            state: demo.chunkManager.get(requested.id)?.state,
+          }
+        : null,
+      pendingRefinementTasks: diagnostics.pendingRefinementTasks,
+      publicationDependencies: diagnostics.publicationDependencies,
+      workerStats,
+      regionalPublication: demo.lastRegionalDiagnostics,
+    })}`,
+  );
 }
 
 function renderPixels(size = 256) {
@@ -313,6 +418,19 @@ window.terrainInspection = {
   demo,
   elements,
   settle,
+  settleNearest,
   checkOcclusion,
   renderPixels,
+  runPerformanceBenchmark: ({
+    continuousApproachOnly = false,
+    approachProfile = null,
+  } = {}) =>
+    runPlanetaryPerformanceBenchmark({
+      engine,
+      demo,
+      settle,
+      settleNearest,
+      continuousApproachOnly,
+      approachProfile,
+    }),
 };

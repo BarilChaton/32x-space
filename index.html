@@ -189,6 +189,105 @@
           <select id="planetary-terrain-system"></select>
           <label for="planetary-terrain-body">INSPECT SOLID BODY</label>
           <select id="planetary-terrain-body"></select>
+          <label for="planetary-quality-preset">PLANETARY QUALITY</label>
+          <select id="planetary-quality-preset">
+            <option>Low</option>
+            <option>Medium</option>
+            <option selected>High</option>
+            <option>Ultra</option>
+            <option>Custom</option>
+          </select>
+          <details class="planetary-quality-settings">
+            <summary>QUALITY SETTINGS</summary>
+            <label for="planetary-screen-error">SCREEN-SPACE ERROR (PX)</label>
+            <input
+              id="planetary-screen-error"
+              type="number"
+              min="0.5"
+              max="8"
+              step="0.5"
+            />
+            <label for="planetary-builds-per-frame">MESH BUILDS / FRAME</label>
+            <input
+              id="planetary-builds-per-frame"
+              type="number"
+              min="1"
+              max="8"
+              step="1"
+            />
+            <label for="planetary-build-budget">MESH BUILD BUDGET (MS)</label>
+            <input
+              id="planetary-build-budget"
+              type="number"
+              min="0.5"
+              max="8"
+              step="0.5"
+            />
+            <label for="planetary-worker-count">WORKER CONCURRENCY</label>
+            <input
+              id="planetary-worker-count"
+              type="number"
+              min="1"
+              max="4"
+              step="1"
+            />
+            <label for="planetary-max-chunks">MAXIMUM ACTIVE CHUNKS</label>
+            <input
+              id="planetary-max-chunks"
+              type="number"
+              min="24"
+              max="1292"
+              step="4"
+            />
+            <label for="planetary-mesh-resolution"
+              >TERRAIN MESH RESOLUTION</label
+            >
+            <select id="planetary-mesh-resolution">
+              <option value="8">8</option>
+              <option value="12">12</option>
+              <option value="16">16</option>
+              <option value="24">24</option>
+            </select>
+            <label for="planetary-detail-radius"
+              >NEAR-SURFACE DETAIL RADIUS (M)</label
+            >
+            <input
+              id="planetary-detail-radius"
+              type="number"
+              min="16"
+              max="512"
+              step="16"
+            />
+            <label for="planetary-collision-radius"
+              >COLLISION COVERAGE RADIUS (M)</label
+            >
+            <input
+              id="planetary-collision-radius"
+              type="number"
+              min="100"
+              max="1000"
+              step="25"
+            />
+            <label for="planetary-collision-resolution"
+              >COLLISION MESH RESOLUTION</label
+            >
+            <select id="planetary-collision-resolution">
+              <option value="8">8</option>
+              <option value="12">12</option>
+              <option value="16">16</option>
+              <option value="24">24</option>
+            </select>
+            <label for="planetary-cache-limit"
+              >TERRAIN RESOURCE CACHE (MB)</label
+            >
+            <input
+              id="planetary-cache-limit"
+              type="number"
+              min="16"
+              max="256"
+              step="16"
+            />
+          </details>
           <button id="planetary-spawn" type="button">SPAWN ON SURFACE</button>
           <button id="planetary-orbit" type="button" disabled>
             RETURN TO ORBIT
@@ -230,6 +329,22 @@
             ><input id="planetary-horizon" type="checkbox" checked /> HORIZON
             CULLING</label
           >
+          <label class="solar-system-checkbox"
+            ><input id="planetary-performance-toggle" type="checkbox" />
+            PERFORMANCE OVERLAY</label
+          >
+          <pre
+            id="planetary-performance-panel"
+            class="planetary-performance-panel"
+            hidden
+          ></pre>
+          <canvas
+            id="planetary-frame-graph"
+            class="planetary-frame-graph"
+            width="300"
+            height="72"
+            hidden
+          ></canvas>
           <pre id="planetary-terrain-stats" aria-live="polite"></pre>
           <p>
             CLICK VIEW TO CAPTURE MOUSE / W,S APPROACH OR RETREAT / ARROWS OR

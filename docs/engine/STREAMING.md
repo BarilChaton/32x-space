@@ -73,6 +73,13 @@ as a chunk's persistent coordinate. Segmented positions support `toJSON()` /
 Observers with a `.clone()` method are snapshotted automatically; adapters can
 provide `cloneObserver` when they need a custom immutable snapshot.
 
+`selectSphericalQuadtreeIncrementally(options)` returns an iterator for
+budgeted spherical-cover selection. Advance it with `next()` until `done` is
+true; the final `value` is the same balanced leaf cover returned by
+`selectSphericalQuadtree(options)`. Each yield bounds traversal to one
+candidate, not a fixed amount of time. Keep the options and observer snapshot
+unchanged until the traversal completes.
+
 ## Levels of detail and resource ownership
 
 `LODManager({ thresholds, hysteresis, maxTransitionsPerFrame, release, onError })`

@@ -1,10 +1,7 @@
 /** Schedules plain-data generation tasks across reusable module workers. */
 export class WorkerPool {
   constructor({
-    workerCount = Math.max(
-      1,
-      (globalThis.navigator?.hardwareConcurrency ?? 2) - 1,
-    ),
+    workerCount = defaultWorkerCount(),
     workerFactory = createGenerationWorker,
   } = {}) {
     if (!Number.isInteger(workerCount) || workerCount < 1) {
@@ -19,6 +16,8 @@ export class WorkerPool {
     this.queue = [];
     this.tasks = new Map();
     this.sequence = 0;
+    this.completedTasks = 0;
+    this.cancelledTasks = 0;
     this.isDisposed = false;
   }
 
@@ -96,6 +95,17 @@ export class WorkerPool {
     return true;
   }
 
+  /** Changes concurrency; excess running workers drain before being retired. */
+  setWorkerCount(workerCount) {
+    this.assertActive();
+    if (!Number.isInteger(workerCount) || workerCount < 1) {
+      throw new RangeError('Worker count must be a positive integer.');
+    }
+    this.workerCount = workerCount;
+    this.trimIdleWorkers();
+    this.dispatch();
+  }
+
   cancel(id, reason = createAbortError()) {
     const task = this.tasks.get(id);
     if (!task || task.settled) return false;
@@ -109,6 +119,7 @@ export class WorkerPool {
       const index = this.queue.indexOf(task);
       if (index >= 0) this.queue.splice(index, 1);
     }
+    this.cancelledTasks += 1;
     this.settle(task, false, reason);
     this.dispatch();
     return true;
@@ -116,7 +127,14 @@ export class WorkerPool {
 
   dispatch() {
     if (this.isDisposed) return;
+    this.trimIdleWorkers();
     while (this.queue.length) {
+      if (
+        this.slots.filter((candidate) => candidate.task).length >=
+        this.workerCount
+      ) {
+        return;
+      }
       let slot = this.slots.find((candidate) => !candidate.task);
       if (!slot) {
         if (this.slots.length >= this.workerCount) return;
@@ -148,6 +166,19 @@ export class WorkerPool {
     }
   }
 
+  trimIdleWorkers() {
+    while (this.slots.length > this.workerCount) {
+      let index = this.slots.length - 1;
+      while (index >= 0 && this.slots[index].task) index -= 1;
+      if (index < 0) return;
+      this.slots[index].worker?.terminate();
+      this.slots.splice(index, 1);
+      this.slots.forEach((slot, slotIndex) => {
+        slot.index = slotIndex;
+      });
+    }
+  }
+
   attachWorker(slot) {
     const worker = this.workerFactory(slot.index);
     if (!worker || typeof worker.postMessage !== 'function') {
@@ -173,6 +204,7 @@ export class WorkerPool {
       if (message.kind === 'result') {
         slot.task = null;
         task.slot = null;
+        this.completedTasks += 1;
         this.settle(task, true, message.result);
         this.dispatch();
       } else if (message.kind === 'error') {
@@ -232,6 +264,8 @@ export class WorkerPool {
       activeTasks: this.slots.filter((slot) => slot.task).length,
       activeWorkers: this.slots.filter((slot) => slot.worker).length,
       workerCount: this.workerCount,
+      completedTasks: this.completedTasks,
+      cancelledTasks: this.cancelledTasks,
     };
   }
 
@@ -272,6 +306,11 @@ function createAbortError(message = 'The operation was aborted.') {
 
 function abortReason(signal) {
   return signal?.reason ?? createAbortError();
+}
+
+function defaultWorkerCount() {
+  const logicalCores = globalThis.navigator?.hardwareConcurrency ?? 2;
+  return Math.max(1, Math.min(4, logicalCores - 2));
 }
 
 function deserializeError(error) {

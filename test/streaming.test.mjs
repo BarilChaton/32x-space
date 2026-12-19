@@ -142,6 +142,8 @@ test('worker pool schedules by stable priority and transfers typed-array buffers
     activeTasks: 1,
     activeWorkers: 1,
     workerCount: 1,
+    completedTasks: 0,
+    cancelledTasks: 0,
   });
   workers[0].emit('message', {
     kind: 'progress',
@@ -170,6 +172,60 @@ test('worker pool schedules by stable priority and transfers typed-array buffers
   });
   assert.equal(await lowPriority.promise, 'last');
   pool.dispose();
+});
+
+test('worker pool reserves CPU capacity by default and can lower concurrency safely', async () => {
+  const workers = [];
+  const pool = new WorkerPool({
+    workerFactory: () => {
+      const worker = new FakeWorker();
+      workers.push(worker);
+      return worker;
+    },
+  });
+  const logicalCores = globalThis.navigator?.hardwareConcurrency ?? 2;
+  assert.ok(pool.workerCount <= 4);
+  assert.ok(pool.workerCount <= Math.max(1, logicalCores - 2));
+  pool.dispose();
+
+  const adjustable = new WorkerPool({
+    workerCount: 2,
+    workerFactory: () => {
+      const worker = new FakeWorker();
+      workers.push(worker);
+      return worker;
+    },
+  });
+  const first = adjustable.submit('test.echo', { order: 1 });
+  const second = adjustable.submit('test.echo', { order: 2 });
+  const queued = adjustable.submit('test.echo', { order: 3 });
+  adjustable.setWorkerCount(1);
+  assert.equal(adjustable.getStats().activeTasks, 2);
+  workers[0].emit('message', {
+    kind: 'result',
+    taskId: first.id,
+    result: 1,
+  });
+  assert.equal(adjustable.getStats().activeTasks, 1);
+  assert.equal(adjustable.getStats().queuedTasks, 1);
+  workers[1].emit('message', {
+    kind: 'result',
+    taskId: second.id,
+    result: 2,
+  });
+  assert.equal(adjustable.getStats().activeTasks, 1);
+  assert.equal(adjustable.getStats().workerCount, 1);
+  assert.equal(workers[1].messages.at(-1).message.taskId, queued.id);
+  workers[1].emit('message', {
+    kind: 'result',
+    taskId: queued.id,
+    result: 3,
+  });
+  assert.deepEqual(
+    await Promise.all([first.promise, second.promise, queued.promise]),
+    [1, 2, 3],
+  );
+  adjustable.dispose();
 });
 
 test('worker pool cancels queued and running tasks and reports worker errors', async () => {
@@ -353,6 +409,79 @@ test('chunk manager rejects stale results after unload and cleans generated leas
   assert.equal(next.state, CHUNK_STATES.ACTIVE);
   manager.dispose();
   assert.equal(released, 2);
+});
+
+test('chunk generation and completed geometry survive target-plan changes in cache', async () => {
+  const pool = fakeGenerationPool();
+  let built = 0;
+  const manager = new ChunkManager({
+    workerPool: pool,
+    generateTaskType: 'unused',
+    maxCachedChunks: 4,
+    buildChunk: () => {
+      built += 1;
+      return { cached: true };
+    },
+  });
+  const original = manager.request(
+    'planet/face/4/2/3',
+    { resolution: 16 },
+    {
+      priority: 1,
+      identity: 'seed-7:v2:face/4/2/3:resolution-16',
+    },
+  );
+  manager.retain(original.id);
+  assert.equal(pool.tasks[0].cancelled, false);
+  assert.equal(manager.getStats().cancelledGenerationTasks, 0);
+
+  pool.tasks[0].resolve({ generated: true });
+  await flushPromises();
+  manager.processFrame();
+  assert.equal(original.state, CHUNK_STATES.READY);
+  assert.equal(manager.getStats().cachedChunks, 1);
+  assert.equal(built, 1);
+
+  const reused = manager.request(
+    original.id,
+    { resolution: 16 },
+    {
+      priority: 100,
+      identity: 'seed-7:v2:face/4/2/3:resolution-16',
+    },
+  );
+  assert.equal(reused, original);
+  assert.equal(reused.state, CHUNK_STATES.ACTIVE);
+  assert.equal(pool.tasks.length, 1);
+  assert.equal(built, 1);
+  manager.dispose();
+});
+
+test('chunk identity changes cancel only generation made obsolete by its inputs', () => {
+  const pool = fakeGenerationPool();
+  const manager = new ChunkManager({
+    workerPool: pool,
+    generateTaskType: 'unused',
+  });
+  const first = manager.request(
+    'stable-address',
+    { resolution: 8 },
+    {
+      identity: 'seed-a:generator-2:resolution-8',
+    },
+  );
+  const replacement = manager.request(
+    'stable-address',
+    { resolution: 16 },
+    {
+      identity: 'seed-a:generator-2:resolution-16',
+    },
+  );
+  assert.notEqual(replacement, first);
+  assert.equal(pool.tasks[0].cancelled, true);
+  assert.equal(pool.tasks[1].cancelled, false);
+  assert.equal(manager.getStats().cancelledGenerationTasks, 1);
+  manager.dispose();
 });
 
 test('chunk memory budgets defer construction until earlier chunks unload', async () => {

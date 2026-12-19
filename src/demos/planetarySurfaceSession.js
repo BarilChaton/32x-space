@@ -82,6 +82,7 @@ export class PlanetarySurfaceSession {
       planetEntity: this.planet,
       radiusMetres: descriptor.radiusMetres,
       regionRadiusMetres: this.demo.config.collisionRegionRadiusMetres,
+      collisionResolution: this.demo.config.collisionResolution,
     });
     const character = new CharacterComponent();
     const spawner = new PlanetarySurfaceSpawner({
@@ -172,19 +173,15 @@ export class PlanetarySurfaceSession {
         .chunks.find((chunk) => chunk.error);
       if (failed) throw failed.error;
       if (performance.now() > deadline)
-        throw new Error('Surface terrain preparation timed out.');
+        throw new Error(
+          `Surface terrain preparation timed out at LOD ${diagnostics.nearestDepth ?? '--'} (requested ${diagnostics.requestedDepth ?? '--'}, spacing ${diagnostics.actualVertexSpacingMetres ?? '--'} m, ${diagnostics.publicationDependencies} local dependencies, ${diagnostics.pendingRefinementTasks} pending target tasks; intermediates ${this.demo.lastIntermediateRequests ?? 0}, regional ${JSON.stringify(this.demo.lastRegionalDiagnostics ?? {})}).`,
+        );
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
   }
 
   publishCover(observer, canReplace = null, targetLeaves = null) {
-    const leaves =
-      targetLeaves ??
-      [...this.demo.currentVisibleIds].map((id) => ({
-        ...this.demo.chunkManager.get(id).payload,
-        id,
-        planetId: this.demo.descriptor.planetId,
-      }));
+    const leaves = targetLeaves ?? this.demo.currentVisibleLeaves;
     return this.manager.update(
       leaves,
       observer,
@@ -206,11 +203,15 @@ export class PlanetarySurfaceSession {
   }
 
   updateCoverage() {
-    if (!this.active || this.demo.targetKey !== this.demo.pendingTargetKey)
-      return;
+    if (!this.active) return;
     const frame = this.world.getComponent(this.player, ReferenceFrameComponent);
-    this.coverageWaiting = !this.publishCover(frame.position, (replacement) =>
-      this.isReplacementSafe(replacement),
+    const prediction = this.character.velocity
+      .clone()
+      .multiplyScalar(0.5)
+      .clampLength(0, this.manager.regionRadiusMetres * 0.25);
+    this.coverageWaiting = !this.publishCover(
+      frame.position.clone().add(prediction),
+      (replacement) => this.isReplacementSafe(replacement),
     );
   }
 
