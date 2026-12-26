@@ -1,5 +1,14 @@
 import { GamepadManager } from './gamepadManager.js';
 
+/** Returns whether a DOM event originated from an interactive UI control. */
+export function isUiControl(target) {
+  return Boolean(
+    target?.closest?.(
+      'button, input, textarea, select, summary, a[href], [tabindex]:not([tabindex="-1"]), [contenteditable]:not([contenteditable="false"])',
+    ),
+  );
+}
+
 /** Tracks raw input and configurable actions for fixed-step simulation. */
 export class InputManager {
   constructor(
@@ -26,12 +35,7 @@ export class InputManager {
     this.hasMousePosition = false;
 
     this.handleKeyDown = (event) => {
-      if (
-        event.target?.matches?.(
-          'input, textarea, select, [contenteditable="true"]',
-        )
-      )
-        return;
+      if (isUiControl(event.target)) return;
       if (!this.keysDown.has(event.code)) {
         this.keysPressed.add(event.code);
         this.activeDevice = 'keyboard/mouse';
@@ -86,12 +90,21 @@ export class InputManager {
     this.handleWheel = (event) => {
       this.wheelDelta += event.deltaY;
     };
+    this.handleFocusIn = (event) => {
+      if (isUiControl(event.target)) this.handleBlur();
+    };
+    this.handlePointerLeave = () => {
+      if (document.pointerLockElement !== this.canvas)
+        this.hasMousePosition = false;
+    };
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
+    window.addEventListener('focusin', this.handleFocusIn);
     window.addEventListener('pointerup', this.handlePointerUp);
     canvas.addEventListener('pointermove', this.handlePointerMove);
+    canvas.addEventListener('pointerleave', this.handlePointerLeave);
     canvas.addEventListener('pointerdown', this.handlePointerDown);
     canvas.addEventListener('wheel', this.handleWheel, { passive: true });
   }
@@ -282,8 +295,10 @@ export class InputManager {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);
+    window.removeEventListener('focusin', this.handleFocusIn);
     window.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
+    this.canvas.removeEventListener('pointerleave', this.handlePointerLeave);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('wheel', this.handleWheel);
     this.handleBlur();

@@ -226,43 +226,13 @@ export class PlanetarySurfaceSession {
   }
 
   isReplacementSafe(replacement) {
-    const transform = this.world.getComponent(this.player, TransformComponent);
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(transform.rotation);
-    const config = this.character.config;
-    const halfHeight = this.character.crouched
-      ? config.crouchingHalfHeight
-      : config.standingHalfHeight;
-    const capsule = new RAPIER.Capsule(halfHeight, config.radius);
-    const ray = new RAPIER.Ray(transform.position, up.clone().negate());
-    const maxDistance = this.character.grounded
-      ? halfHeight +
-        config.radius +
-        config.stepHeight +
-        config.snapDistance +
-        0.5
-      : halfHeight + config.radius + 10;
-    let supported = false;
-    for (const { entity } of replacement.values()) {
-      const collider = this.physics.requireCollider(entity);
-      if (
-        collider.intersectsShape(
-          capsule,
-          transform.position,
-          transform.rotation,
-        )
-      ) {
-        return false;
-      }
-      const hit = collider.castRayAndGetNormal(ray, maxDistance, true);
-      if (
-        hit &&
-        new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z).dot(up) >=
-          Math.cos(config.slopeAngle)
-      ) {
-        supported = true;
-      }
-    }
-    return supported;
+    return isSurfaceReplacementSafe({
+      world: this.world,
+      player: this.player,
+      character: this.character,
+      physics: this.physics,
+      replacement,
+    });
   }
 
   dispose() {
@@ -294,4 +264,43 @@ export class PlanetarySurfaceSession {
     else this.physics?.dispose();
     if (this.frames) this.world.removeSystem(this.frames);
   }
+}
+
+/** Rejects collision cover handoffs that overlap or leave a character unsupported. */
+export function isSurfaceReplacementSafe({
+  world,
+  player,
+  character,
+  physics,
+  replacement,
+}) {
+  const transform = world.getComponent(player, TransformComponent);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(transform.rotation);
+  const config = character.config;
+  const halfHeight = character.crouched
+    ? config.crouchingHalfHeight
+    : config.standingHalfHeight;
+  const capsule = new RAPIER.Capsule(halfHeight, config.radius);
+  const ray = new RAPIER.Ray(transform.position, up.clone().negate());
+  const maxDistance = character.grounded
+    ? halfHeight + config.radius + config.stepHeight + config.snapDistance + 0.5
+    : halfHeight + config.radius + 10;
+  let supported = false;
+  for (const { entity } of replacement.values()) {
+    const collider = physics.requireCollider(entity);
+    if (
+      collider.intersectsShape(capsule, transform.position, transform.rotation)
+    ) {
+      return false;
+    }
+    const hit = collider.castRayAndGetNormal(ray, maxDistance, true);
+    if (
+      hit &&
+      new THREE.Vector3(hit.normal.x, hit.normal.y, hit.normal.z).dot(up) >=
+        Math.cos(config.slopeAngle)
+    ) {
+      supported = true;
+    }
+  }
+  return supported;
 }

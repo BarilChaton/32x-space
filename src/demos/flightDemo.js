@@ -18,6 +18,7 @@ import {
   VehicleCollisionComponent,
 } from '../engine/controllers/flightSystem.js';
 import { SeededRandom } from '../engine/procedural/index.js';
+import { CharacterComponent } from '../engine/controllers/characterSystem.js';
 
 const key = (code) => ({ type: 'key', code });
 const button = (index) => ({ type: 'button', index });
@@ -41,7 +42,8 @@ export const FLIGHT_BINDINGS = {
   jumpDrive: [key('KeyJ'), button(9)],
   cancelDrive: [key('KeyQ'), button(10)],
   cruise: [],
-  landing: [],
+  landing: [key('KeyL'), button(13)],
+  takeoff: [key('KeyT'), button(12)],
   interact: [key('KeyE'), button(2)],
   fire: [],
   scan: [],
@@ -226,6 +228,11 @@ export class FlightDemo {
 
   fixedUpdate(delta, input) {
     const action = (name) => input.getAction(name);
+    if (
+      action('releaseMouse').pressed &&
+      document.pointerLockElement === input.canvas
+    )
+      document.exitPointerLock();
     const target = this.world.getComponent(
       this.player,
       PlayerControllerComponent,
@@ -274,11 +281,6 @@ export class FlightDemo {
       return;
     }
     if (action('camera').pressed) this.camera.toggle();
-    if (
-      action('releaseMouse').pressed &&
-      document.pointerLockElement === input.canvas
-    )
-      document.exitPointerLock();
     if (document.pointerLockElement !== input.canvas) {
       this.joystick.x = 0;
       this.joystick.y = 0;
@@ -365,13 +367,21 @@ export class FlightDemo {
         transform,
         this.world.getComponent(controller.seat, PilotSeatComponent),
       );
-    else this.characterCamera.update(transform);
+    else
+      this.characterCamera.update(
+        transform,
+        delta,
+        this.world.getComponent(this.player, CharacterComponent) ?? null,
+      );
     this.ship.visible = !(
       controller.target === this.entity &&
       piloting &&
       this.camera.mode === 'cockpit'
     );
-    this.hud.speed.textContent = Math.round(flight?.speed ?? 0);
+    const speedStatus = flight ? this.getSpeedStatus?.() : null;
+    this.hud.speed.textContent = speedStatus
+      ? `${Math.round(speedStatus.velocity)} M/S / ${speedStatus.velocityReference}`
+      : Math.round(flight?.speed ?? 0);
     this.hud.thrust.textContent = `${Math.round((flight?.controls.thrust ?? 0) * 100)}%`;
     this.hud.boost.textContent = flight?.controls.boost ? 'ON' : 'OFF';
     this.hud.device.textContent = input.activeDevice.toUpperCase();

@@ -74,6 +74,7 @@ export class SpaceshipFlightComponent {
     this.bank = 0;
     this.landingRequested = false;
     this.externalMovement = false;
+    this.motionLocked = false;
   }
 }
 
@@ -97,6 +98,10 @@ export class FlightSystem {
       const state = this.world.getComponent(id, SpaceshipStateComponent);
       const collision = this.world.getComponent(id, VehicleCollisionComponent);
       const { config, controls } = flight;
+      if (flight.motionLocked) {
+        this.physics?.setPose(id, transform.position, transform.rotation);
+        continue;
+      }
       const clamp = THREE.MathUtils.clamp;
       const thrust = clamp(controls.thrust, 0, 1);
       const brake = clamp(controls.brake, 0, 1);

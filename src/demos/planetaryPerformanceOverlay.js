@@ -83,6 +83,7 @@ export class PlanetaryPerformanceOverlay {
   setEnabled(enabled) {
     this.enabled = enabled;
     if (this.panel) this.panel.hidden = !enabled;
+    if (this.graph) this.graph.hidden = !enabled;
     if (this.toggle) this.toggle.setAttribute('aria-expanded', String(enabled));
     if (enabled) this.refresh(performance.now());
   }

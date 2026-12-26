@@ -212,6 +212,14 @@ these with a temporary first-person surface session using the existing player.
 See [docs/game/PLANETARY_TERRAIN.md](./game/PLANETARY_TERRAIN.md) for APIs and
 limitations; this technical session is not yet a persistent gameplay transition.
 
+Phase 18.1 adds `PlanetaryExplorationDemo`, which composes the existing
+`SectorNavigationDemo` with the worker-backed terrain renderer and collider
+manager. It preserves physical body scale, astronomical flight coordinates and
+the floating origin while supporting conventional planetary approach, radial
+gravity and terrain clearance. See
+[docs/game/PLANETARY_EXPLORATION.md](./game/PLANETARY_EXPLORATION.md) for
+controls and current limitations.
+
 The Forge and Vite entry configuration remains in the repository root. Do not
 move or rename entry files without updating their configured paths and testing
 the packaged Electron application.

@@ -26,18 +26,23 @@ export function updateCameraRelativeGeometry(geometry, positions, localOrigin) {
 
 /**
  * Enables high/low camera-relative projection on an ordinary Three.js material.
- * Geometry and camera positions must use the same unrotated body-relative frame.
+ * Geometry and camera positions must use the same body-relative frame.
  */
-export function configureCameraRelativeMaterial(material, camera) {
+export function configureCameraRelativeMaterial(
+  material,
+  camera,
+  { getCameraPosition = () => camera.position } = {},
+) {
   const cameraHigh = { value: new THREE.Vector3() };
   const cameraLow = { value: new THREE.Vector3() };
   material.onBeforeRender = () => {
+    const position = getCameraPosition();
     cameraHigh.value.set(
-      Math.fround(camera.position.x),
-      Math.fround(camera.position.y),
-      Math.fround(camera.position.z),
+      Math.fround(position.x),
+      Math.fround(position.y),
+      Math.fround(position.z),
     );
-    cameraLow.value.copy(camera.position).sub(cameraHigh.value);
+    cameraLow.value.copy(position).sub(cameraHigh.value);
   };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.terrainCameraHigh = cameraHigh;
@@ -53,9 +58,9 @@ export function configureCameraRelativeMaterial(material, camera) {
         '#include <project_vertex>',
         `vec3 relativePosition = (positionHigh - terrainCameraHigh) +
                               (positionLow - terrainCameraLow);
-       vec4 mvPosition = vec4(mat3(viewMatrix) * relativePosition, 1.0);
+       vec4 mvPosition = vec4(mat3(viewMatrix) * mat3(modelMatrix) * relativePosition, 1.0);
        gl_Position = projectionMatrix * mvPosition;`,
       );
   };
-  material.customProgramCacheKey = () => 'camera-relative-high-low-v1';
+  material.customProgramCacheKey = () => 'camera-relative-high-low-v2';
 }

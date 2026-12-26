@@ -29,6 +29,11 @@ positions, or serialize generated meshes.
   solar-system data and offers an orbital camera that can approach the surface
   continuously.
 
+  The separate [Planetary Exploration Demo](./PLANETARY_EXPLORATION.md) composes
+  this streamed terrain with interplanetary cruise and conventional spaceship
+  flight. The inspection panel's **MINIMIZE** and **EXPAND** buttons hide
+  and restore its controls without changing their values.
+
 Terrain generation is independent of the current render origin. Chunk IDs and
 terrain seeds derive only from stable body identity, seed and quadtree address.
 Chunk vertex arrays contain offsets from a `Float64Array` local patch origin;

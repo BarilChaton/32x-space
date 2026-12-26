@@ -27,12 +27,17 @@ export class NavigationHud {
         <span class="navigation-hud__marker navigation-hud__marker--candidate" data-marker="candidate"></span>
         <span class="navigation-hud__marker navigation-hud__marker--destination" data-marker="destination"></span>
       </div>
-      <output class="navigation-hud__readout" aria-live="polite"></output>
-      <output class="navigation-hud__travel" aria-live="polite"></output>
-      <output class="navigation-hud__debug" aria-live="polite"></output>
-      <output class="navigation-hud__scale" aria-live="polite"></output>
-      <output class="navigation-hud__device"></output>
-      <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / Q CANCEL / M SECTOR MAP</output>
+      <div class="navigation-hud__rail" tabindex="0" aria-label="Flight information">
+        <output class="navigation-hud__travel" aria-live="polite"></output>
+        <output class="navigation-hud__readout" aria-live="polite"></output>
+        <output class="navigation-hud__scale" aria-live="polite"></output>
+        <output class="navigation-hud__device"></output>
+        <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / Q CANCEL / M SECTOR MAP</output>
+        <details class="navigation-hud__diagnostics">
+          <summary>DIAGNOSTICS</summary>
+          <output class="navigation-hud__debug" aria-live="polite"></output>
+        </details>
+      </div>
     `;
     this.readout = this.root.querySelector('.navigation-hud__readout');
     this.device = this.root.querySelector('.navigation-hud__device');
@@ -108,7 +113,7 @@ export class NavigationHud {
       : '--';
     const lines = [
       `PROPULSION ${travel.state?.toUpperCase() ?? 'UNKNOWN'}`,
-      `VELOCITY ${speed}`,
+      `VELOCITY ${speed}${travel.velocityReference ? ` / ${travel.velocityReference}` : ''}`,
       `DESTINATION ${destination} / ${distance}`,
       `ARRIVAL ${eta} / PROGRESS ${Math.round((travel.progress ?? 0) * 100)}%`,
       `JUMP RANGE ${Number.isFinite(travel.jumpRangeLy) ? travel.jumpRangeLy.toFixed(1) : '--'} LY`,

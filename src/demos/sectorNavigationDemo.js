@@ -95,13 +95,18 @@ export class SectorNavigationDemo {
       toleranceDegrees = 2,
       travelEffectIntensity = 1,
       reducedFlashing = false,
+      universe = null,
+      initialSystemId = null,
+      cruiseConfig = {},
     } = {},
   ) {
     this.engine = engine;
     this.world = engine.world;
     this.generator = new UniverseGenerator();
-    this.universe = this.generator.generate(seed);
-    this.navigation = new NavigationState(this.universe);
+    this.universe = universe ?? this.generator.generate(seed);
+    this.navigation = new NavigationState(this.universe, {
+      currentSystemId: initialSystemId ?? this.universe.systems[0]?.id,
+    });
     this.jumpRangeLy = this.universe.config.baselineJumpRangeLy;
     this.flight = new FlightDemo(
       engine,
@@ -224,6 +229,7 @@ export class SectorNavigationDemo {
           arrivalSafetyDistance: METRES_PER_AU * 0.03,
           steeringDegreesPerSecond: 8,
           metresPerLocalUnit: this.metresPerLocalUnit,
+          ...cruiseConfig,
         },
       }),
     );
@@ -788,11 +794,11 @@ export class SectorNavigationDemo {
       this.releaseSourceEnvironment(sourceSystemId);
     } else {
       this.navigation.restoreGameState(gameState);
-      const time = gameState?.travel?.solarTimeSeconds;
-      if (Number.isFinite(time) && time >= 0) {
-        this.currentPresentation.elapsed = time;
-        this.currentPresentation.presentation.update(time);
-      }
+    }
+    const time = gameState?.travel?.solarTimeSeconds;
+    if (Number.isFinite(time) && time >= 0) {
+      this.currentPresentation.elapsed = time;
+      this.currentPresentation.presentation.update(time);
     }
     const propulsion = gameState?.propulsion;
     if (propulsion) {

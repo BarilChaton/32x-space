@@ -171,6 +171,8 @@ export class PlanetaryTerrainDemo {
       config = {},
       player = null,
       cloudBaseline = false,
+      universe = null,
+      exploration = null,
     } = {},
   ) {
     if (!engine || !elements?.systemSelect || !elements?.bodySelect) {
@@ -181,6 +183,7 @@ export class PlanetaryTerrainDemo {
     this.engine = engine;
     this.elements = elements;
     this.player = player;
+    this.exploration = exploration;
     this.surfaceSession = null;
     this.surfaceStatus = 'ORBIT';
     this.generator = new UniverseGenerator();
@@ -191,7 +194,7 @@ export class PlanetaryTerrainDemo {
     validateDemoConfig(this.config);
     engine.workerPool?.setWorkerCount?.(this.config.workerCount);
     this.seed = seed;
-    this.universe = this.generator.generate(seed);
+    this.universe = universe ?? this.generator.generate(seed);
     this.solarSystem = null;
     this.backgroundStarfield = null;
     this.descriptor = null;
@@ -252,12 +255,16 @@ export class PlanetaryTerrainDemo {
     this.atmosphereUniforms = createAtmosphereUniforms();
     this.group.add(this.ambientLight, this.stellarLight);
     engine.scene.add(this.group);
+    this.releaseExplorationOrigin =
+      exploration && engine.floatingOrigin
+        ? engine.floatingOrigin.registerObject(this.group)
+        : null;
     this.updateSystem = {
       fixedUpdate: (delta) => {
         this.cloudTimeSeconds += delta;
         this.updateSurfaceCoverage();
       },
-      update: (delta) => this.update(delta),
+      update: (delta, _input, alpha) => this.update(delta, alpha),
     };
     engine.world.addSystem(this.updateSystem);
     this.previousCamera = {
@@ -267,8 +274,10 @@ export class PlanetaryTerrainDemo {
       quaternion: engine.camera.quaternion.clone(),
       up: engine.camera.up.clone(),
     };
-    engine.input.registerContext(TERRAIN_INPUT_CONTEXT, TERRAIN_BINDINGS);
-    engine.input.activateContext(TERRAIN_INPUT_CONTEXT);
+    if (!exploration) {
+      engine.input.registerContext(TERRAIN_INPUT_CONTEXT, TERRAIN_BINDINGS);
+      engine.input.activateContext(TERRAIN_INPUT_CONTEXT);
+    }
     this.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
       flatShading: true,
@@ -280,8 +289,21 @@ export class PlanetaryTerrainDemo {
     this.diagnosticMaterial = new THREE.MeshBasicMaterial({
       vertexColors: true,
     });
-    configureCameraRelativeMaterial(this.material, engine.camera);
-    configureCameraRelativeMaterial(this.diagnosticMaterial, engine.camera);
+    const cameraWorldPosition = new THREE.Vector3();
+    const bodyWorldPosition = new THREE.Vector3();
+    const cameraPosition = () => {
+      if (!this.exploration) return engine.camera.position;
+      return engine.camera
+        .getWorldPosition(cameraWorldPosition)
+        .sub(this.group.getWorldPosition(bodyWorldPosition))
+        .applyQuaternion(this.group.quaternion.clone().invert());
+    };
+    configureCameraRelativeMaterial(this.material, engine.camera, {
+      getCameraPosition: cameraPosition,
+    });
+    configureCameraRelativeMaterial(this.diagnosticMaterial, engine.camera, {
+      getCameraPosition: cameraPosition,
+    });
     configureAtmosphericTerrainMaterial(this.material, this.atmosphereUniforms);
     configureAtmosphericTerrainMaterial(
       this.diagnosticMaterial,
@@ -412,7 +434,9 @@ export class PlanetaryTerrainDemo {
     this.elements.seedInput.value = String(seed);
     this.updateQualityControls(this.matchingQualityPreset() ?? 'Custom');
     this.populateSystems();
-    if (cloudBaseline) {
+    if (exploration) {
+      this.selectSystem(exploration.getSystemId());
+    } else if (cloudBaseline) {
       if (seed !== 'terrain-demo') {
         throw new RangeError(
           'The cloud baseline requires the terrain-demo seed.',
@@ -428,8 +452,26 @@ export class PlanetaryTerrainDemo {
     } else {
       this.selectFirstSystemWithTerrain();
     }
-    this.updateCamera(0);
-    if (this.elements.colliders?.checked) this.bound.colliderChange();
+    if (!this.exploration) this.updateCamera(0);
+    if (this.exploration) {
+      if (this.elements.spawn) this.elements.spawn.hidden = true;
+      if (this.elements.orbit) this.elements.orbit.hidden = true;
+      this.explorationControls = [
+        this.elements.seedInput,
+        this.elements.seedForm,
+        this.elements.systemSelect,
+        this.elements.bodySelect,
+        this.elements.baseline,
+        this.elements.altitude,
+        ...this.cloudControls(),
+      ].filter(Boolean);
+      for (const control of this.explorationControls) {
+        control.disabled = true;
+      }
+    }
+    if (!exploration && this.elements.colliders?.checked) {
+      this.bound.colliderChange();
+    }
   }
 
   populateSystems() {
@@ -642,9 +684,9 @@ export class PlanetaryTerrainDemo {
       this.atmosphereUniforms.scatteringEnabled.value = 0;
       return;
     }
-    const cloudDescriptor = createPlanetaryCloudDescriptor(
-      this.selectedBody.atmosphere,
-    );
+    const cloudDescriptor = this.exploration
+      ? null
+      : createPlanetaryCloudDescriptor(this.selectedBody.atmosphere);
     if (!this.cloudRenderer && cloudDescriptor) {
       this.cloudRenderer = new PlanetaryCloudRenderer({
         parent: this.group,
@@ -698,7 +740,8 @@ export class PlanetaryTerrainDemo {
       );
     if (this.elements.atmosphereStellarElevationOverride?.checked) {
       const localUp = this.localRadialUp
-        .copy(this.engine.camera.position)
+        .copy(this.getObserverPosition())
+        .applyQuaternion(this.group.quaternion)
         .normalize();
       this.stellarDirection.copy(
         createStellarDirectionAtLocalElevation(
@@ -724,6 +767,7 @@ export class PlanetaryTerrainDemo {
     }
     this.stellarLight.position
       .copy(this.stellarDirection)
+      .applyQuaternion(this.group.quaternion.clone().invert())
       .multiplyScalar(this.descriptor.radiusMetres);
   }
 
@@ -895,11 +939,14 @@ export class PlanetaryTerrainDemo {
     this.yaw = 0;
     this.pitch = 0.2;
     this.engine.camera.near = 0.01;
-    this.engine.camera.far = Math.max(
-      this.previousCamera.far,
-      this.descriptor.radiusMetres * 32,
-    );
+    if (!this.exploration) {
+      this.engine.camera.far = Math.max(
+        this.previousCamera.far,
+        this.descriptor.radiusMetres * 32,
+      );
+    }
     this.engine.camera.updateProjectionMatrix();
+    if (this.exploration) this.updateBodyPosition();
     this.chunkManager = new ChunkManager({
       workerPool: this.engine.workerPool,
       generateTaskType: 'terrain.spherical.generate',
@@ -1009,7 +1056,7 @@ export class PlanetaryTerrainDemo {
     this.engine.resourceManager.releaseOwner(value.owner);
   }
 
-  update(delta) {
+  update(delta, interpolationAlpha = 1) {
     if (this.isDisposed || !this.descriptor) return;
     const updateStarted = performance.now();
     if (delta > 0)
@@ -1017,8 +1064,11 @@ export class PlanetaryTerrainDemo {
         (1 / delta - this.framesPerSecond) * Math.min(1, delta * 3);
     this.material.wireframe = Boolean(this.elements.wireframe?.checked);
     this.diagnosticMaterial.wireframe = this.material.wireframe;
-    if (!this.surfaceSession) this.updateCamera(delta);
-    this.backgroundStarfield?.update(this.engine.camera.position);
+    if (this.exploration) this.updateBodyPosition(interpolationAlpha);
+    else if (!this.surfaceSession) this.updateCamera(delta);
+    this.backgroundStarfield?.update(
+      this.engine.camera.getWorldPosition(new THREE.Vector3()),
+    );
     const atmosphereStarted = performance.now();
     this.atmosphereTimeSeconds += delta;
     this.atmosphereLightElapsed += delta;
@@ -1026,7 +1076,15 @@ export class PlanetaryTerrainDemo {
       this.updateStellarIllumination();
       this.atmosphereLightElapsed = 0;
     }
-    this.localRadialUp.copy(this.engine.camera.position).normalize();
+    this.stellarLight.position
+      .copy(this.stellarDirection)
+      .applyQuaternion(this.group.quaternion.clone().invert())
+      .multiplyScalar(this.descriptor.radiusMetres);
+    const observerPosition = this.getObserverPosition();
+    this.localRadialUp
+      .copy(observerPosition)
+      .applyQuaternion(this.group.quaternion)
+      .normalize();
     this.localStellarElevation = calculateLocalStellarElevation(
       this.stellarDirection,
       this.localRadialUp,
@@ -1047,7 +1105,7 @@ export class PlanetaryTerrainDemo {
     this.cloudUpdateMs = performance.now() - cloudStarted;
     this.atmosphereUpdateMs = performance.now() - atmosphereStarted;
     if (delta > 0) {
-      const position = this.engine.camera.position;
+      const position = observerPosition;
       if (this.motionSample) {
         this.observerVelocity
           .copy(position)
@@ -1187,7 +1245,7 @@ export class PlanetaryTerrainDemo {
 
   updateSelection() {
     const radius = this.descriptor.radiusMetres;
-    const cameraPosition = this.engine.camera.position;
+    const cameraPosition = this.getObserverPosition();
     if (!this.selectionTraversal) {
       this.selectionElapsed = 0;
       const baseline = Boolean(this.elements.baseline?.checked);
@@ -1474,6 +1532,8 @@ export class PlanetaryTerrainDemo {
     }
     if (!this.elements.frustum?.checked) return true;
     const center = new THREE.Vector3(...direction).multiplyScalar(radius);
+    if (this.exploration)
+      center.applyQuaternion(this.group.quaternion).add(this.group.position);
     const angularRadius =
       (2 * Math.SQRT2 * outerRadius) / divisions + this.terrainReliefMetres;
     const frustum = new THREE.Frustum().setFromProjectionMatrix(
@@ -1563,6 +1623,14 @@ export class PlanetaryTerrainDemo {
           console.error('Surface collision handoff failed:', error);
         }
         this.surfaceSession.error = error.message;
+        return;
+      }
+    }
+    if (this.exploration?.prepareRenderCover) {
+      try {
+        if (!this.exploration.prepareRenderCover(stitchState.candidate)) return;
+      } catch (error) {
+        console.error('Exploration collision handoff failed:', error);
         return;
       }
     }
@@ -1839,6 +1907,7 @@ export class PlanetaryTerrainDemo {
 
   applyVisibility() {
     if (!this.chunkManager || !this.descriptor) return;
+    const observerPosition = this.getObserverPosition();
     for (const [id, value] of this.meshes) {
       const chunk = this.chunkManager.get(id);
       const baseline = this.elements.baseline?.checked;
@@ -1850,7 +1919,7 @@ export class PlanetaryTerrainDemo {
           this.isNodeVisible(
             chunk.payload,
             this.descriptor.radiusMetres,
-            this.engine.camera.position,
+            observerPosition,
           ));
     }
   }
@@ -1858,15 +1927,16 @@ export class PlanetaryTerrainDemo {
   updateStats() {
     if (!this.descriptor || !this.elements.stats) return;
     const diagnostics = this.getDiagnostics();
+    const observerPosition = this.getObserverPosition();
     const sample = samplePlanetarySurface(
       this.descriptor,
-      this.engine.camera.position.toArray(),
+      observerPosition.toArray(),
     );
     const elevation = this.elements.baseline?.checked
       ? 0
       : sample.elevationMetres;
     const referenceAltitude =
-      this.engine.camera.position.length() - this.descriptor.radiusMetres;
+      observerPosition.length() - this.descriptor.radiusMetres;
     const altitude = referenceAltitude - elevation;
     const atmosphereProfile = this.currentAtmosphereProfile;
     const atmosphereDensityMultiplier = Number(
@@ -1962,7 +2032,7 @@ export class PlanetaryTerrainDemo {
 
   /** Returns measured resident mesh spacing and refinement/resource diagnostics. */
   getDiagnostics() {
-    const cameraPosition = this.engine.camera.position.toArray();
+    const cameraPosition = this.getObserverPosition().toArray();
     const sample = samplePlanetarySurface(this.descriptor, cameraPosition);
     const coordinates = sample.surfaceCoordinates;
     const containsObserver = (node) => {
@@ -2172,8 +2242,19 @@ export class PlanetaryTerrainDemo {
       this.engine.world.removeSystem(this.updateSystem);
     }
     this.engine.resourceManager.releaseOwner(this.materialOwner);
-    this.engine.input.unregisterContext(TERRAIN_INPUT_CONTEXT);
+    if (!this.exploration) {
+      this.engine.input.unregisterContext(TERRAIN_INPUT_CONTEXT);
+    }
     this.engine.scene.remove(this.group);
+    this.releaseExplorationOrigin?.();
+    this.releaseExplorationOrigin = null;
+    if (this.exploration) {
+      if (this.elements.spawn) this.elements.spawn.hidden = false;
+      if (this.elements.orbit) this.elements.orbit.hidden = false;
+      for (const control of this.explorationControls) {
+        control.disabled = false;
+      }
+    }
     this.engine.camera.near = this.previousCamera.near;
     this.engine.camera.far = this.previousCamera.far;
     this.engine.camera.position.copy(this.previousCamera.position);
@@ -2282,6 +2363,39 @@ export class PlanetaryTerrainDemo {
     ];
   }
 
+  getObserverPosition() {
+    if (this.exploration) {
+      const position = this.exploration.getObserverPosition(
+        this.selectedBody?.id,
+      );
+      if (!position?.isVector3 || !position.toArray().every(Number.isFinite)) {
+        throw new TypeError(
+          'Planetary exploration observer must return a finite Vector3.',
+        );
+      }
+      return position;
+    }
+    return this.engine.camera.position;
+  }
+
+  updateBodyPosition(interpolationAlpha = 1) {
+    const position = this.exploration?.getBodyPosition(
+      this.selectedBody?.id,
+      interpolationAlpha,
+    );
+    if (!position?.isVector3 || !position.toArray().every(Number.isFinite)) {
+      return false;
+    }
+    this.group.position.copy(position);
+    const rotation = this.exploration?.getBodyRotation?.(
+      this.selectedBody?.id,
+      interpolationAlpha,
+    );
+    if (rotation) this.group.quaternion.copy(rotation);
+    this.group.updateWorldMatrix(true, true);
+    return true;
+  }
+
   /** Enables an isolated, local Rapier diagnostic world for the current cover. */
   async setCollisionDebug(enabled) {
     if (!enabled) {
@@ -2308,7 +2422,9 @@ export class PlanetaryTerrainDemo {
       wireframe: true,
       depthTest: false,
     });
-    configureCameraRelativeMaterial(material, this.engine.camera);
+    configureCameraRelativeMaterial(material, this.engine.camera, {
+      getCameraPosition: () => this.getObserverPosition(),
+    });
     this.collisionDebug = {
       world,
       frames,

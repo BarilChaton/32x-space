@@ -13,11 +13,15 @@ import { SectorDemo } from './demos/sectorDemo.js';
 import { SectorNavigationDemo } from './demos/sectorNavigationDemo.js';
 import { SolarSystemDemo } from './demos/solarSystemDemo.js';
 import { PlanetaryTerrainDemo } from './demos/planetaryTerrainDemo.js';
+import { PlanetaryExplorationDemo } from './demos/planetaryExplorationDemo.js';
+import { validatePlanetaryExplorationSave } from './demos/planetaryExplorationPersistence.js';
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
+import { isUiControl } from './engine/input/inputManager.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
 const fullscreenButton = document.querySelector('#fullscreen-button');
+const demoMenu = document.querySelector('#demo-menu');
 const proceduralButton = document.querySelector('#procedural-button');
 const proceduralClose = document.querySelector('#procedural-close');
 const proceduralPanel = document.querySelector('#procedural-demo');
@@ -38,10 +42,23 @@ const solarSystemExit = document.querySelector('#solar-system-exit');
 const planetaryTerrainButton = document.querySelector(
   '#planetary-terrain-button',
 );
+const planetaryExplorationButton = document.querySelector(
+  '#planetary-exploration-button',
+);
 const planetaryTerrainPanel = document.querySelector(
   '#planetary-terrain-panel',
 );
 const planetaryTerrainExit = document.querySelector('#planetary-terrain-exit');
+const planetaryTerrainMinimize = document.querySelector(
+  '#planetary-terrain-minimize',
+);
+const planetarySaveControls = document.querySelector(
+  '#planetary-save-controls',
+);
+const planetarySaveSlot = document.querySelector('#planetary-save-slot');
+const planetarySave = document.querySelector('#planetary-save');
+const planetaryLoad = document.querySelector('#planetary-load');
+const planetarySaveStatus = document.querySelector('#planetary-save-status');
 const sectorPanel = document.querySelector('#sector-demo');
 const resourceDebug = document.querySelector('#resource-debug');
 const streamingDebug = document.querySelector('#streaming-debug');
@@ -268,6 +285,7 @@ let astronomicalDemo;
 let navigationDemo;
 let solarSystemDemo;
 let planetaryTerrainDemo;
+let planetaryExplorationDemo;
 let resourceReturnMode = 'flight';
 let disposed = false;
 const toggleAstronomical = async () => {
@@ -300,6 +318,7 @@ const toggleAstronomical = async () => {
     streamingButton,
     proceduralButton,
     planetaryTerrainButton,
+    planetaryExplorationButton,
   ];
   astronomicalButton.disabled = true;
   for (const button of otherButtons) button.disabled = true;
@@ -615,6 +634,7 @@ const toggleEnvironment = async () => {
       proceduralButton,
       astronomicalButton,
       planetaryTerrainButton,
+      planetaryExplorationButton,
     ])
       button.disabled = false;
     return;
@@ -628,6 +648,7 @@ const toggleEnvironment = async () => {
     proceduralButton,
     astronomicalButton,
     planetaryTerrainButton,
+    planetaryExplorationButton,
   ];
   environmentButton.disabled = true;
   for (const button of otherButtons) button.disabled = true;
@@ -701,6 +722,7 @@ const toggleEnvironment = async () => {
   }
 };
 const captureMouse = () => {
+  if (isUiControl(document.activeElement)) document.activeElement.blur();
   if (
     (flightDemo ||
       navigationDemo ||
@@ -710,7 +732,8 @@ const captureMouse = () => {
       streamingDemo ||
       environmentDemo ||
       astronomicalDemo ||
-      planetaryTerrainDemo) &&
+      planetaryTerrainDemo ||
+      planetaryExplorationDemo) &&
     proceduralPanel.hidden &&
     document.pointerLockElement !== canvas
   ) {
@@ -733,6 +756,7 @@ const toggleNavigation = async () => {
     sectorButton,
     proceduralButton,
     planetaryTerrainButton,
+    planetaryExplorationButton,
   ];
   if (navigationDemo) {
     navigationDemo.dispose();
@@ -791,6 +815,7 @@ const toggleSolarSystem = () => {
     sectorButton,
     proceduralButton,
     planetaryTerrainButton,
+    planetaryExplorationButton,
   ];
   if (solarSystemDemo) {
     solarSystemDemo.dispose();
@@ -850,7 +875,71 @@ const toggleSolarSystem = () => {
     solarSystemButton.disabled = false;
   }
 };
+const planetaryTerrainElements = () => ({
+  seedInput: document.querySelector('#planetary-terrain-seed'),
+  seedForm: document.querySelector('#planetary-terrain-seed-form'),
+  systemSelect: document.querySelector('#planetary-terrain-system'),
+  bodySelect: document.querySelector('#planetary-terrain-body'),
+  baseline: document.querySelector('#planetary-baseline'),
+  altitude: document.querySelector('#planetary-altitude'),
+  wireframe: document.querySelector('#planetary-wireframe'),
+  colliders: document.querySelector('#planetary-colliders'),
+  oblique: document.querySelector('#planetary-oblique'),
+  stars: document.querySelector('#planetary-stars'),
+  frustum: document.querySelector('#planetary-frustum'),
+  horizon: document.querySelector('#planetary-horizon'),
+  stats: document.querySelector('#planetary-terrain-stats'),
+  atmosphereEnabled: document.querySelector('#atmosphere-enabled'),
+  atmosphereDensity: document.querySelector('#atmosphere-density'),
+  atmosphereThickness: document.querySelector('#atmosphere-thickness'),
+  atmosphereRayleigh: document.querySelector('#atmosphere-rayleigh'),
+  atmosphereMie: document.querySelector('#atmosphere-mie'),
+  atmosphereExposure: document.querySelector('#atmosphere-exposure'),
+  atmosphereHaze: document.querySelector('#atmosphere-haze'),
+  atmospherePreset: document.querySelector('#atmosphere-preset'),
+  atmosphereTimeOfDay: document.querySelector('#atmosphere-time-of-day'),
+  atmosphereStellarElevationOverride: document.querySelector(
+    '#atmosphere-stellar-elevation-override',
+  ),
+  atmosphereStellarElevation: document.querySelector(
+    '#atmosphere-stellar-elevation',
+  ),
+  atmosphereLightAngle: document.querySelector('#atmosphere-light-angle'),
+  atmosphereQuality: document.querySelector('#atmosphere-quality'),
+  cloudEnabled: document.querySelector('#cloud-enabled'),
+  cloudPreset: document.querySelector('#cloud-preset'),
+  cloudCoverage: document.querySelector('#cloud-coverage'),
+  cloudDensity: document.querySelector('#cloud-density'),
+  cloudAltitude: document.querySelector('#cloud-altitude'),
+  cloudThickness: document.querySelector('#cloud-thickness'),
+  cloudSpeed: document.querySelector('#cloud-speed'),
+  cloudDirection: document.querySelector('#cloud-direction'),
+  cloudQuality: document.querySelector('#cloud-quality'),
+  spawn: document.querySelector('#planetary-spawn'),
+  orbit: document.querySelector('#planetary-orbit'),
+  qualityPreset: document.querySelector('#planetary-quality-preset'),
+  screenError: document.querySelector('#planetary-screen-error'),
+  buildsPerFrame: document.querySelector('#planetary-builds-per-frame'),
+  buildBudget: document.querySelector('#planetary-build-budget'),
+  workerCount: document.querySelector('#planetary-worker-count'),
+  maxChunks: document.querySelector('#planetary-max-chunks'),
+  meshResolution: document.querySelector('#planetary-mesh-resolution'),
+  detailRadius: document.querySelector('#planetary-detail-radius'),
+  collisionRadius: document.querySelector('#planetary-collision-radius'),
+  collisionResolution: document.querySelector(
+    '#planetary-collision-resolution',
+  ),
+  cacheLimit: document.querySelector('#planetary-cache-limit'),
+  performanceToggle: document.querySelector('#planetary-performance-toggle'),
+  performancePanel: document.querySelector('#planetary-performance-panel'),
+  performanceGraph: document.querySelector('#planetary-frame-graph'),
+});
+
 const togglePlanetaryTerrain = () => {
+  if (planetaryExplorationDemo) {
+    togglePlanetaryExploration();
+    return;
+  }
   const otherButtons = [
     demoButton,
     characterButton,
@@ -863,6 +952,7 @@ const togglePlanetaryTerrain = () => {
     solarSystemButton,
     sectorButton,
     proceduralButton,
+    planetaryExplorationButton,
   ];
   if (planetaryTerrainDemo) {
     const player = planetaryTerrainDemo.player;
@@ -900,69 +990,7 @@ const togglePlanetaryTerrain = () => {
   try {
     planetaryTerrainDemo = new PlanetaryTerrainDemo(
       engine,
-      {
-        seedInput: document.querySelector('#planetary-terrain-seed'),
-        seedForm: document.querySelector('#planetary-terrain-seed-form'),
-        systemSelect: document.querySelector('#planetary-terrain-system'),
-        bodySelect: document.querySelector('#planetary-terrain-body'),
-        baseline: document.querySelector('#planetary-baseline'),
-        altitude: document.querySelector('#planetary-altitude'),
-        wireframe: document.querySelector('#planetary-wireframe'),
-        colliders: document.querySelector('#planetary-colliders'),
-        oblique: document.querySelector('#planetary-oblique'),
-        stars: document.querySelector('#planetary-stars'),
-        frustum: document.querySelector('#planetary-frustum'),
-        horizon: document.querySelector('#planetary-horizon'),
-        stats: document.querySelector('#planetary-terrain-stats'),
-        atmosphereEnabled: document.querySelector('#atmosphere-enabled'),
-        atmosphereDensity: document.querySelector('#atmosphere-density'),
-        atmosphereThickness: document.querySelector('#atmosphere-thickness'),
-        atmosphereRayleigh: document.querySelector('#atmosphere-rayleigh'),
-        atmosphereMie: document.querySelector('#atmosphere-mie'),
-        atmosphereExposure: document.querySelector('#atmosphere-exposure'),
-        atmosphereHaze: document.querySelector('#atmosphere-haze'),
-        atmospherePreset: document.querySelector('#atmosphere-preset'),
-        atmosphereTimeOfDay: document.querySelector('#atmosphere-time-of-day'),
-        atmosphereStellarElevationOverride: document.querySelector(
-          '#atmosphere-stellar-elevation-override',
-        ),
-        atmosphereStellarElevation: document.querySelector(
-          '#atmosphere-stellar-elevation',
-        ),
-        atmosphereLightAngle: document.querySelector('#atmosphere-light-angle'),
-        atmosphereQuality: document.querySelector('#atmosphere-quality'),
-        cloudEnabled: document.querySelector('#cloud-enabled'),
-        cloudPreset: document.querySelector('#cloud-preset'),
-        cloudCoverage: document.querySelector('#cloud-coverage'),
-        cloudDensity: document.querySelector('#cloud-density'),
-        cloudAltitude: document.querySelector('#cloud-altitude'),
-        cloudThickness: document.querySelector('#cloud-thickness'),
-        cloudSpeed: document.querySelector('#cloud-speed'),
-        cloudDirection: document.querySelector('#cloud-direction'),
-        cloudQuality: document.querySelector('#cloud-quality'),
-        spawn: document.querySelector('#planetary-spawn'),
-        orbit: document.querySelector('#planetary-orbit'),
-        qualityPreset: document.querySelector('#planetary-quality-preset'),
-        screenError: document.querySelector('#planetary-screen-error'),
-        buildsPerFrame: document.querySelector('#planetary-builds-per-frame'),
-        buildBudget: document.querySelector('#planetary-build-budget'),
-        workerCount: document.querySelector('#planetary-worker-count'),
-        maxChunks: document.querySelector('#planetary-max-chunks'),
-        meshResolution: document.querySelector('#planetary-mesh-resolution'),
-        detailRadius: document.querySelector('#planetary-detail-radius'),
-        collisionRadius: document.querySelector('#planetary-collision-radius'),
-        collisionResolution: document.querySelector(
-          '#planetary-collision-resolution',
-        ),
-        cacheLimit: document.querySelector('#planetary-cache-limit'),
-        performanceToggle: document.querySelector(
-          '#planetary-performance-toggle',
-        ),
-        performancePanel: document.querySelector(
-          '#planetary-performance-panel',
-        ),
-        performanceGraph: document.querySelector('#planetary-frame-graph'),
-      },
+      planetaryTerrainElements(),
       { player, cloudBaseline: true },
     );
     planetaryTerrainPanel.hidden = false;
@@ -981,6 +1009,166 @@ const togglePlanetaryTerrain = () => {
     planetaryTerrainButton.disabled = false;
   }
 };
+const togglePlanetaryExploration = async () => {
+  const otherButtons = [
+    demoButton,
+    characterButton,
+    integratedButton,
+    environmentButton,
+    resourceButton,
+    streamingButton,
+    astronomicalButton,
+    navigationButton,
+    solarSystemButton,
+    planetaryTerrainButton,
+    sectorButton,
+    proceduralButton,
+  ];
+  if (planetaryExplorationDemo) {
+    planetaryExplorationDemo.dispose();
+    planetaryExplorationDemo = null;
+    engine.resumeSimulation();
+    planetarySaveControls.hidden = true;
+    planetaryTerrainPanel.hidden = true;
+    flightDemo = new FlightDemo(engine, flightStatus);
+    flightHud.hidden = false;
+    flightHelp.hidden = false;
+    navigationHelp.hidden = true;
+    planetaryExplorationButton.textContent = 'PLANETARY EXPLORATION DEMO';
+    for (const button of otherButtons) button.disabled = false;
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    return;
+  }
+  if (
+    characterDemo ||
+    integratedDemo ||
+    environmentDemo ||
+    resourceDemo ||
+    streamingDemo ||
+    astronomicalDemo ||
+    navigationDemo ||
+    solarSystemDemo ||
+    planetaryTerrainDemo ||
+    cubeDemo ||
+    !sectorPanel.hidden ||
+    !proceduralPanel.hidden
+  ) {
+    return;
+  }
+  planetaryExplorationButton.disabled = true;
+  for (const button of otherButtons) button.disabled = true;
+  flightDemo?.dispose();
+  flightDemo = null;
+  try {
+    planetaryExplorationDemo = await PlanetaryExplorationDemo.create(
+      engine,
+      planetaryTerrainElements(),
+    );
+    planetaryTerrainPanel.hidden = false;
+    planetarySaveControls.hidden = false;
+    planetarySaveStatus.textContent = engine.saveManager
+      ? 'SAVES AVAILABLE DURING FLIGHT OR WHEN LANDED.'
+      : 'SAVES REQUIRE THE ELECTRON APPLICATION.';
+    flightHud.hidden = true;
+    flightHelp.hidden = true;
+    navigationHelp.hidden = false;
+    planetaryExplorationButton.textContent = 'EXIT PLANETARY EXPLORATION';
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+  } catch (error) {
+    console.error('Unable to start planetary exploration:', error);
+    planetaryExplorationDemo?.dispose();
+    planetaryExplorationDemo = null;
+    flightDemo = new FlightDemo(engine, flightStatus);
+    planetaryExplorationButton.textContent = 'PLANETARY EXPLORATION ERROR';
+    for (const button of otherButtons) button.disabled = false;
+  } finally {
+    planetaryExplorationButton.disabled = false;
+  }
+};
+const withPlanetarySaveControls = async (operation) => {
+  if (!planetaryExplorationDemo) return;
+  planetarySave.disabled = true;
+  planetaryLoad.disabled = true;
+  planetarySaveSlot.disabled = true;
+  planetaryTerrainExit.disabled = true;
+  planetaryExplorationButton.disabled = true;
+  try {
+    if (!engine.saveManager)
+      throw new Error('Saves require the Electron application.');
+    await operation();
+  } catch (error) {
+    console.error('Planetary save operation failed:', error);
+    planetarySaveStatus.textContent = `SAVE/LOAD FAILED: ${error.message}`;
+  } finally {
+    planetarySave.disabled = false;
+    planetaryLoad.disabled = false;
+    planetarySaveSlot.disabled = false;
+    planetaryTerrainExit.disabled = false;
+    planetaryExplorationButton.disabled = false;
+  }
+};
+const handlePlanetarySave = () =>
+  withPlanetarySaveControls(async () => {
+    if (engine.simulationPaused)
+      throw new Error('Exit or reload the demo before saving.');
+    const snapshot = planetaryExplorationDemo.captureSaveState();
+    const id = planetarySaveSlot.value;
+    const existing = (await engine.saveManager.list()).some(
+      (slot) => slot.id === id,
+    );
+    if (existing) {
+      const previous = await engine.saveManager.load(id, { restore: false });
+      validatePlanetaryExplorationSave(
+        previous.save.gameState?.planetaryExploration,
+      );
+      await engine.saveManager.update(id, snapshot);
+    } else {
+      await engine.saveManager.create(id, snapshot);
+    }
+    planetarySaveStatus.textContent = `SAVED ${id.toUpperCase()}`;
+  });
+const handlePlanetaryLoad = () =>
+  withPlanetarySaveControls(async () => {
+    const id = planetarySaveSlot.value;
+    const result = await engine.saveManager.load(id, { restore: false });
+    if (disposed) return;
+    const { save } = result;
+    const snapshot = validatePlanetaryExplorationSave(
+      save.gameState?.planetaryExploration,
+    );
+    if (save.gameState?.navigation?.universeId !== save.manifest.universeId) {
+      throw new Error('Saved universe identity is inconsistent.');
+    }
+    planetarySaveStatus.textContent =
+      snapshot.mode === 'flight'
+        ? 'RESTORING FLIGHT AND COLLISION COVER...'
+        : 'LOADING SURFACE TERRAIN AND COLLISION...';
+    engine.pauseSimulation();
+    planetaryExplorationDemo.dispose();
+    planetaryExplorationDemo = null;
+    try {
+      planetaryExplorationDemo = await PlanetaryExplorationDemo.create(
+        engine,
+        planetaryTerrainElements(),
+        { seed: save.manifest.masterSeed },
+      );
+      await planetaryExplorationDemo.restorePlanetaryExplorationGameState(
+        save.gameState,
+      );
+      engine.resumeSimulation();
+      planetarySaveStatus.textContent = `LOADED ${id.toUpperCase()}${result.recoveredFromBackup ? ' / RECOVERED BACKUP' : ''}`;
+    } catch (error) {
+      if (disposed) return;
+      if (!planetaryExplorationDemo) {
+        planetaryExplorationDemo = await PlanetaryExplorationDemo.create(
+          engine,
+          planetaryTerrainElements(),
+        );
+        engine.resumeSimulation();
+      }
+      throw error;
+    }
+  });
 const openSector = () => {
   sectorPanel.hidden = false;
   if (!sectorDemo) {
@@ -1007,6 +1195,7 @@ const openSector = () => {
     integratedDemo.enabled = false;
   }
   proceduralPanel.hidden = true;
+  seedInput.focus();
 };
 const closeSector = () => {
   sectorPanel.hidden = true;
@@ -1019,7 +1208,7 @@ const closeSector = () => {
     integratedDemo.characterSystem.enabled = true;
     integratedDemo.enabled = true;
   }
-  sectorButton.focus();
+  demoMenu.querySelector('summary').focus();
 };
 const toggleSector = () => {
   if (sectorPanel.hidden) openSector();
@@ -1052,7 +1241,7 @@ const closeProcedural = () => {
     integratedDemo.enabled = true;
   }
   proceduralButton.setAttribute('aria-expanded', 'false');
-  proceduralButton.focus();
+  demoMenu.querySelector('summary').focus();
 };
 const regenerate = (event) => {
   event.preventDefault();
@@ -1063,11 +1252,23 @@ const toggleFullscreen = () => {
     console.error('Unable to toggle fullscreen:', error);
   });
 };
+const togglePlanetaryTerrainPanel = () => {
+  const minimized = planetaryTerrainPanel.classList.toggle('is-minimized');
+  planetaryTerrainMinimize.setAttribute('aria-expanded', String(!minimized));
+  planetaryTerrainMinimize.textContent = minimized ? 'EXPAND' : 'MINIMIZE';
+};
+const handleDemoMenuClick = (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  demoMenu.open = false;
+  if (document.activeElement === button)
+    demoMenu.querySelector('summary').focus();
+};
 const handleKeyDown = (event) => {
   if (
     event.code === 'KeyF' &&
     !event.repeat &&
-    !(event.target instanceof HTMLInputElement) &&
+    !isUiControl(event.target) &&
     !navigationDemo?.mapOpen
   ) {
     event.preventDefault();
@@ -1077,6 +1278,7 @@ const handleKeyDown = (event) => {
 const dispose = () => {
   disposed = true;
   fullscreenButton.removeEventListener('click', toggleFullscreen);
+  demoMenu.removeEventListener('click', handleDemoMenuClick);
   demoButton.removeEventListener('click', toggleDemo);
   characterButton.removeEventListener('click', toggleCharacter);
   integratedButton.removeEventListener('click', toggleIntegrated);
@@ -1089,6 +1291,16 @@ const dispose = () => {
   solarSystemExit.removeEventListener('click', toggleSolarSystem);
   planetaryTerrainButton.removeEventListener('click', togglePlanetaryTerrain);
   planetaryTerrainExit.removeEventListener('click', togglePlanetaryTerrain);
+  planetaryTerrainMinimize.removeEventListener(
+    'click',
+    togglePlanetaryTerrainPanel,
+  );
+  planetaryExplorationButton.removeEventListener(
+    'click',
+    togglePlanetaryExploration,
+  );
+  planetarySave.removeEventListener('click', handlePlanetarySave);
+  planetaryLoad.removeEventListener('click', handlePlanetaryLoad);
   sectorButton.removeEventListener('click', toggleSector);
   canvas.removeEventListener('click', captureMouse);
   proceduralButton.removeEventListener('click', openProcedural);
@@ -1105,12 +1317,14 @@ const dispose = () => {
   navigationDemo?.dispose();
   solarSystemDemo?.dispose();
   planetaryTerrainDemo?.dispose();
+  planetaryExplorationDemo?.dispose();
   sectorDemo?.dispose();
   cubeDemo?.dispose();
   engine.dispose();
 };
 
 fullscreenButton.addEventListener('click', toggleFullscreen);
+demoMenu.addEventListener('click', handleDemoMenuClick);
 demoButton.addEventListener('click', toggleDemo);
 characterButton.addEventListener('click', toggleCharacter);
 integratedButton.addEventListener('click', toggleIntegrated);
@@ -1123,6 +1337,13 @@ solarSystemButton.addEventListener('click', toggleSolarSystem);
 solarSystemExit.addEventListener('click', toggleSolarSystem);
 planetaryTerrainButton.addEventListener('click', togglePlanetaryTerrain);
 planetaryTerrainExit.addEventListener('click', togglePlanetaryTerrain);
+planetaryTerrainMinimize.addEventListener('click', togglePlanetaryTerrainPanel);
+planetaryExplorationButton.addEventListener(
+  'click',
+  togglePlanetaryExploration,
+);
+planetarySave.addEventListener('click', handlePlanetarySave);
+planetaryLoad.addEventListener('click', handlePlanetaryLoad);
 sectorButton.addEventListener('click', toggleSector);
 document.querySelector('#sector-close').addEventListener('click', closeSector);
 document

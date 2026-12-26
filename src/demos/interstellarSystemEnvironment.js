@@ -16,6 +16,8 @@ export class InterstellarSystemEnvironment {
     this.coordinates = coordinates;
     this.group = new THREE.Group();
     this.group.name = `System ${solarSystem.systemId}`;
+    if (floatingOrigin)
+      this.group.position.copy(floatingOrigin.origin).negate();
     this.meshes = new Map();
     this.bodies = new Map();
     this.points = new Map();

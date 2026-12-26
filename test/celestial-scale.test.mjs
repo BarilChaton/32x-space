@@ -137,3 +137,24 @@ test('floating-origin rebasing preserves celestial positions relative to the cam
   origin.dispose();
   world.dispose();
 });
+
+test('a newly prepared system starts in the existing floating origin', () => {
+  const world = new World();
+  const origin = new FloatingOriginSystem(world, { automatic: false });
+  origin.rebase(new THREE.Vector3(100_000, -25_000, 50_000));
+  const environment = new InterstellarSystemEnvironment({
+    scene: new THREE.Scene(),
+    solarSystem: createSolarSystem(),
+    coordinates: new AstronomicalCoordinateSystem(),
+    floatingOrigin: origin,
+  });
+  const local = environment.renderPosition('scale-planet', 0);
+  const astronomical = environment.destination('scale-planet', 0).position;
+  assert.ok(
+    local.clone().add(origin.origin).distanceTo(astronomical.toVector3()) <
+      0.001,
+  );
+  environment.dispose();
+  origin.dispose();
+  world.dispose();
+});

@@ -132,6 +132,32 @@ test('quick keyboard taps preserve both edges for one fixed step', () => {
   cleanup();
 });
 
+test('focused UI controls clear and suppress keyboard input without blocking gamepads', () => {
+  let current = pad();
+  const { input, key, cleanup } = setupInput(
+    {
+      thrust: [
+        { type: 'key', code: 'KeyW' },
+        { type: 'button', index: 7 },
+      ],
+    },
+    () => [current],
+  );
+  try {
+    key('keydown', 'KeyW');
+    input.handleFocusIn({ target: { closest: () => ({}) } });
+    input.handleKeyDown({ code: 'KeyW', target: { closest: () => ({}) } });
+    input.beginStep();
+    assert.equal(input.getAction('thrust').held, false);
+    current = pad(undefined, { 7: 0.6 });
+    input.endStep();
+    input.beginStep();
+    assert.equal(input.getAction('thrust').value, 0.6);
+  } finally {
+    cleanup();
+  }
+});
+
 test('replacing bindings removes old actions rather than leaving them held', () => {
   const { input, key, cleanup } = setupInput(
     { thrust: [{ type: 'key', code: 'KeyW' }] },
@@ -560,6 +586,19 @@ test('flight demo routes a separate character between flight and character camer
   world.fixedUpdate(1 / 60, fixture.input);
   world.update(1 / 60, fixture.input);
   assert.notEqual(demo.player, demo.entity);
+  demo.getSpeedStatus = () => ({
+    velocity: 8,
+    velocityReference: 'SURFACE planet',
+  });
+  demo.update(1 / 60, fixture.input);
+  assert.equal(hud.speed.textContent, '8 M/S / SURFACE planet');
+  demo.getSpeedStatus = () => ({
+    velocity: 40_436,
+    velocityReference: 'SYSTEM',
+  });
+  demo.update(1 / 60, fixture.input);
+  assert.equal(hud.speed.textContent, '40436 M/S / SYSTEM');
+  demo.getSpeedStatus = null;
   assert.equal(
     world.getComponent(demo.player, PlayerControllerComponent).target,
     demo.entity,

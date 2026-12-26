@@ -199,6 +199,45 @@ test('interrupted propulsion saves restore safely and never resume cruise speed'
   world.dispose();
 });
 
+test('restoring navigation restores solar time after changing systems', async () => {
+  const universe = createUniverse();
+  const navigation = new NavigationState(universe);
+  const saved = new NavigationState(universe);
+  saved.setCurrentSystem('near');
+  const gameState = saved.toGameState({
+    travel: { version: 1, solarTimeSeconds: 4321 },
+  });
+  let updatedTime = null;
+  const destination = {
+    elapsed: 0,
+    presentation: { update: (time) => (updatedTime = time) },
+  };
+  const demo = {
+    universe,
+    navigation,
+    jump: { pending: false },
+    cruise: { recover() {} },
+    flight: { player: 1, entity: 2 },
+    currentEnvironmentId: 'home',
+    currentPresentation: { elapsed: 99 },
+    engine: { transitions: { transition: async () => {} } },
+    prepareSystemEnvironment: async () => 'near',
+    applyArrival() {},
+    getArrival: () => ({}),
+    commitSystemEntry() {
+      this.currentPresentation = destination;
+    },
+    releaseSourceEnvironment() {},
+  };
+  assert.equal(
+    await SectorNavigationDemo.prototype.restoreGameState.call(demo, gameState),
+    true,
+  );
+  assert.equal(navigation.currentSystemId, 'near');
+  assert.equal(destination.elapsed, 4321);
+  assert.equal(updatedTime, 4321);
+});
+
 test('cruise charges, tracks a moving destination, and decelerates on cancellation', () => {
   const fixture = createCruiseFixture();
   const { world, entity, body, cruise } = fixture;

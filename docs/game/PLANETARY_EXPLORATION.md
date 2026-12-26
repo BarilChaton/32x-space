@@ -1,0 +1,123 @@
+# Planetary Exploration Demo
+
+The demo composes the existing interstellar travel, local celestial targeting,
+spherical terrain, atmospheric renderer, floating origin and arcade flight
+systems. It starts facing a solid planet or moon from approximately 100 km
+above its surface. Click the canvas to capture the mouse; Escape releases it.
+W/S, mouse steering, A/D roll, Shift boost and the existing gamepad mappings
+remain available for conventional flight (right/left trigger for thrust/brake,
+left stick for steering, bumpers for roll and the east button for boost). Release
+thrust or hold S/left trigger to slow down; near a planet the speed limit and
+braking are progressively assisted. The navigation HUD's conventional velocity
+uses surface-relative velocity (including gravity and frame drift) throughout
+the nearby planet frame, labeled `SURFACE` with the body name. Assisted takeoff
+shows its actual surface-relative climb speed; landed speed is zero.
+On departure the label changes to `SYSTEM` and includes inherited orbital and
+rotational velocity, so the number can change without an actual velocity jump.
+Aim at another local body and use C
+for cruise; Enter confirms an interstellar star target. M opens the optional
+sector map; J still engages interstellar travel.
+
+Press L (gamepad D-pad down) to request assisted landing and T (D-pad up) to
+take off. By default landing requires conventional flight, a solid surface
+within 150 m of the ship's centre and speed at most 15 m/s relative to the
+planet. The assist searches up to 40 m for a sampled slope no steeper than
+20 degrees across the ship footprint, with ready collision cover and a clear
+ship-sized landing pose. It levels the ship, approaches the site and descends
+with a 1 m safety margin. Rejections appear briefly in the navigation HUD:
+descend if too high, brake if too fast, wait for collision cover, or choose
+another site if the terrain is steep or obstructed. If the approach becomes
+unsafe, climb or choose another site. Takeoff rises 30 m before returning
+control to normal flight. Pilot steering and propulsion drives are unavailable
+during these assists and while landed.
+
+When landed, press E (gamepad west/X or Square) to exit. The ship remains
+landed while a nearby exit is checked against terrain slope, collision support
+and capsule clearance; wait for terrain to load or land elsewhere if no safe
+exit is found. On foot, use WASD and mouse, Space to jump, Shift to sprint,
+Ctrl to crouch, and Escape to release the mouse. A standard gamepad uses the
+left stick to move, right stick to look, south to jump, left-stick click to
+sprint and east to crouch. The ship locator shows distance and relative
+direction. Return within range and press E/west to board the same ship;
+after boarding, T/D-pad up starts takeoff. Movement stops at an unprepared
+collision boundary until terrain is available.
+
+In the exploration panel, select an **EXPLORATION SAVE SLOT** and use **SAVE
+FLIGHT/SHIP** or **LOAD FLIGHT/SHIP**. Saves require the Electron application.
+Saving is available during conventional space or planetary flight, and while
+landed whether piloting or on foot. Landing, takeoff, boarding/exiting, cruise
+or jump travel, and the sector map must be finished/closed before saving.
+Flight saves restore the current system and simulation time, ship pose and
+velocity, system/planet reference frame, pilot ownership, flight input
+settings, and cockpit/chase camera mode and look. Live thrust/steering commands
+are cleared on load. When restored within the planetary collision region,
+simulation remains paused until terrain collision cover is rebuilt. Surface
+saves continue restoring landed/on-foot poses and ownership; terrain meshes and
+colliders are regenerated, not stored. These slots are separate from the
+environment demonstration's slots.
+
+For manual tuning, pass `flightAssistance` and `landingAssist` objects to
+`PlanetaryExplorationDemo.create(engine, elements, options)`. Flight assistance
+accepts `assistAltitudeMetres` (250000), `surfaceMaxSpeed` (120),
+`surfaceBoostSpeed` (240), `surfaceAcceleration` (100),
+`surfaceDeceleration` (180), `surfaceBraking` (400), `gravityScale` (0.2),
+`surfaceManeuverability` (2), `surfaceSteeringSmoothing` (8),
+`gravityDamping` (1.5), `clearanceMetres` (20), and `surfaceSweepStep` (2).
+Landing settings are `maxAltitude` (150), `maxSpeed` (15), `maxSlopeDegrees`
+(20), `clearance` (1), `searchRadius` (40), `approachSpeed` (10),
+`descentSpeed` (5), `rotationSpeed` (1 rad/s), `takeoffHeight` (30), and
+`takeoffSpeed` (8). Distances are in metres and speeds in metres per second.
+The speed and steering settings blend back to the existing space-flight values
+at altitude. `flightInput` overrides the existing flight demo's mouse
+settings. `planetFrame` accepts `enterRadius` (8) and `exitRadius` (10),
+measured in body radii; the exit threshold must exceed the entry threshold.
+These are code options, not a settings screen or persistent preferences.
+
+The distant physical-scale body mesh remains in use until the ship approaches.
+The existing worker-backed spherical terrain then refines around the view
+camera, and the same generated terrain chunks supply a local collision cover.
+The ship receives damped, reduced radial inverse-square gravity and a sampled
+terrain clearance correction during conventional flight. Planet positions and flight remain
+in the stellar render frame; terrain geometry, atmosphere and collision
+sampling are body-relative. Floating-origin shifts therefore do not alter
+authoritative AU positions or terrain seeds.
+
+Near a solid body, conventional flight uses its translating and rotating frame.
+The frame uses the generated axial tilt and rotation period (24 hours for
+moons without one). Entry and departure preserve world pose and velocity;
+use the brake to reduce any surface-relative drift after arrival. Cruise
+continues to own its motion. Terrain, ships and characters share the
+interpolated planet pose between fixed simulation steps.
+Frame handoffs happen before fixed-step planetary motion, so orbital and
+rotational movement are inherited once rather than reapplied on departure.
+Exploration keeps orbital time at one simulation second per real second even
+far from planets. The sector demonstration's accelerated orbital clock is not
+used here: inheriting time-accelerated planetary motion could create enormous
+drift and excessive discrete collision-sweep work.
+
+Use **DEMOS** to open the scrollable demo selector, and select a demo to close
+the menu. Tab and Enter/Space operate the menu and panel controls. Click the
+canvas to return keyboard and mouse control to the game; Escape releases the
+mouse. The HUD rail and terrain panel scroll independently in smaller windows.
+Open **DIAGNOSTICS** in the HUD for system and resource details.
+
+The terrain panel remains available for diagnostics and quality tuning. The
+exploration demo hides its surface-session entry/return controls; they belong
+only to the separate terrain inspection demo. Use **MINIMIZE** on the panel
+to hide its controls and **EXPAND** to restore them; Escape releases the mouse
+first if it is captured. The performance readout and graph are inside the panel;
+their setting is retained when the panel is minimized and expanded.
+
+Ship interiors, atmospheric flight forces, new atmospheric effects, and
+additional generated content are not implemented. The exit search samples a
+few sites near the ship; uneven terrain or obstacles can prevent exit.
+Saves during interstellar travel, cruise, sector-map use, landing, takeoff, or
+boarding/exiting are rejected rather than recording a transient state.
+Character velocity is reset on load; terrain meshes and colliders are
+regenerated, not stored. Landing is an arcade assist,
+not a landing-gear or rigid-body simulation; its search and clearance checks
+sample a limited number of points and collision motion uses discrete box steps.
+Planetary gravity is a lightweight ship-level approximation, and
+terrain protection combines streamed trimesh colliders with a radial sampled
+surface clearance; it is not a full rigid-body vehicle simulation. Collision
+covers follow the visible terrain LOD and may lag refinement by a frame.

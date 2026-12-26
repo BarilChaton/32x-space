@@ -40,10 +40,11 @@ body,
 .hud {
   position: absolute;
   inset: 0;
+  z-index: 10;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 28px 34px;
+  padding: 12px;
   pointer-events: none;
   text-shadow: 0 2px 8px #05070d;
 }
@@ -53,13 +54,24 @@ body,
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 24px;
+  gap: 8px;
+}
+
+.hud-header {
+  position: relative;
+  z-index: 50;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hud-header > div:first-child {
+  min-width: 0;
 }
 
 .hud-header h1 {
   margin: 0;
   color: #f0fcff;
-  font-size: 20px;
+  font-size: 16px;
   letter-spacing: 0.22em;
 }
 
@@ -86,6 +98,49 @@ body,
   letter-spacing: 0.12em;
 }
 
+.demo-menu {
+  position: relative;
+  pointer-events: auto;
+}
+
+.demo-menu summary,
+.navigation-hud__diagnostics summary {
+  padding: 9px 12px;
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 95%);
+  color: #d3faff;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.demo-menu summary:hover,
+.demo-menu summary:focus-visible,
+.navigation-hud__diagnostics summary:hover,
+.navigation-hud__diagnostics summary:focus-visible {
+  border-color: #71f6dc;
+  outline: 1px solid #71f6dc;
+}
+
+.demo-menu__items {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  display: grid;
+  width: min(250px, calc(100vw - 24px));
+  max-height: calc(100vh - 60px);
+  overflow: auto;
+  background: #080f1c;
+}
+
+.demo-menu__items button {
+  text-align: left;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 button {
   padding: 9px 12px;
   border: 1px solid #347184;
@@ -106,6 +161,13 @@ button:focus-visible {
 
 .hud-footer {
   margin: 0;
+  max-height: 48px;
+  overflow: auto;
+  pointer-events: auto;
+}
+
+#game:has(.navigation-hud) #navigation-help {
+  display: none;
 }
 
 #flight-hud[hidden] {
@@ -190,6 +252,7 @@ button:focus-visible {
 
 .procedural-demo {
   position: absolute;
+  z-index: 20;
   inset: 0;
   overflow: auto;
   padding: 32px;
@@ -573,6 +636,39 @@ button:focus-visible {
   font-size: 11px;
 }
 
+.planetary-panel-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.planetary-walk-hud {
+  display: block;
+  padding: 8px 12px;
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 85%);
+  color: #d3faff;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-align: left;
+}
+
+.planetary-walk-hud[hidden] {
+  display: none;
+}
+
+#planetary-terrain-panel.is-minimized {
+  width: fit-content;
+  max-width: calc(50% - 18px);
+}
+
+#planetary-terrain-panel.is-minimized h2 {
+  margin-bottom: 0;
+}
+
+#planetary-terrain-panel.is-minimized > :not(header) {
+  display: none;
+}
+
 .solar-system-panel label {
   display: block;
   margin: 10px 0 4px;
@@ -625,30 +721,85 @@ button:focus-visible {
 }
 
 .planetary-performance-panel {
-  position: fixed;
-  z-index: 20;
-  top: 24px;
-  right: 24px;
-  width: min(460px, calc(100vw - 48px));
-  margin: 0;
-  padding: 12px;
-  border: 1px solid #347184;
-  background: rgb(5 12 20 / 90%);
+  width: 100%;
   color: #a4d5dc;
   font-size: 10px;
   line-height: 1.65;
-  pointer-events: none;
 }
 
 .planetary-frame-graph {
-  position: fixed;
-  z-index: 20;
-  top: 218px;
-  right: 24px;
-  width: min(460px, calc(100vw - 48px));
+  display: block;
+  width: 100%;
   height: 72px;
   border: 1px solid #347184;
   pointer-events: none;
+}
+
+/* Navigation readouts and the inspection panel occupy separate scrollable rails. */
+.navigation-hud__rail {
+  position: absolute;
+  top: 76px;
+  bottom: 70px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(390px, calc(50% - 18px));
+  overflow: auto;
+  pointer-events: auto;
+}
+
+.navigation-hud__rail > output,
+.navigation-hud__rail .navigation-hud__debug {
+  position: static;
+  display: block;
+  flex: none;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.navigation-hud__rail > [hidden] {
+  display: none;
+}
+
+.navigation-hud__diagnostics {
+  flex: none;
+  pointer-events: auto;
+}
+
+.navigation-hud__debug {
+  border-top: 0;
+}
+
+.solar-system-panel {
+  top: 76px;
+  right: 12px;
+  left: auto;
+  width: min(390px, calc(50% - 18px));
+  max-height: calc(100% - 146px);
+}
+
+.solar-system-panel header {
+  flex-wrap: wrap;
+}
+
+.solar-system-panel pre {
+  overflow-wrap: anywhere;
+}
+
+.resource-debug {
+  top: 76px;
+  right: 12px;
+  min-width: 0;
+  width: min(390px, calc(100% - 24px));
+  max-height: calc(100% - 146px);
+}
+
+.resource-debug pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .planetary-performance-panel[hidden],
@@ -769,6 +920,30 @@ button:focus-visible {
 }
 
 @media (max-width: 700px) {
+  .hud-header p {
+    display: none;
+  }
+
+  .hud-header h1 {
+    font-size: 12px;
+  }
+
+  .hud-controls {
+    font-size: 10px;
+  }
+
+  .navigation-hud__rail,
+  .solar-system-panel {
+    top: 58px;
+    bottom: 60px;
+    max-height: none;
+  }
+
+  #planetary-terrain-panel.is-minimized {
+    bottom: auto;
+    max-width: calc(50% - 18px);
+  }
+
   .navigation-map__panel {
     top: auto;
     right: 10px;

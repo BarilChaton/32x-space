@@ -7,7 +7,10 @@ import { TransformComponent } from '../src/engine/ecs/components.js';
 import { InputManager } from '../src/engine/input/inputManager.js';
 import { World } from '../src/engine/ecs/world.js';
 import { NavigableStarfield } from '../src/engine/rendering/navigableStarfield.js';
-import { projectNavigationMarker } from '../src/game/navigation/navigationHud.js';
+import {
+  NavigationHud,
+  projectNavigationMarker,
+} from '../src/game/navigation/navigationHud.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
 import {
   calculateStarDirection,
@@ -15,6 +18,29 @@ import {
 } from '../src/game/navigation/starTargetingSystem.js';
 import { UniverseQuery } from '../src/game/universe/universeQuery.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
+
+test('navigation speed readout identifies surface and system velocity references', () => {
+  const travel = { velocity: 8, velocityReference: 'SURFACE planet' };
+  const hud = {
+    getTravelStatus: () => travel,
+    travelReadout: {},
+    debugReadout: {},
+    scaleReadout: {},
+    navigation: { currentSystem: { name: 'home' } },
+  };
+  NavigationHud.prototype.updateTravelReadout.call(hud);
+  assert.match(
+    hud.travelReadout.textContent,
+    /VELOCITY 8.0 M\/S \/ SURFACE planet/,
+  );
+  travel.velocity = 40_436;
+  travel.velocityReference = 'SYSTEM';
+  NavigationHud.prototype.updateTravelReadout.call(hud);
+  assert.match(
+    hud.travelReadout.textContent,
+    /VELOCITY 40436.0 M\/S \/ SYSTEM/,
+  );
+});
 
 function createUniverse() {
   const systems = [
