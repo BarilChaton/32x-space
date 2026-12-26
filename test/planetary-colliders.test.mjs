@@ -469,3 +469,41 @@ test('surface movement stops at unprepared coverage and resumes after publicatio
   assert.ok(transform.position.distanceTo(blocked) > 0.5);
   close(f);
 });
+
+test('physics recovers from a trapped Rapier step without losing colliders', async () => {
+  const errors = [];
+  const physics = await PhysicsSystem.create({
+    onStepError: (error) => errors.push(error),
+  });
+  const world = new World();
+  world.addSystem(physics);
+  world.initialize();
+  const ship = world.createEntity();
+  const transform = new TransformComponent();
+  transform.position.set(5, 6, 7);
+  world.addComponent(ship, transform);
+  physics.createBox(ship, new THREE.Vector3(1, 1, 2), transform);
+  const terrain = world.createEntity();
+  world.addComponent(terrain, new TransformComponent());
+  physics.createTrimesh(
+    terrain,
+    new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]),
+    new Uint32Array([0, 1, 2]),
+    world.getComponent(terrain, TransformComponent),
+  );
+  physics.removeCollider(terrain);
+  const trapped = physics.physics;
+  trapped.step = () => {
+    throw new WebAssembly.RuntimeError('unreachable');
+  };
+
+  assert.doesNotThrow(() => physics.fixedUpdate(1 / 60));
+  assert.equal(errors.length, 1);
+  assert.notEqual(physics.physics, trapped);
+  assert.deepEqual([...physics.colliders.keys()], [ship]);
+  const translation = physics.colliders.get(ship).translation();
+  assert.deepEqual([translation.x, translation.y, translation.z], [5, 6, 7]);
+  assert.doesNotThrow(() => physics.fixedUpdate(1 / 60));
+  assert.equal(errors.length, 1);
+  physics.dispose();
+});

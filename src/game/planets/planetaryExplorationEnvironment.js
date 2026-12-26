@@ -141,7 +141,12 @@ export class PlanetaryExplorationEnvironment {
       };
     }
 
-    this.physics = await PhysicsSystem.create();
+    this.physics = await PhysicsSystem.create({
+      onStepError: (error) => {
+        console.error('Physics step failed; collision world rebuilt.', error);
+        this.error = 'Collision world recovered after a physics fault.';
+      },
+    });
     const flight = this.travel.flight;
     Object.assign(flight.settings, this.options.flightInput);
     this.engine.world.removeSystem(flight.flightSystem);

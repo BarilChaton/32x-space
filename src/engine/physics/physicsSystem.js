@@ -6,16 +6,24 @@ import { TransformComponent } from '../ecs/components.js';
  * Rapier's WebAssembly initialization is asynchronous.
  */
 export class PhysicsSystem {
-  static async create() {
+  static async create(options) {
     await RAPIER.init();
-    return new PhysicsSystem();
+    return new PhysicsSystem(options);
   }
 
-  constructor() {
+  /**
+   * @param {object} [options]
+   * @param {(error: Error) => void} [options.onStepError] Called after a failed
+   *   Rapier step has been recovered by rebuilding the collision world.
+   */
+  constructor({ onStepError = null } = {}) {
     this.physics = new RAPIER.World({ x: 0, y: 0, z: 0 });
     this.colliders = new Map();
     this.colliderOwners = new Map();
     this.controllers = new Map();
+    this.descriptors = new Map();
+    this.onStepError = onStepError;
+    this.lastStepError = null;
     this.lastStepMs = 0;
   }
 
@@ -26,6 +34,9 @@ export class PhysicsSystem {
   /** Adds one world-space box collider associated with an ECS entity. */
   createBox(entity, halfExtents, transform) {
     this.assertAvailable(entity);
+    this.descriptors.set(entity, {
+      create: (pose) => this.createBox(entity, halfExtents.clone(), pose),
+    });
     const collider = this.physics.createCollider(
       RAPIER.ColliderDesc.cuboid(halfExtents.x, halfExtents.y, halfExtents.z)
         .setTranslation(
@@ -53,6 +64,9 @@ export class PhysicsSystem {
         'Triangle meshes require packed float vertices and uint32 indices.',
       );
     }
+    this.descriptors.set(entity, {
+      create: (pose) => this.createTrimesh(entity, vertices, indices, pose),
+    });
     const collider = this.physics.createCollider(
       RAPIER.ColliderDesc.trimesh(vertices, indices)
         .setTranslation(
@@ -81,6 +95,24 @@ export class PhysicsSystem {
     },
   ) {
     this.assertAvailable(entity);
+    const options = {
+      radius,
+      halfHeight,
+      offset,
+      stepHeight,
+      stepWidth,
+      slopeAngle,
+      snapDistance,
+    };
+    this.descriptors.set(entity, {
+      create: (pose) => {
+        this.createCharacter(entity, {
+          ...options,
+          halfHeight: pose.halfHeight ?? halfHeight,
+        });
+        this.setPose(entity, pose.position, pose.rotation);
+      },
+    });
     const collider = this.physics.createCollider(
       RAPIER.ColliderDesc.capsule(halfHeight, radius),
     );
@@ -239,10 +271,50 @@ export class PhysicsSystem {
       this.syncColliderPoses();
       this.physics.timestep = delta;
       this.physics.step();
+    } catch (error) {
+      // A trapped Rapier step would otherwise stop the engine loop permanently.
+      this.recoverFromStepError(error);
     } finally {
       this.lastStepMs =
         (globalThis.performance?.now?.() ?? Date.now()) - started;
     }
+  }
+
+  /** Replaces the Rapier world after a failed step, preserving every collider. */
+  recoverFromStepError(error) {
+    const poses = new Map();
+    for (const [entity, collider] of this.colliders) {
+      const transform = this.world?.getComponent(entity, TransformComponent);
+      let halfHeight = null;
+      try {
+        if (this.controllers.has(entity)) halfHeight = collider.halfHeight();
+      } catch {
+        halfHeight = null;
+      }
+      poses.set(entity, {
+        position: transform?.position.clone(),
+        rotation: transform?.rotation.clone(),
+        halfHeight,
+      });
+    }
+    const descriptors = new Map(this.descriptors);
+    try {
+      this.physics.free();
+    } catch {
+      // The trapped world may be unusable; it is replaced below.
+    }
+    this.physics = new RAPIER.World({ x: 0, y: 0, z: 0 });
+    this.colliders.clear();
+    this.colliderOwners.clear();
+    this.controllers.clear();
+    this.descriptors.clear();
+    for (const [entity, descriptor] of descriptors) {
+      const pose = poses.get(entity);
+      if (!pose?.position) continue;
+      descriptor.create(pose);
+    }
+    this.lastStepError = error;
+    this.onStepError?.(error);
   }
 
   /** Synchronizes all colliders from current ECS transforms after an origin shift. */
@@ -258,6 +330,7 @@ export class PhysicsSystem {
 
   /** Removes the collider and any associated character controller. */
   removeCollider(entity) {
+    this.descriptors.delete(entity);
     const controller = this.controllers.get(entity);
     if (controller) {
       this.physics.removeCharacterController(controller);
@@ -298,6 +371,7 @@ export class PhysicsSystem {
     this.colliders.clear();
     this.colliderOwners.clear();
     this.controllers.clear();
+    this.descriptors.clear();
     this.world = null;
     if (errors.length) {
       throw new AggregateError(
