@@ -29,6 +29,7 @@ export class AstronomicalFlightSyncSystem {
     this.floatingOrigin = floatingOrigin;
     this.metresPerLocalUnit = metresPerLocalUnit;
     this.previousPosition = null;
+    this.previousAstronomicalPosition = null;
     this.previousOrigin = new THREE.Vector3();
   }
 
@@ -36,6 +37,9 @@ export class AstronomicalFlightSyncSystem {
     this.world = world;
     this.previousPosition = world
       .getComponent(this.entity, TransformComponent)
+      .position.clone();
+    this.previousAstronomicalPosition = world
+      .getComponent(this.entity, AstronomicalPositionComponent)
       .position.clone();
     this.previousOrigin.copy(
       this.floatingOrigin?.origin ?? new THREE.Vector3(),
@@ -57,19 +61,22 @@ export class AstronomicalFlightSyncSystem {
     const origin = this.floatingOrigin?.origin ?? new THREE.Vector3();
     if (flight.externalMovement) {
       this.previousPosition.copy(transform.position);
+      this.previousAstronomicalPosition.copy(astronomical.position);
       this.previousOrigin.copy(origin);
       return;
     }
+    // A drive can finish within this step after already writing both positions.
     const worldDelta = transform.position
       .clone()
       .sub(this.previousPosition)
-      .add(origin.clone().sub(this.previousOrigin));
+      .add(origin.clone().sub(this.previousOrigin))
+      .multiplyScalar(this.metresPerLocalUnit)
+      .sub(astronomical.position.relativeTo(this.previousAstronomicalPosition));
     if (worldDelta.lengthSq() > 0) {
-      astronomical.position.addMeters(
-        worldDelta.multiplyScalar(this.metresPerLocalUnit),
-      );
+      astronomical.position.addMeters(worldDelta);
     }
     this.previousPosition.copy(transform.position);
+    this.previousAstronomicalPosition.copy(astronomical.position);
     this.previousOrigin.copy(origin);
   }
 
@@ -84,6 +91,7 @@ export class AstronomicalFlightSyncSystem {
       AstronomicalPositionComponent,
     );
     component.position.copy(position);
+    this.previousAstronomicalPosition.copy(position);
     this.previousPosition.copy(
       this.world.getComponent(this.entity, TransformComponent).position,
     );
@@ -95,5 +103,6 @@ export class AstronomicalFlightSyncSystem {
   dispose() {
     this.world = null;
     this.previousPosition = null;
+    this.previousAstronomicalPosition = null;
   }
 }

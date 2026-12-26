@@ -26,6 +26,7 @@ import {
   createPlanetaryHeightSampler,
   samplePlanetarySurface,
   supportsSolidTerrain,
+  terrainReliefBound,
 } from '../game/planets/planetaryTerrain.js';
 import {
   colorPlanetaryTerrainChunk,
@@ -235,6 +236,7 @@ export class PlanetaryTerrainDemo {
     this.collisionDebugError = null;
     this.group = new THREE.Group();
     this.terrainGroup = new THREE.Group();
+    this.terrainGroup.visible = !exploration;
     this.group.add(this.terrainGroup);
     this.diagnosticStars = new PlanetaryDiagnosticStars(engine.resourceManager);
     this.group.add(this.diagnosticStars.points);
@@ -529,7 +531,10 @@ export class PlanetaryTerrainDemo {
   installSolarSystem(systemId, solarSystem, initialBodyId = null) {
     this.clearBody();
     this.solarSystem = solarSystem;
-    if (this.backgroundStarfield?.universe !== this.universe) {
+    if (
+      !this.exploration &&
+      this.backgroundStarfield?.universe !== this.universe
+    ) {
       this.backgroundStarfield?.dispose();
       const firstSolidBody = this.getSolidBodies(solarSystem)[0]?.body;
       this.backgroundStarfield = new NavigableStarfield({
@@ -546,7 +551,7 @@ export class PlanetaryTerrainDemo {
         seed: `${this.seed}:planetary-background-stars`,
       });
     }
-    this.backgroundStarfield.setCurrentSystem(systemId);
+    this.backgroundStarfield?.setCurrentSystem(systemId);
     this.elements.systemSelect.value = systemId;
     const bodies = this.getSolidBodies(solarSystem);
     this.bodyById = new Map(bodies.map(({ body }) => [body.id, body]));
@@ -2713,32 +2718,4 @@ function validateDemoConfig(config) {
       'Terrain memory budget must accommodate the current and replacement covers.',
     );
   }
-}
-
-function terrainReliefBound(descriptor) {
-  const { profile } = descriptor;
-  const regional =
-    profile.regionalAmplitudeMetres * (1 + 0.48 + 0.48 ** 2 + 0.48 ** 3);
-  const mountains =
-    profile.mountainAmplitudeMetres * (1 + 0.52 + 0.52 ** 2 + 0.52 ** 3);
-  const local = profile.localAmplitudeMetres * 1.6;
-  const crater = profile.craters.reduce((total, { depth }) => total + depth, 0);
-  const surface = profile.surfaceBands.reduce(
-    (total, { amplitudeMetres }) => total + amplitudeMetres,
-    0,
-  );
-  const landforms = profile.landforms
-    ? profile.landforms.hillAmplitudeMetres +
-      profile.landforms.mountainAmplitudeMetres +
-      profile.landforms.canyonDepthMetres * 1.2
-    : 0;
-  return (
-    profile.continentalAmplitudeMetres +
-    regional +
-    mountains +
-    local +
-    crater +
-    surface +
-    landforms
-  );
 }

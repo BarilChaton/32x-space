@@ -35,7 +35,13 @@ import { AstronomicalFlightSyncSystem } from '../src/game/travel/astronomicalFli
 import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { RetroTravelEffects } from '../src/demos/retroTravelEffects.js';
 import { SectorNavigationDemo } from '../src/demos/sectorNavigationDemo.js';
+import { GameEnvironment } from '../src/game/gameEnvironment.js';
 import { InterstellarSystemEnvironment } from '../src/demos/interstellarSystemEnvironment.js';
+import {
+  celestialRadiusMetres,
+  METRES_PER_AU,
+} from '../src/demos/celestialScale.js';
+import { calculateSolarSystemPositions } from '../src/game/universe/solarSystemPositions.js';
 
 function createCruiseFixture({
   world = new World(),
@@ -176,11 +182,13 @@ test('interrupted propulsion saves restore safely and never resume cruise speed'
   drive.state = PROPULSION_STATES.CRUISE_TRAVEL;
   drive.destinationId = 'planet';
   drive.cruiseSpeed = 5000;
+  drive.cruiseLockName = 'Planet';
   drive.travelledMetres = 1200;
   assert.equal(drive.restoreGameState({ propulsion: drive.serialize() }), true);
   assert.equal(drive.state, PROPULSION_STATES.CONVENTIONAL);
   assert.equal(drive.destinationId, 'planet');
   assert.equal(drive.cruiseSpeed, 0);
+  assert.equal(drive.cruiseLockName, null);
   assert.equal(drive.warning, 'INTERRUPTED DRIVE RECOVERED');
 
   const world = new World();
@@ -220,7 +228,12 @@ test('restoring navigation restores solar time after changing systems', async ()
     flight: { player: 1, entity: 2 },
     currentEnvironmentId: 'home',
     currentPresentation: { elapsed: 99 },
-    engine: { transitions: { transition: async () => {} } },
+    engine: {
+      transitions: {
+        transition: async ({ frame }) => assert.equal(frame, null),
+      },
+    },
+    transitionToSystem: SectorNavigationDemo.prototype.transitionToSystem,
     prepareSystemEnvironment: async () => 'near',
     applyArrival() {},
     getArrival: () => ({}),
@@ -321,6 +334,269 @@ test('cruise converts destinations into the ship reference frame', () => {
   assert.ok(position.toVector3().z < 0);
   assert.equal(position.toVector3().x, 0);
   fixture.world.dispose();
+});
+
+test('proximity cruise accelerates in open space and smoothly slows for a moving untargeted moon', () => {
+  const moon = {
+    id: 'moon',
+    name: 'Moving Moon',
+    frameId: 'stellar',
+    position: new SegmentedPosition([10_000, 0, 0]),
+    nextPosition: new SegmentedPosition([10_000, 0, 0]),
+    radiusMetres: 20,
+  };
+  const fixture = createCruiseFixture({
+    destination: new SegmentedPosition([1_000, 0, -100_000]),
+    safetyBodies: [moon],
+    config: {
+      chargingSeconds: 0,
+      proximityEnabled: true,
+      autoSteer: false,
+      proximityMinimumSpeed: 10,
+      proximityDistanceMetres: 100,
+      acceleration: 10,
+      deceleration: 10,
+      maximumSpeed: 100,
+    },
+  });
+  const { cruise, world, entity } = fixture;
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  cruise.engage(entity, { destinationId: fixture.body.id });
+  world.fixedUpdate(0);
+  for (let i = 0; i < 8; i += 1) world.fixedUpdate(1);
+  assert.equal(drive.cruiseSpeed, 80);
+  const rotation = world.getComponent(entity, TransformComponent).rotation;
+  assert.ok(rotation.angleTo(new THREE.Quaternion()) < 1e-8);
+  assert.equal(drive.cruiseInfluenceName, 'Moving Moon');
+
+  const ship = world.getComponent(
+    entity,
+    AstronomicalPositionComponent,
+  ).position;
+  moon.position.copy(ship).addMeters(new THREE.Vector3(30, 0, 0));
+  moon.nextPosition.copy(moon.position);
+  world.fixedUpdate(1);
+  assert.equal(drive.cruiseSpeed, 70);
+  assert.equal(drive.state, PROPULSION_STATES.CRUISE_DECELERATION);
+  assert.equal(drive.cruiseInfluenceName, 'Moving Moon');
+  moon.position.copy(ship).addMeters(new THREE.Vector3(10_000, 0, 0));
+  moon.nextPosition.copy(moon.position);
+  world.fixedUpdate(1);
+  assert.equal(drive.cruiseSpeed, 80);
+  world.getComponent(entity, SpaceshipFlightComponent).controls.yaw = 1;
+  world.fixedUpdate(0.1);
+  assert.ok(rotation.angleTo(new THREE.Quaternion()) > 0);
+  world.dispose();
+});
+
+test('proximity cruise sweeps the nearest terrain envelope at high speed regardless of body order', () => {
+  const bodies = [200, 100].map((distance) => ({
+    id: `body-${distance}`,
+    name: `Body ${distance}`,
+    frameId: 'stellar',
+    position: new SegmentedPosition([0, 0, -distance]),
+    nextPosition: new SegmentedPosition([0, 0, -distance]),
+    radiusMetres: 10,
+    safetyRadiusMetres: 30,
+  }));
+  const fixture = createCruiseFixture({
+    destination: new SegmentedPosition([0, 0, -10_000]),
+    safetyBodies: bodies,
+    config: {
+      chargingSeconds: 0,
+      proximityEnabled: true,
+      proximityMinimumSpeed: 10,
+      proximityDistanceMetres: 100,
+      acceleration: 10,
+      deceleration: 10,
+      maximumSpeed: 1_000,
+    },
+  });
+  const { cruise, world, entity } = fixture;
+  cruise.engage(entity, { destinationId: fixture.body.id });
+  world.fixedUpdate(0);
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  drive.cruiseSpeed = 1_000;
+  world.fixedUpdate(1);
+  const ship = world.getComponent(
+    entity,
+    AstronomicalPositionComponent,
+  ).position;
+  assert.ok(ship.distanceTo(bodies[1].position) >= 35 - 1e-8);
+  assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
+  assert.equal(drive.cruiseSpeed, 0);
+  assert.equal(drive.warning, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+  world.dispose();
+});
+
+test('proximity cruise decelerates during approach to an unselected moon', () => {
+  const moon = {
+    id: 'moon',
+    name: 'Moon',
+    frameId: 'stellar',
+    position: new SegmentedPosition([0, 0, -500]),
+    nextPosition: new SegmentedPosition([0, 0, -500]),
+    radiusMetres: 20,
+  };
+  const { cruise, world, entity, body } = createCruiseFixture({
+    destination: new SegmentedPosition([0, 0, -10_000]),
+    safetyBodies: [moon],
+    config: {
+      chargingSeconds: 0,
+      proximityEnabled: true,
+      proximityMinimumSpeed: 10,
+      proximityDistanceMetres: 1_000,
+      acceleration: 10,
+      deceleration: 10,
+      maximumSpeed: 100,
+    },
+  });
+  cruise.engage(entity, { destinationId: body.id });
+  world.fixedUpdate(0);
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  let slowed = false;
+  for (let i = 0; i < 12; i += 1) {
+    const previous = drive.cruiseSpeed;
+    world.fixedUpdate(1);
+    assert.ok(Math.abs(drive.cruiseSpeed - previous) <= 10 + 1e-8);
+    if (drive.cruiseSpeed < previous) slowed = true;
+    assert.notEqual(drive.state, PROPULSION_STATES.COOLDOWN);
+  }
+  assert.equal(slowed, true);
+  assert.equal(drive.cruiseInfluenceName, 'Moon');
+  world.dispose();
+});
+
+test('cruise lock tracks a moving body and releases when the pilot steers away', () => {
+  const { cruise, world, entity, body } = createCruiseFixture({
+    destination: new SegmentedPosition([20, 0, -1_000]),
+    config: {
+      chargingSeconds: 0,
+      autoSteer: false,
+      aimAssistDegreesPerSecond: 2,
+      aimAssistResponse: 3,
+      aimAssistReleaseDegrees: 6,
+    },
+  });
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  const transform = world.getComponent(entity, TransformComponent);
+  const position = world.getComponent(
+    entity,
+    AstronomicalPositionComponent,
+  ).position;
+  const angleToBody = () =>
+    new THREE.Vector3(0, 0, -1)
+      .applyQuaternion(transform.rotation)
+      .angleTo(body.position.relativeTo(position));
+  cruise.engage(entity, { destinationId: body.id });
+  world.fixedUpdate(0);
+  assert.equal(cruise.setAimLock(entity, body.id), true);
+  assert.equal(drive.cruiseLockName, 'Planet');
+  const initialAngle = angleToBody();
+  for (let i = 0; i < 10; i += 1) world.fixedUpdate(0.1);
+  assert.ok(angleToBody() < initialAngle / 2);
+
+  body.position.addMeters(new THREE.Vector3(10, 0, 0));
+  const movedAngle = angleToBody();
+  for (let i = 0; i < 10; i += 1) world.fixedUpdate(0.1);
+  assert.ok(angleToBody() < movedAngle / 2);
+  world.getComponent(entity, SpaceshipFlightComponent).controls.yaw = 1;
+  for (let i = 0; i < 30; i += 1) world.fixedUpdate(0.1);
+  assert.equal(drive.cruiseLockName, null);
+  assert.ok(angleToBody() > THREE.MathUtils.degToRad(6));
+  world.dispose();
+});
+
+test('looking at a planet or moon acquires cruise lock without retargeting the destination', () => {
+  const planet = { id: 'planet' };
+  const moon = { id: 'moon' };
+  const star = { id: 'star' };
+  const solarSystem = { planets: [planet], moons: [moon], stars: [star] };
+  const propulsion = {
+    state: PROPULSION_STATES.CRUISE_TRAVEL,
+    destinationId: 'original',
+  };
+  let candidate = planet;
+  const locks = [];
+  const demo = {
+    syncCurrentSystem() {},
+    mapOpen: false,
+    navigation: {},
+    world: {
+      getComponent: (entity, type) =>
+        type === TransformComponent
+          ? { rotation: new THREE.Quaternion() }
+          : propulsion,
+    },
+    flight: { entity: 1 },
+    targeting: { update() {} },
+    updateLocalTargeting: () => candidate,
+    currentPresentation: { localTargeting: { solarSystem } },
+    cruise: { setAimLock: (entity, id) => locks.push(id) },
+  };
+  const input = { getAction: () => ({ pressed: false }) };
+  SectorNavigationDemo.prototype.fixedUpdate.call(demo, 0.1, input);
+  candidate = moon;
+  SectorNavigationDemo.prototype.fixedUpdate.call(demo, 0.1, input);
+  candidate = star;
+  SectorNavigationDemo.prototype.fixedUpdate.call(demo, 0.1, input);
+  assert.deepEqual(locks, ['planet', 'moon']);
+  assert.equal(propulsion.destinationId, 'original');
+});
+
+test('GAME cruise crosses hundreds of AU quickly and safely slows at its destination', () => {
+  const game = new GameEnvironment(null, null);
+  const targetPosition = new SegmentedPosition([0, 0, -655 * METRES_PER_AU]);
+  const star = {
+    id: 'star',
+    name: 'Star',
+    frameId: 'stellar',
+    position: new SegmentedPosition([0, 0, METRES_PER_AU]),
+    nextPosition: new SegmentedPosition([0, 0, METRES_PER_AU]),
+    radiusMetres: 696_000_000,
+  };
+  const planet = {
+    id: 'planet',
+    name: 'Planet',
+    frameId: 'stellar',
+    position: targetPosition,
+    nextPosition: targetPosition.clone(),
+    radiusMetres: 6_000_000,
+    safetyRadiusMetres: 6_100_000,
+  };
+  const { cruise, world, entity, body } = createCruiseFixture({
+    destination: targetPosition,
+    safetyBodies: [star, planet],
+    config: {
+      ...game.options.cruiseConfig,
+      chargingSeconds: 0,
+      arrivalSafetyDistance: 50_000,
+      terrainClearanceMetres: 10_000,
+    },
+  });
+  body.radiusMetres = planet.radiusMetres;
+  cruise.engage(entity, { destinationId: body.id });
+  world.fixedUpdate(0);
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  const step = 1 / 30;
+  for (let i = 0; i < 30 * 20; i += 1) world.fixedUpdate(step);
+  assert.ok(drive.cruiseSpeed > 100_000_000_000);
+  assert.ok(drive.travelledMetres > 10 * METRES_PER_AU);
+  let elapsed = 20;
+  while (drive.state !== PROPULSION_STATES.COOLDOWN && elapsed < 600) {
+    world.fixedUpdate(step);
+    elapsed += step;
+  }
+  assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
+  assert.ok(elapsed < 600, `Travel took ${elapsed} seconds`);
+  const ship = world.getComponent(
+    entity,
+    AstronomicalPositionComponent,
+  ).position;
+  const altitude = ship.distanceTo(targetPosition) - planet.radiusMetres;
+  assert.ok(altitude >= 160_000 - 1);
+  assert.ok(altitude < 2_000_000, `Stopped ${altitude} metres above surface`);
+  world.dispose();
 });
 
 test('cruise clamps swept travel at celestial safety boundaries and recovers from overlap', () => {
@@ -494,6 +770,224 @@ test('system safety bodies include untargeted stars, planets and moving moons', 
         bodies.find((body) => body.id === 'moon').position,
       ) > 0,
   );
+  environment.dispose();
+});
+
+function arrivalOrbit(semiMajorAxisAu, eccentricity = 0, inclinationRad = 0) {
+  return {
+    semiMajorAxisAu,
+    eccentricity,
+    inclinationRad,
+    ascendingNodeRad: 0,
+    argumentOfPeriapsisRad: 0,
+    meanAnomalyAtEpochRad: 0,
+    periodSeconds: 100,
+  };
+}
+
+function createArrivalEnvironment(solarSystem) {
+  return new InterstellarSystemEnvironment({
+    scene: new THREE.Scene(),
+    coordinates: new AstronomicalCoordinateSystem(),
+    solarSystem: {
+      systemId: 'arrival',
+      rings: [],
+      asteroidBelts: [],
+      ...solarSystem,
+    },
+  });
+}
+
+test('arrival remains beyond eccentric planetary, stellar and lunar orbits at every phase', () => {
+  const environment = createArrivalEnvironment({
+    stars: [
+      {
+        id: 'primary',
+        radiusSolar: 1,
+        orbit: arrivalOrbit(0.5, 0.3, Math.PI / 2),
+      },
+      { id: 'secondary', radiusSolar: 2, orbit: arrivalOrbit(4, 0.4) },
+    ],
+    planets: [
+      { id: 'inner', radiusKm: 6000, orbit: arrivalOrbit(1) },
+      { id: 'outer', radiusKm: 7000, orbit: arrivalOrbit(3, 0.5) },
+    ],
+    moons: [
+      {
+        id: 'moon',
+        parentPlanetId: 'outer',
+        radiusKm: 500,
+        orbit: arrivalOrbit(0.4, 0.2),
+      },
+    ],
+  });
+  const safetyDistanceMetres = 0.2 * METRES_PER_AU;
+  const options = { minimumDistanceMetres: 0, safetyDistanceMetres };
+  const arrival = environment.safeArrivalPosition(0, options);
+  assert.ok(arrival.length() > 3 * 1.5 * METRES_PER_AU);
+  for (const time of [0, 25, 50, 75, 100, 1000]) {
+    assert.deepEqual(environment.safeArrivalPosition(time, options), arrival);
+    const positions = calculateSolarSystemPositions(
+      environment.solarSystem,
+      time,
+    );
+    for (const body of [
+      ...environment.solarSystem.stars,
+      ...environment.solarSystem.planets,
+      ...environment.solarSystem.moons,
+    ]) {
+      const bodyPosition = new THREE.Vector3(
+        ...positions.get(body.id),
+      ).multiplyScalar(METRES_PER_AU);
+      assert.ok(
+        arrival.distanceTo(bodyPosition) >
+          celestialRadiusMetres(body) + safetyDistanceMetres,
+        `${body.id} at ${time}`,
+      );
+    }
+  }
+  environment.dispose();
+});
+
+test('planetless arrivals honor configurable minimum and every stellar safety envelope', () => {
+  const environment = createArrivalEnvironment({
+    stars: [
+      { id: 'primary', radiusSolar: 1 },
+      {
+        id: 'companion',
+        radiusSolar: 2,
+        orbit: arrivalOrbit(1, 0.5, Math.PI / 2),
+      },
+    ],
+    planets: [],
+    moons: [],
+  });
+  const distant = environment.safeArrivalPosition(0, {
+    minimumDistanceMetres: 5 * METRES_PER_AU,
+    safetyDistanceMetres: 100,
+  });
+  assert.equal(distant.length(), 6.5 * METRES_PER_AU);
+  const close = environment.safeArrivalPosition(0, {
+    minimumDistanceMetres: 0,
+    safetyDistanceMetres: 10_000,
+  });
+  for (const time of [0, 25, 50, 75]) {
+    const positions = calculateSolarSystemPositions(
+      environment.solarSystem,
+      time,
+    );
+    for (const star of environment.solarSystem.stars) {
+      const position = new THREE.Vector3(
+        ...positions.get(star.id),
+      ).multiplyScalar(METRES_PER_AU);
+      assert.ok(
+        close.distanceTo(position) > celestialRadiusMetres(star) + 10_000,
+      );
+      assert.ok(distant.distanceTo(position) >= 5 * METRES_PER_AU);
+    }
+  }
+  assert.throws(
+    () => environment.safeArrivalPosition(0, { minimumDistanceMetres: -1 }),
+    RangeError,
+  );
+  environment.dispose();
+});
+
+test('jump arrival uses the current star position and preserves flight speed and synchronized pose', async () => {
+  const environment = createArrivalEnvironment({
+    stars: [
+      {
+        id: 'primary',
+        radiusSolar: 1,
+        orbit: arrivalOrbit(0.5, 0, Math.PI / 2),
+      },
+    ],
+    planets: [{ id: 'planet', radiusKm: 6000, orbit: arrivalOrbit(2, 0.3) }],
+    moons: [],
+  });
+  const world = new World();
+  const entity = world.createEntity('ship');
+  const transform = world.addComponent(entity, new TransformComponent());
+  const flight = world.addComponent(entity, new SpaceshipFlightComponent());
+  flight.speed = 1234;
+  const astronomical = world.addComponent(
+    entity,
+    new AstronomicalPositionComponent(new SegmentedPosition(), 'stellar'),
+  );
+  world.addComponent(entity, new PropulsionStateComponent());
+  const navigation = new NavigationState(createUniverse());
+  navigation.setDestination('near');
+  const record = {
+    solarSystem: environment.solarSystem,
+    presentation: environment,
+    elapsed: 0,
+  };
+  const origin = new THREE.Vector3(1000, -2000, 3000);
+  let synchronized;
+  const demo = {
+    world,
+    engine: {
+      coordinates: environment.coordinates,
+      renderSystem: { resetInterpolation() {} },
+    },
+    systemEnvironments: new Map([['near', record]]),
+    floatingOrigin: { origin },
+    astronomicalSync: {
+      synchronize: (position) => (synchronized = position.clone()),
+    },
+    flight: { camera: { initialized: true } },
+    getArrival: SectorNavigationDemo.prototype.getArrival,
+    applyArrival: SectorNavigationDemo.prototype.applyArrival,
+  };
+  const jump = world.addSystem(
+    new JumpDriveSystem({
+      navigation,
+      transitions: {
+        transition: async () => {
+          record.elapsed = 25;
+        },
+      },
+      prepareDestination: async () => 'destination',
+      sourceEnvironmentForSystem: () => 'source',
+      entitiesForTransfer: () => [entity],
+      getDepartureDistanceMetres: () => 10,
+      getArrival: ({ destination }) => demo.getArrival(destination),
+      applyArrival: ({ entity: ship, destination }) =>
+        demo.applyArrival(ship, demo.getArrival(destination), {
+          preserveSpeed: true,
+        }),
+      config: {
+        jumpRangeLy: 2,
+        minimumSafeDepartureDistanceMetres: 1,
+        chargingSeconds: 0,
+        transitSeconds: 0,
+      },
+    }),
+  );
+  world.initialize();
+  assert.equal(jump.engage(entity), true);
+  jump.fixedUpdate(0);
+  await waitFor(() => jump.pending?.ready);
+  jump.fixedUpdate(0);
+  await waitFor(() => navigation.currentSystemId === 'near');
+  const star = new THREE.Vector3(
+    ...calculateSolarSystemPositions(environment.solarSystem, 25).get(
+      'primary',
+    ),
+  ).multiplyScalar(METRES_PER_AU);
+  const absolutePosition = transform.position.clone().add(origin);
+  const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
+    transform.rotation,
+  );
+  assert.ok(forward.distanceTo(star.sub(absolutePosition).normalize()) < 1e-12);
+  assert.ok(
+    astronomical.position.toVector3().distanceTo(absolutePosition) < 0.001,
+  );
+  assert.equal(synchronized.distanceTo(astronomical.position), 0);
+  assert.deepEqual(transform.previousPosition, transform.position);
+  assert.equal(flight.speed, 1234);
+  assert.equal(demo.flight.camera.initialized, false);
+  world.dispose();
   environment.dispose();
 });
 

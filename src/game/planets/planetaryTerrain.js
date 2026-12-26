@@ -8,6 +8,35 @@ import {
 export const PLANETARY_TERRAIN_GENERATOR_VERSION = '3';
 export const LEGACY_PLANETARY_TERRAIN_GENERATOR_VERSION = '2';
 
+/** Conservative bound on the magnitude of generated terrain relief. */
+export function terrainReliefBound(descriptor) {
+  const { profile } = descriptor;
+  const regional =
+    profile.regionalAmplitudeMetres * (1 + 0.48 + 0.48 ** 2 + 0.48 ** 3);
+  const mountains =
+    profile.mountainAmplitudeMetres * (1 + 0.52 + 0.52 ** 2 + 0.52 ** 3);
+  const local = profile.localAmplitudeMetres * 1.6;
+  const crater = profile.craters.reduce((total, { depth }) => total + depth, 0);
+  const surface = profile.surfaceBands.reduce(
+    (total, { amplitudeMetres }) => total + amplitudeMetres,
+    0,
+  );
+  const landforms = profile.landforms
+    ? profile.landforms.hillAmplitudeMetres +
+      profile.landforms.mountainAmplitudeMetres +
+      profile.landforms.canyonDepthMetres * 1.2
+    : 0;
+  return (
+    profile.continentalAmplitudeMetres +
+    regional +
+    mountains +
+    local +
+    crater +
+    surface +
+    landforms
+  );
+}
+
 /** Rejects terrain versions that cannot be regenerated faithfully. */
 export function validatePlanetaryTerrainVersion(version) {
   if (

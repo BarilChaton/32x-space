@@ -100,6 +100,11 @@ test('normal-flight body meshes and destinations preserve AU and kilometre scale
     environment.updateProjectedSizes(camera, 270);
     assert.equal(planet.visible, false);
     assert.equal(point.visible, true);
+    assert.equal(point.material.sizeAttenuation, false);
+    assert.ok(
+      point.material.size >= 1.5,
+      'distant bodies must cover a retro pixel',
+    );
   }
 
   for (const altitudeMetres of [700_000, 1_000]) {

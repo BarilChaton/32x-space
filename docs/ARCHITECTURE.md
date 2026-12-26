@@ -34,7 +34,7 @@ src/
   main.js           Electron main-process entry point
   main/             Main-process-only helpers, including save storage
   preload.js        Restricted Electron context bridge
-  renderer.js       Renderer composition root and demo selection
+  renderer.js       Renderer composition root, default GAME and demo selection
   index.css         Renderer styles
 docs/
   ARCHITECTURE.md   This guide
@@ -51,6 +51,13 @@ when it exercises game-like behavior; `src/game/` is for actual game rules and
 content rather than engine samples.
 
 ## Module responsibilities
+
+- `game/gameEnvironment.js` is the main playable entry. It specializes the
+  shared `game/planets/planetaryExplorationEnvironment.js` composition with a
+  minimal HUD and safe system-edge start. The exploration demo subclasses the
+  same runtime. Existing travel/flight/terrain composition helpers remain
+  shared from `demos/` without navigating between their screens; see
+  [GAME.md](./game/GAME.md).
 
 - `core/` constructs the engine and owns the fixed-step simulation and render
   loop. It composes reusable systems rather than implementing demo behavior.

@@ -1,5 +1,10 @@
 # Planetary Exploration Demo
 
+The same connected runtime now powers the default [GAME](./GAME.md) entry.
+GAME begins at the safe system edge; this development demo retains its
+close-planet start. Gameplay composition lives in
+`src/game/planets/planetaryExplorationEnvironment.js`.
+
 The demo composes the existing interstellar travel, local celestial targeting,
 spherical terrain, atmospheric renderer, floating origin and arcade flight
 systems. It starts facing a solid planet or moon from approximately 100 km
@@ -14,9 +19,27 @@ the nearby planet frame, labeled `SURFACE` with the body name. Assisted takeoff
 shows its actual surface-relative climb speed; landed speed is zero.
 On departure the label changes to `SYSTEM` and includes inherited orbital and
 rotational velocity, so the number can change without an actual velocity jump.
-Aim at another local body and use C
-for cruise; Enter confirms an interstellar star target. M opens the optional
-sector map; J still engages interstellar travel.
+
+## Connected exploration loop
+
+1. Fly away from the starting body. Aim the ship at a visible generated star
+   and press Enter (gamepad south) to confirm it; J (start/menu) charges the
+   jump. The HUD reports range, departure-distance and drive warnings. Q
+   cancels before the transition starts. M opens the optional sector map.
+2. In the destination system, aim at a planet or moon and press C (select/back)
+   for cruise. Cruise stops outside its safety boundary; fly the remaining
+   distance conventionally and brake as you approach the surface.
+3. Use L to land, E to exit and explore, E to re-enter, and T to take off.
+   The same ship and player travel with you; select another star and repeat.
+
+The sector has 250 deterministic systems for the current seed. Destinations
+must be within jump range, and jumps require sufficient distance from the
+departure star. Cruise has a minimum engagement distance and its safety
+boundaries may stop it near intervening bodies. Solid planets and moons use
+their generated physical radii and terrain seeds. Gas and ice giants have no
+solid terrain, and some systems may have no landable bodies. System resources
+are prepared during transit and previous-system resources are released on
+arrival; a scene menu or mandatory loading screen is not needed.
 
 Press L (gamepad D-pad down) to request assisted landing and T (D-pad up) to
 take off. By default landing requires conventional flight, a solid surface

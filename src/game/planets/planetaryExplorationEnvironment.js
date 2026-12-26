@@ -1,0 +1,1244 @@
+import * as THREE from 'three';
+import { SegmentedPosition } from '../../engine/coordinates/astronomicalCoordinates.js';
+import {
+  PersistentEntityComponent,
+  TransformComponent,
+} from '../../engine/ecs/components.js';
+import { PhysicsSystem } from '../../engine/physics/physicsSystem.js';
+import {
+  SpaceshipFlightComponent,
+  SpaceshipStateComponent,
+  VehicleCollisionComponent,
+} from '../../engine/controllers/flightSystem.js';
+import { RadialGravityComponent } from '../../engine/controllers/radialGravity.js';
+import { UniverseGenerator } from '../universe/universeGenerator.js';
+import {
+  createPlanetTerrainDescriptor,
+  supportsSolidTerrain,
+  terrainReliefBound,
+} from './planetaryTerrain.js';
+import { PlanetaryTerrainColliderManager } from './planetaryTerrainColliderManager.js';
+import {
+  PlanetaryFlightDynamicsSystem,
+  surfaceVelocity,
+} from './planetaryFlightDynamics.js';
+import { PlanetaryLandingSystem } from './planetaryLandingSystem.js';
+import {
+  PlanetaryReferenceFrame,
+  planetaryRotation,
+  toPlanetLocal,
+} from './planetaryReferenceFrame.js';
+import { SectorNavigationDemo } from '../../demos/sectorNavigationDemo.js';
+import { PlanetaryTerrainDemo } from '../../demos/planetaryTerrainDemo.js';
+import { PlanetaryShipSurface } from '../../demos/planetaryShipSurface.js';
+import {
+  capturePlanetaryFlight,
+  capturePlanetarySurface,
+  restorePlanetarySurface,
+  validatePlanetaryExplorationSave,
+  validatePlanetaryFlight,
+  validatePlanetarySurface,
+} from '../../demos/planetaryExplorationPersistence.js';
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../travel/propulsionState.js';
+
+/** Composes interplanetary travel with the existing streamed planetary terrain. */
+export class PlanetaryExplorationEnvironment {
+  static async create(engine, elements, options = {}) {
+    const demo = new this(engine, elements, options);
+    try {
+      await demo.initialize();
+      return demo;
+    } catch (error) {
+      demo.dispose();
+      throw error;
+    }
+  }
+
+  constructor(engine, elements, options = {}) {
+    this.engine = engine;
+    this.elements = elements;
+    this.options = options;
+    this.travel = null;
+    this.terrain = null;
+    this.physics = null;
+    this.dynamics = null;
+    this.planetEntity = null;
+    this.colliders = null;
+    this.activeBodyId = null;
+    this.activeSystemId = null;
+    this.gravity = null;
+    this.gravityBodyId = null;
+    this.error = null;
+    this.disposed = false;
+  }
+
+  async initialize() {
+    const seed = this.options.seed ?? createSeed();
+    const generator = new UniverseGenerator();
+    const universe = generator.generate(seed, undefined, {
+      planetaryTerrainVersion: this.options.planetaryTerrainVersion,
+    });
+    let initialSystemId = null;
+    for (const system of universe.systems) {
+      const solarSystem = generator.generateSolarSystem(universe, system.id);
+      if (
+        solarSystem.planets.some(supportsSolidTerrain) ||
+        solarSystem.moons.some(supportsSolidTerrain)
+      ) {
+        initialSystemId = system.id;
+        break;
+      }
+    }
+    if (!initialSystemId) {
+      throw new Error('Generated universe has no solid-surface bodies.');
+    }
+    this.travel = await SectorNavigationDemo.create(this.engine, {
+      ...this.options,
+      seed,
+      universe,
+      initialSystemId,
+      cruiseConfig: {
+        arrivalSafetyDistance: 50_000,
+        terrainClearanceMetres: 10_000,
+        ...this.options.cruiseConfig,
+      },
+    });
+    this.travel.simulationRate = 1;
+    if (this.travel.cruise.config.proximityEnabled) {
+      const reliefByPresentation = new WeakMap();
+      this.travel.cruise.getSafetyBodies = (delta) => {
+        const current = this.travel.currentPresentation?.presentation;
+        const bodies = this.travel.getCruiseSafetyBodies(delta);
+        if (!current) return bodies;
+        let relief = reliefByPresentation.get(current);
+        if (!relief) {
+          relief = new Map();
+          for (const body of [
+            ...current.solarSystem.planets,
+            ...current.solarSystem.moons,
+          ]) {
+            if (!supportsSolidTerrain(body)) continue;
+            relief.set(
+              body.id,
+              terrainReliefBound(
+                createPlanetTerrainDescriptor(body, {
+                  isMoon: Boolean(body.parentPlanetId),
+                  version:
+                    this.travel.universe.generatorVersions?.planetaryTerrain,
+                }),
+              ),
+            );
+          }
+          reliefByPresentation.set(current, relief);
+        }
+        return bodies.map((body) => ({
+          ...body,
+          safetyRadiusMetres: body.radiusMetres + (relief.get(body.id) ?? 0),
+        }));
+      };
+    }
+
+    this.physics = await PhysicsSystem.create();
+    const flight = this.travel.flight;
+    Object.assign(flight.settings, this.options.flightInput);
+    this.engine.world.removeSystem(flight.flightSystem);
+    this.bodyMotionSystem = this.engine.world.addSystem({
+      fixedUpdate: (delta) => this.updateBodyMotion(delta),
+    });
+    this.engine.world.addSystem(this.physics);
+    flight.flightSystem.physics = this.physics;
+    this.travel.floatingOrigin.physics = this.physics;
+    const shipTransform = this.engine.world.getComponent(
+      flight.entity,
+      TransformComponent,
+    );
+    const collision = this.engine.world.getComponent(
+      flight.entity,
+      VehicleCollisionComponent,
+    );
+    if (collision) {
+      collision.maxSweepStep = 100;
+      this.physics.createBox(
+        flight.entity,
+        collision.halfExtents,
+        shipTransform,
+      );
+    }
+
+    this.terrain = new PlanetaryTerrainDemo(this.engine, this.elements, {
+      seed,
+      universe,
+      exploration: {
+        getSystemId: () => this.travel.navigation.currentSystemId,
+        getBodyPosition: (bodyId, alpha) =>
+          this.getRenderBodyPosition(bodyId, alpha),
+        getBodyRotation: (bodyId, alpha) =>
+          this.getRenderBodyRotation(bodyId, alpha),
+        getObserverPosition: (bodyId) => this.getObserverPosition(bodyId),
+        prepareRenderCover: (leaves) => this.prepareSurfaceRenderCover(leaves),
+      },
+    });
+    this.activeSystemId = this.travel.navigation.currentSystemId;
+    this.activeBodyId = this.terrain.selectedBody?.id ?? null;
+    if (!this.options.startAtSystemArrival) this.placeShipNearBody();
+    this.engine.world.addComponent(
+      flight.entity,
+      new SpaceshipStateComponent({ state: SpaceshipStateComponent.IN_FLIGHT }),
+    );
+    this.dynamics = new PlanetaryFlightDynamicsSystem({
+      ...this.options.flightAssistance,
+      entity: flight.entity,
+      physics: this.physics,
+      getBody: () => this.getDynamicsBody(),
+    });
+    this.shipFrame = new PlanetaryReferenceFrame({
+      ...this.options.planetFrame,
+      world: this.engine.world,
+      frames: flight.frames,
+      entity: flight.entity,
+      dynamics: this.dynamics,
+    });
+    this.travel.onSystemTransfer = () => {
+      this.releasePlanetFrame();
+      this.frameBodyId = null;
+      this.frameBodyPosition = null;
+      this.frameBodyElapsed = null;
+      this.dynamics.gravityVelocity.set(0, 0, 0);
+      this.dynamics.frameDrift.set(0, 0, 0);
+    };
+    this.initialFrameCapture = true;
+    this.flightPreparation = this.engine.world.addSystem({
+      fixedUpdate: () => this.dynamics.prepareFlight(),
+    });
+    this.landing = this.engine.world.addSystem(
+      new PlanetaryLandingSystem({
+        ...this.options.landingAssist,
+        entity: flight.entity,
+        physics: this.physics,
+        getBody: () => this.getDynamicsBody(),
+        hasCoverage: (position, margin) =>
+          this.colliders?.covers(position, margin) ?? false,
+        dynamics: this.dynamics,
+      }),
+    );
+    this.engine.world.addSystem(flight.flightSystem);
+    this.engine.world.addSystem(this.dynamics);
+    this.frameCommitSystem = this.engine.world.addSystem({
+      fixedUpdate: () => this.shipFrame.commit(),
+    });
+    const controlledForTravel = () =>
+      (this.engine.world.getComponent(flight.entity, SpaceshipStateComponent)
+        ?.state ?? SpaceshipStateComponent.IN_FLIGHT) ===
+      SpaceshipStateComponent.IN_FLIGHT
+        ? flight.entity
+        : null;
+    this.travel.cruise.getControlledEntity = controlledForTravel;
+    this.travel.jump.getControlledEntity = controlledForTravel;
+    this.travel.hud.getTravelStatus = () => {
+      const status = this.travel.getTravelStatus();
+      const state =
+        this.engine.world.getComponent(flight.entity, SpaceshipStateComponent)
+          ?.state ?? SpaceshipStateComponent.IN_FLIGHT;
+      const body = this.getDynamicsBody();
+      const transform = this.engine.world.getComponent(
+        flight.entity,
+        TransformComponent,
+      );
+      const shipFlight = this.engine.world.getComponent(
+        flight.entity,
+        SpaceshipFlightComponent,
+      );
+      const telemetry = this.getFlightTelemetry(transform, shipFlight, body);
+      return {
+        ...status,
+        velocity:
+          status.state === PROPULSION_STATES.CONVENTIONAL
+            ? telemetry.displayedSpeed
+            : status.velocity,
+        velocityReference:
+          status.state === PROPULSION_STATES.CONVENTIONAL
+            ? telemetry.velocityReference
+            : 'DRIVE',
+        state:
+          state === SpaceshipStateComponent.IN_FLIGHT ? status.state : state,
+        warning:
+          this.landing.message ??
+          (this.error
+            ? 'TERRAIN COLLISION STREAM FAILED - CHECK SETTINGS'
+            : null) ??
+          status.warning,
+      };
+    };
+    this.travel.hud.root.querySelector('.navigation-hud__hint').textContent +=
+      ' / L LAND / T TAKE OFF';
+    flight.getSpeedStatus = () => {
+      const propulsion = this.engine.world.getComponent(
+        flight.entity,
+        PropulsionStateComponent,
+      );
+      const shipFlight = this.engine.world.getComponent(
+        flight.entity,
+        SpaceshipFlightComponent,
+      );
+      if (propulsion.state !== PROPULSION_STATES.CONVENTIONAL) {
+        return { velocity: shipFlight.speed, velocityReference: 'DRIVE' };
+      }
+      const telemetry = this.getFlightTelemetry(
+        this.engine.world.getComponent(flight.entity, TransformComponent),
+        shipFlight,
+        this.getDynamicsBody(),
+      );
+      return {
+        velocity: telemetry.displayedSpeed,
+        velocityReference: telemetry.velocityReference,
+      };
+    };
+    this.system = this.engine.world.addSystem({
+      fixedUpdate: () => this.updateCollisionCover(),
+      update: () => this.updateExploration(),
+    });
+    this.surface = new PlanetaryShipSurface(this);
+    this.previousObserver = this.travel.floatingOrigin.getObserverPosition;
+    this.travel.floatingOrigin.getObserverPosition = () =>
+      this.engine.world.getComponent(
+        this.surface.onFoot ? flight.player : flight.entity,
+        TransformComponent,
+      ).position;
+    // Publish coordinates after cruise, frame motion and conventional integration.
+    this.engine.world.removeSystem(this.travel.astronomicalSync);
+    this.engine.world.addSystem(this.travel.astronomicalSync);
+  }
+
+  /** Reports conventional velocities in stellar axes, independently of render-origin shifts. */
+  getFlightTelemetry(transform, flight, body) {
+    const attached = this.shipFrame.parent !== null;
+    const relativeVelocity = surfaceVelocity(
+      transform,
+      flight,
+      this.dynamics.gravityVelocity,
+      this.dynamics.frameDrift,
+    );
+    const state = this.engine.world.getComponent(
+      this.travel.flight.entity,
+      SpaceshipStateComponent,
+    )?.state;
+    if (state && state !== SpaceshipStateComponent.IN_FLIGHT) {
+      relativeVelocity.copy(this.landing.velocity);
+    }
+    const orbitalVelocity =
+      body && this.orbitalVelocity
+        ? this.orbitalVelocity.clone()
+        : new THREE.Vector3();
+    const frameVelocity =
+      body && this.frameVelocity
+        ? this.frameVelocity.clone()
+        : new THREE.Vector3();
+    const systemVelocity = relativeVelocity
+      .clone()
+      .add(attached ? frameVelocity : new THREE.Vector3());
+    const planetCenterVelocity = systemVelocity.clone().sub(orbitalVelocity);
+    const planetSurfaceVelocity = systemVelocity.clone().sub(frameVelocity);
+    const nearPlanet =
+      body &&
+      (attached ||
+        transform.position.distanceTo(body.position) <
+          body.descriptor.radiusMetres * this.shipFrame.enterRadius);
+    return {
+      systemVelocity,
+      orbitalVelocity,
+      planetCenterVelocity,
+      planetSurfaceVelocity,
+      displayedSpeed: (nearPlanet
+        ? planetSurfaceVelocity
+        : systemVelocity
+      ).length(),
+      velocityReference: nearPlanet
+        ? `SURFACE ${body.name ?? body.id}`
+        : 'SYSTEM',
+      activeFrame: attached ? body.id : 'SYSTEM',
+    };
+  }
+
+  placeShipNearBody() {
+    const record = this.travel.currentPresentation;
+    const presentation = record.presentation;
+    const destination = presentation.destination(
+      this.terrain.selectedBody.id,
+      record.elapsed,
+    );
+    if (!destination) throw new Error('Initial planetary body is unavailable.');
+    const star = presentation.destination(
+      record.solarSystem.stars[0].id,
+      record.elapsed,
+    );
+    if (!star) throw new Error('Initial stellar position is unavailable.');
+    const towardStar = star.position
+      .relativeTo(destination.position)
+      .normalize();
+    const directions = [
+      towardStar,
+      towardStar.clone().negate(),
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(0, -1, 0),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, -1),
+    ];
+    const safetyBodies = presentation.safetyBodies(
+      record.elapsed,
+      record.elapsed,
+    );
+    for (const direction of directions) {
+      if (direction.lengthSq() === 0) continue;
+      const elevation = this.terrain.heightSampler(
+        toPlanetLocal(direction, {
+          rotation: planetaryRotation(this.terrain.selectedBody, record.elapsed)
+            .rotation,
+        }).toArray(),
+      );
+      const distance =
+        destination.radiusMetres + Math.max(0, elevation) + 100_000;
+      const astronomicalPosition = destination.position
+        .clone()
+        .addMeters(direction.clone().multiplyScalar(distance));
+      const clear = safetyBodies.every(
+        (body) =>
+          body.id === destination.id ||
+          astronomicalPosition.distanceTo(body.position) >
+            body.radiusMetres + 10_000,
+      );
+      if (!clear) continue;
+      const rotation = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 0, -1),
+        direction.clone().negate(),
+      );
+      this.travel.applyArrival(this.travel.flight.entity, {
+        position: astronomicalPosition.toVector3(),
+        astronomicalPosition,
+        rotation,
+      });
+      this.travel.floatingOrigin.rebaseObserver(
+        this.engine.world.getComponent(
+          this.travel.flight.entity,
+          TransformComponent,
+        ).position,
+      );
+      this.travel.cruise.setDestination(
+        this.travel.flight.entity,
+        destination.id,
+      );
+      this.travel.updateLocalTargeting();
+      this.frameBodyId = destination.id;
+      this.frameBodyPosition = destination.position.clone();
+      return;
+    }
+    throw new Error('Unable to find a safe initial planetary approach.');
+  }
+
+  getBodyPosition(bodyId) {
+    const record = this.travel?.currentPresentation;
+    if (!record?.presentation.bodies.has(bodyId)) return null;
+    return record.presentation.renderPosition(bodyId, record.elapsed);
+  }
+
+  getRenderBodyPosition(bodyId, alpha = 1) {
+    if (this.planetEntity !== null && bodyId === this.activeBodyId) {
+      return this.engine.renderSystem.getInterpolatedTransform(
+        this.planetEntity,
+        alpha,
+      ).position;
+    }
+    return this.getBodyPosition(bodyId);
+  }
+
+  getRenderBodyRotation(bodyId, alpha = 1) {
+    if (this.planetEntity !== null && bodyId === this.activeBodyId) {
+      return this.engine.renderSystem.getInterpolatedTransform(
+        this.planetEntity,
+        alpha,
+      ).rotation;
+    }
+    const record = this.travel.currentPresentation;
+    const body = record.solarSystem.planets
+      .concat(record.solarSystem.moons)
+      .find((candidate) => candidate.id === bodyId);
+    if (!body) return null;
+    return planetaryRotation(body, record.elapsed).rotation;
+  }
+
+  updateBodyMotion(delta) {
+    const record = this.travel.currentPresentation;
+    const bodyId = this.terrain?.selectedBody?.id;
+    const body =
+      bodyId && record?.presentation.destination(bodyId, record.elapsed);
+    if (!body) {
+      this.releasePlanetFrame();
+      this.frameBodyId = null;
+      this.frameBodyPosition = null;
+      this.frameBodyElapsed = null;
+      return;
+    }
+    const ship = this.engine.world.getComponent(
+      this.travel.flight.entity,
+      TransformComponent,
+    );
+    const flight = this.engine.world.getComponent(
+      this.travel.flight.entity,
+      SpaceshipFlightComponent,
+    );
+    const position = this.getBodyPosition(bodyId);
+    const rotation = planetaryRotation(
+      this.terrain.selectedBody,
+      record.elapsed,
+    );
+    const previousTime = record.elapsed - delta * this.travel.simulationRate;
+    const previousBodyPosition =
+      this.frameBodyId === bodyId && this.frameBodyPosition
+        ? this.frameBodyPosition
+        : record.presentation.destination(bodyId, previousTime).position;
+    const bodyDisplacement = body.position.relativeTo(previousBodyPosition);
+    const linearVelocity = bodyDisplacement.clone().divideScalar(delta);
+    const angularVelocity = rotation.angularVelocity.multiplyScalar(
+      this.travel.simulationRate,
+    );
+    this.orbitalVelocity = linearVelocity.clone();
+    this.frameVelocity = linearVelocity
+      .clone()
+      .add(angularVelocity.clone().cross(ship.position.clone().sub(position)));
+    if (this.planetEntity !== null && this.planetFrameBodyId !== bodyId) {
+      this.releasePlanetFrame();
+    }
+    this.frameBodyId = bodyId;
+    this.frameBodyPosition = body.position.clone();
+    this.frameBodyElapsed = record.elapsed;
+    const previousPosition = position.clone().sub(bodyDisplacement);
+    const distance = ship.position.distanceTo(
+      this.planetEntity === null
+        ? previousPosition
+        : this.engine.world.getComponent(this.planetEntity, TransformComponent)
+            .position,
+    );
+    const frameDistance =
+      body.radiusMetres *
+      (this.shipFrame.parent === null
+        ? this.shipFrame.enterRadius
+        : this.shipFrame.exitRadius);
+    if (
+      this.planetEntity === null &&
+      distance < frameDistance &&
+      !flight.externalMovement
+    ) {
+      this.planetEntity = this.engine.world.createEntity(
+        `Planet frame ${bodyId}`,
+      );
+      this.engine.world.addComponent(
+        this.planetEntity,
+        new TransformComponent({
+          position: previousPosition,
+          rotation: planetaryRotation(this.terrain.selectedBody, previousTime)
+            .rotation,
+        }),
+      );
+      this.engine.world.addComponent(
+        this.planetEntity,
+        this.getDynamicsBody().gravity,
+      );
+      this.planetFrameBodyId = bodyId;
+    }
+    if (this.planetEntity !== null) {
+      const planet = this.engine.world.getComponent(
+        this.planetEntity,
+        TransformComponent,
+      );
+      const frameVelocity = linearVelocity
+        .clone()
+        .add(
+          angularVelocity
+            .clone()
+            .cross(ship.position.clone().sub(planet.position)),
+        );
+      // Change velocity bases before carrying the ship through this step's frame motion.
+      if (flight.externalMovement || distance > frameDistance) {
+        if (flight.externalMovement) this.shipFrame.commit();
+        this.shipFrame.setParent(null, frameVelocity);
+      } else if (this.shipFrame.parent === null) {
+        this.shipFrame.setParent(this.planetEntity, frameVelocity, {
+          initial: this.initialFrameCapture,
+        });
+      }
+      const deltaRotation = rotation.rotation
+        .clone()
+        .multiply(planet.rotation.clone().invert());
+      planet.position.copy(position);
+      planet.rotation.copy(rotation.rotation);
+      if (this.shipFrame.parent !== null) {
+        this.dynamics.gravityVelocity.applyQuaternion(deltaRotation);
+        this.dynamics.frameDrift.applyQuaternion(deltaRotation);
+      }
+      this.travel.flight.frames.sync();
+      this.frameVelocity = linearVelocity
+        .clone()
+        .add(
+          angularVelocity.clone().cross(ship.position.clone().sub(position)),
+        );
+      this.initialFrameCapture = false;
+    }
+  }
+
+  getObserverPosition(bodyId) {
+    const bodyPosition =
+      this.terrain?.selectedBody?.id === bodyId
+        ? this.terrain.group.position
+        : this.getBodyPosition(bodyId);
+    if (!bodyPosition) return this.engine.camera.position;
+    return this.engine.camera
+      .getWorldPosition(new THREE.Vector3())
+      .sub(bodyPosition)
+      .applyQuaternion(this.terrain.group.quaternion.clone().invert());
+  }
+
+  getDynamicsBody() {
+    if (!this.terrain?.descriptor || !this.terrain.selectedBody) return null;
+    const position =
+      this.planetEntity !== null
+        ? this.engine.world.getComponent(this.planetEntity, TransformComponent)
+            .position
+        : this.getBodyPosition(this.terrain.selectedBody.id);
+    if (!position) return null;
+    if (this.gravityBodyId !== this.terrain.selectedBody.id) {
+      this.gravityBodyId = this.terrain.selectedBody.id;
+      this.gravity = new RadialGravityComponent({
+        radiusMetres: this.terrain.descriptor.radiusMetres,
+        surfaceGravityMS2: this.terrain.descriptor.surfaceGravityMS2,
+      });
+    }
+    return {
+      id: this.terrain.selectedBody.id,
+      name: this.terrain.selectedBody.name,
+      position,
+      rotation:
+        this.planetEntity !== null
+          ? this.engine.world.getComponent(
+              this.planetEntity,
+              TransformComponent,
+            ).rotation
+          : planetaryRotation(
+              this.terrain.selectedBody,
+              this.travel.currentPresentation.elapsed,
+            ).rotation,
+      descriptor: this.terrain.descriptor,
+      gravity: this.gravity,
+      heightSampler: this.terrain.heightSampler,
+    };
+  }
+
+  /** Captures stable exploration state; generated terrain and runtime frames are rebuilt. */
+  captureSaveState() {
+    if (this.travel.jump.pending) {
+      throw new Error('Wait for interstellar travel to finish before saving.');
+    }
+    const state = this.engine.world.getComponent(
+      this.travel.flight.entity,
+      SpaceshipStateComponent,
+    )?.state;
+    let planetaryExploration;
+    if (state === SpaceshipStateComponent.LANDED) {
+      planetaryExploration = capturePlanetarySurface(this);
+    } else if (state === SpaceshipStateComponent.IN_FLIGHT) {
+      planetaryExploration = capturePlanetaryFlight(this);
+    } else {
+      throw new Error('Wait for landing or takeoff to finish before saving.');
+    }
+    const gameState = this.travel.saveGameState({
+      planetaryExploration,
+    });
+    if (
+      this.shipFrame.parent !== null &&
+      Number.isFinite(this.frameBodyElapsed)
+    ) {
+      gameState.travel.solarTimeSeconds = this.frameBodyElapsed;
+    }
+    return {
+      manifest: this.travel.universe.manifest,
+      world: { entities: [] },
+      gameState,
+      worldDeltas: [],
+    };
+  }
+
+  /** Restores the saved planet and local poses while fixed-step simulation is paused. */
+  async restoreSurfaceGameState(gameState) {
+    const saved = validatePlanetarySurface(gameState?.planetaryExploration);
+    const time = gameState?.travel?.solarTimeSeconds;
+    if (!Number.isFinite(time) || time < 0) {
+      throw new TypeError('Saved planetary simulation time is invalid.');
+    }
+    if (!(await this.travel.restoreGameState(gameState))) {
+      throw new Error('Saved navigation does not match this universe.');
+    }
+    if (
+      this.travel.navigation.currentSystemId !==
+      gameState.navigation.currentSystemId
+    ) {
+      throw new Error('The saved star system is unavailable.');
+    }
+    this.releasePlanetFrame();
+    this.activeSystemId = this.travel.navigation.currentSystemId;
+    this.terrain.selectSystem(this.activeSystemId);
+    if (!this.terrain.bodyById.has(saved.bodyId)) {
+      throw new Error('The saved planet is unavailable.');
+    }
+    if (this.terrain.selectedBody?.id !== saved.bodyId) {
+      this.terrain.selectBody(saved.bodyId);
+    }
+    this.activeBodyId = saved.bodyId;
+    const record = this.travel.currentPresentation;
+    const destination = record.presentation.destination(saved.bodyId, time);
+    if (!destination)
+      throw new Error('The saved planet position is unavailable.');
+    const rotation = planetaryRotation(
+      this.terrain.selectedBody,
+      time,
+    ).rotation;
+    const offset = new THREE.Vector3(...saved.ship.position).applyQuaternion(
+      rotation,
+    );
+    const astronomicalPosition = destination.position.clone().addMeters(offset);
+    const shipRotation = rotation
+      .clone()
+      .multiply(new THREE.Quaternion(...saved.ship.rotation))
+      .normalize();
+    const flight = this.travel.flight;
+    this.travel.applyArrival(flight.entity, {
+      position: astronomicalPosition.toVector3(),
+      astronomicalPosition,
+      rotation: shipRotation,
+    });
+    this.travel.floatingOrigin.rebaseObserver(
+      this.engine.world.getComponent(flight.entity, TransformComponent)
+        .position,
+    );
+    const position = this.getBodyPosition(saved.bodyId);
+    const body = this.getDynamicsBody();
+    this.planetEntity = this.engine.world.createEntity(
+      `Planet frame ${saved.bodyId}`,
+    );
+    this.engine.world.addComponent(
+      this.planetEntity,
+      new TransformComponent({ position, rotation }),
+    );
+    this.engine.world.addComponent(this.planetEntity, body.gravity);
+    this.planetFrameBodyId = saved.bodyId;
+    this.frameBodyId = saved.bodyId;
+    this.frameBodyPosition = destination.position.clone();
+    this.frameBodyElapsed = time;
+    this.shipFrame.setParent(this.planetEntity, new THREE.Vector3(), {
+      initial: true,
+    });
+    this.initialFrameCapture = false;
+    this.restoringSurface = true;
+    restorePlanetarySurface(this, saved);
+    this.travel.astronomicalSync.synchronize(astronomicalPosition);
+    await this.waitForRestoredSurface();
+    this.restoringSurface = false;
+  }
+
+  /** Restores conventional flight in its saved system or moving planet frame. */
+  async restoreFlightGameState(gameState) {
+    const saved = validatePlanetaryFlight(gameState?.planetaryExploration);
+    const time = gameState?.travel?.solarTimeSeconds;
+    if (!Number.isFinite(time) || time < 0) {
+      throw new TypeError('Saved planetary simulation time is invalid.');
+    }
+    if (
+      saved.systemId !== gameState?.navigation?.currentSystemId ||
+      !(await this.travel.restoreGameState(gameState)) ||
+      this.travel.navigation.currentSystemId !== saved.systemId
+    ) {
+      throw new Error('Saved navigation does not match this universe.');
+    }
+    this.releasePlanetFrame();
+    this.frameBodyId = null;
+    this.frameBodyPosition = null;
+    this.frameBodyElapsed = null;
+    this.activeSystemId = saved.systemId;
+    this.terrain.selectSystem(saved.systemId);
+    if (
+      saved.selectedBodyId &&
+      !this.terrain.bodyById.has(saved.selectedBodyId)
+    ) {
+      throw new Error('The saved planetary selection is unavailable.');
+    }
+    if (
+      saved.selectedBodyId &&
+      this.terrain.selectedBody?.id !== saved.selectedBodyId
+    ) {
+      this.terrain.selectBody(saved.selectedBodyId);
+    }
+    this.activeBodyId = saved.selectedBodyId;
+    const flight = this.travel.flight;
+    const ship = flight.entity;
+    const player = flight.player;
+    const world = this.engine.world;
+    if (
+      world.getComponent(ship, PersistentEntityComponent)?.id !==
+        saved.shipId ||
+      world.getComponent(player, PersistentEntityComponent)?.id !==
+        saved.playerId
+    ) {
+      throw new Error('Saved pilot or ship does not match this universe.');
+    }
+
+    let astronomicalPosition;
+    let rotation;
+    let body = null;
+    if (saved.referenceFrame.type === 'planet') {
+      body = this.getDynamicsBody();
+      if (!body || body.id !== saved.referenceFrame.bodyId) {
+        throw new Error('The saved planetary reference frame is unavailable.');
+      }
+      const destination =
+        this.travel.currentPresentation.presentation.destination(body.id, time);
+      if (!destination) {
+        throw new Error('The saved planet position is unavailable.');
+      }
+      const planetRotation = planetaryRotation(
+        this.terrain.selectedBody,
+        time,
+      ).rotation;
+      const localPosition = new THREE.Vector3(...saved.position.planetLocal);
+      astronomicalPosition = destination.position
+        .clone()
+        .addMeters(localPosition.clone().applyQuaternion(planetRotation));
+      rotation = planetRotation
+        .clone()
+        .multiply(new THREE.Quaternion(...saved.rotation))
+        .normalize();
+    } else {
+      astronomicalPosition = SegmentedPosition.fromJSON(
+        saved.position.astronomical,
+      );
+      if (
+        astronomicalPosition.segmentSize !== this.engine.coordinates.segmentSize
+      ) {
+        throw new TypeError(
+          'Saved astronomical position uses an incompatible coordinate scale.',
+        );
+      }
+      rotation = new THREE.Quaternion(...saved.rotation).normalize();
+    }
+    const transformPosition = astronomicalPosition.toVector3();
+    this.travel.applyArrival(ship, {
+      position: transformPosition,
+      astronomicalPosition,
+      rotation,
+    });
+    this.travel.floatingOrigin.rebaseObserver(
+      world.getComponent(ship, TransformComponent).position,
+    );
+
+    const shipFlight = world.getComponent(ship, SpaceshipFlightComponent);
+    const shipState = world.getComponent(ship, SpaceshipStateComponent);
+    shipState.state = SpaceshipStateComponent.IN_FLIGHT;
+    shipFlight.motionLocked = false;
+    shipFlight.externalMovement = false;
+    shipFlight.speed = saved.velocity.speed;
+    Object.assign(shipFlight.controls, {
+      pitch: 0,
+      yaw: 0,
+      roll: 0,
+      thrust: 0,
+      brake: 0,
+      boost: false,
+    });
+    flight.settings = { ...saved.inputSettings };
+    flight.camera.mode = saved.camera.mode;
+    flight.camera.look.yaw = saved.camera.look.yaw;
+    flight.camera.look.pitch = saved.camera.look.pitch;
+    flight.camera.initialized = false;
+    flight.ownership.restoreOwnership(player);
+    if (
+      saved.pilot.device !== 'gamepad' ||
+      (this.engine.input.gamepads?.pads?.size ?? 0) > 0
+    ) {
+      this.engine.input.activeDevice = saved.pilot.device;
+    }
+    this.dynamics.gravityVelocity.fromArray(saved.velocity.gravity);
+    this.dynamics.frameDrift.fromArray(saved.velocity.drift);
+    this.dynamics.bodyId = saved.selectedBodyId;
+    this.frameVelocity = new THREE.Vector3(...saved.velocity.frame);
+    this.orbitalVelocity = new THREE.Vector3(...saved.velocity.orbital);
+    this.landing.anchor = null;
+    this.landing.stateComponent = shipState;
+    this.landing.velocity.set(0, 0, 0);
+
+    this.initialFrameCapture = false;
+    if (body) {
+      const destination =
+        this.travel.currentPresentation.presentation.destination(body.id, time);
+      const planetRotation = planetaryRotation(
+        this.terrain.selectedBody,
+        time,
+      ).rotation;
+      this.frameBodyId = body.id;
+      this.frameBodyPosition = destination.position.clone();
+      this.frameBodyElapsed = time;
+      this.planetEntity = world.createEntity(`Planet frame ${body.id}`);
+      world.addComponent(
+        this.planetEntity,
+        new TransformComponent({
+          position: this.getBodyPosition(body.id),
+          rotation: planetRotation,
+        }),
+      );
+      world.addComponent(this.planetEntity, body.gravity);
+      this.planetFrameBodyId = body.id;
+      this.shipFrame.setParent(this.planetEntity, this.frameVelocity, {
+        initial: true,
+      });
+      this.dynamics.gravityVelocity.applyQuaternion(planetRotation);
+      this.dynamics.frameDrift.applyQuaternion(planetRotation);
+      const localShipPosition = new THREE.Vector3(
+        ...saved.position.planetLocal,
+      );
+      if (localShipPosition.length() <= body.descriptor.radiusMetres * 8) {
+        this.restoringSurface = true;
+        try {
+          await this.waitForRestoredSurface();
+        } finally {
+          this.restoringSurface = false;
+        }
+        const collision = world.getComponent(ship, VehicleCollisionComponent);
+        if (
+          !this.physics.boxClear(
+            ship,
+            world.getComponent(ship, TransformComponent).position,
+            world.getComponent(ship, TransformComponent).rotation,
+            collision.halfExtents,
+          )
+        ) {
+          throw new Error('Saved ship position is obstructed by terrain.');
+        }
+      }
+    }
+    this.physics.setPose(
+      ship,
+      world.getComponent(ship, TransformComponent).position,
+      world.getComponent(ship, TransformComponent).rotation,
+    );
+    this.engine.renderSystem.resetInterpolation(ship);
+    this.engine.renderSystem.resetInterpolation(player);
+  }
+
+  async restorePlanetaryExplorationGameState(gameState) {
+    const saved = validatePlanetaryExplorationSave(
+      gameState?.planetaryExploration,
+    );
+    if (saved.version === 1) {
+      await this.restoreSurfaceGameState(gameState);
+    } else {
+      await this.restoreFlightGameState(gameState);
+    }
+  }
+
+  async waitForRestoredSurface() {
+    const deadline = performance.now() + 90_000;
+    for (;;) {
+      if (this.disposed) throw new Error('Surface loading was cancelled.');
+      const diagnostics = this.terrain.getDiagnostics();
+      if (
+        this.terrain.targetKey &&
+        this.terrain.targetKey === this.terrain.pendingTargetKey &&
+        diagnostics.maximumVertexSpacingMetres !== null &&
+        diagnostics.maximumVertexSpacingMetres <=
+          this.terrain.config.targetVertexSpacingMetres * 1.5
+      ) {
+        this.updateCollisionCover();
+        if (this.error) throw new Error(this.error);
+        const body = this.getDynamicsBody();
+        const observer = this.engine.world.getComponent(
+          this.surface.onFoot
+            ? this.travel.flight.player
+            : this.travel.flight.entity,
+          TransformComponent,
+        );
+        const local = toPlanetLocal(
+          observer.position.clone().sub(body.position),
+          body,
+        );
+        const margin = this.surface.onFoot
+          ? this.surface.character.config.radius +
+            this.surface.character.config.stepWidth
+          : this.engine.world
+              .getComponent(
+                this.travel.flight.entity,
+                VehicleCollisionComponent,
+              )
+              .halfExtents.length();
+        if (this.colliders?.covers(local, margin)) {
+          this.physics.fixedUpdate(1 / 60);
+          if (this.surface.onFoot) {
+            const character = this.surface.character;
+            const halfHeight = character.crouched
+              ? character.config.crouchingHalfHeight
+              : character.config.standingHalfHeight;
+            const player = this.travel.flight.player;
+            const clear = (position, excluded) =>
+              this.physics.capsuleClear(
+                player,
+                position,
+                observer.rotation,
+                halfHeight,
+                character.config.radius,
+                excluded,
+              );
+            if (!clear(observer.position)) {
+              const terrainEntities = new Set(
+                [...this.colliders.active.values()].map(({ entity }) => entity),
+              );
+              if (!clear(observer.position, terrainEntities)) {
+                throw new Error('Saved character position is obstructed.');
+              }
+              const up = local
+                .clone()
+                .normalize()
+                .applyQuaternion(body.rotation);
+              const maxLift =
+                character.config.stepHeight +
+                character.config.snapDistance +
+                character.config.offset * 2;
+              let safePosition = null;
+              for (
+                let lift = character.config.offset;
+                lift <= maxLift;
+                lift += character.config.offset
+              ) {
+                const candidate = observer.position
+                  .clone()
+                  .addScaledVector(up, lift);
+                if (clear(candidate)) {
+                  safePosition = candidate;
+                  break;
+                }
+              }
+              if (!safePosition) {
+                throw new Error('Saved character position is obstructed.');
+              }
+              this.travel.flight.frames.teleport(player, {
+                position: safePosition,
+              });
+              this.engine.renderSystem.resetInterpolation(player);
+            }
+          }
+          return;
+        }
+      }
+      const failed = this.terrain.chunkManager
+        .getStats()
+        .chunks.find((chunk) => chunk.error);
+      if (failed) throw failed.error;
+      if (performance.now() > deadline)
+        throw new Error(
+          `Surface terrain preparation timed out (LOD ${diagnostics.nearestDepth ?? '--'}, requested ${diagnostics.requestedDepth ?? '--'}, spacing ${diagnostics.maximumVertexSpacingMetres ?? '--'} m, target ${this.terrain.targetKey === this.terrain.pendingTargetKey ? 'ready' : 'pending'}).`,
+        );
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  }
+
+  refreshSystem() {
+    const systemId = this.travel.navigation.currentSystemId;
+    if (systemId === this.activeSystemId) return;
+    this.activeSystemId = systemId;
+    this.releasePlanetFrame();
+    this.terrain.selectSystem(systemId);
+    this.activeBodyId = this.terrain.selectedBody?.id ?? null;
+  }
+
+  updateExploration() {
+    this.refreshSystem();
+    const record = this.travel.currentPresentation;
+    if (!record || !this.terrain.selectedBody) return;
+    const ship = this.engine.world.getComponent(
+      this.travel.flight.entity,
+      TransformComponent,
+    );
+    const propulsion = this.engine.world.getComponent(
+      this.travel.flight.entity,
+      PropulsionStateComponent,
+    );
+    const targeted = record.solarSystem.planets
+      .concat(record.solarSystem.moons)
+      .find(
+        (body) =>
+          body.id === propulsion.destinationId && supportsSolidTerrain(body),
+      );
+    let nearest = null;
+    let nearestDistance = Infinity;
+    for (const body of record.solarSystem.planets.concat(
+      record.solarSystem.moons,
+    )) {
+      if (!supportsSolidTerrain(body)) continue;
+      const position = this.getBodyPosition(body.id);
+      if (!position) continue;
+      const distance = position.distanceTo(ship.position);
+      if (distance < nearestDistance) {
+        nearest = body;
+        nearestDistance = distance;
+      }
+    }
+    const landedBody = this.landing?.anchor?.bodyId;
+    const nextBody = landedBody
+      ? this.terrain.selectedBody
+      : nearest && nearestDistance <= nearest.radiusKm * 1_000 * 20
+        ? nearest
+        : (targeted ?? this.terrain.selectedBody);
+    if (nextBody && nextBody.id !== this.activeBodyId) {
+      this.releasePlanetFrame();
+      this.activeBodyId = nextBody.id;
+      this.terrain.selectBody(nextBody.id);
+    }
+    const body = this.getDynamicsBody();
+    if (!body) return;
+    const distance = ship.position.distanceTo(body.position);
+    const closeRange = body.descriptor.radiusMetres * 8;
+    const mesh = record.presentation.meshes.get(body.id);
+    const point = record.presentation.points.get(body.id);
+    const terrainVisible =
+      distance < closeRange && this.terrain.currentVisibleLeaves.length > 0;
+    this.terrain.terrainGroup.visible = terrainVisible;
+    if (terrainVisible) {
+      if (mesh) mesh.visible = false;
+      if (point) point.visible = false;
+    }
+    // Orbital time must match flight time: frame handoffs inherit orbital velocity.
+    this.travel.simulationRate = 1;
+  }
+
+  updateCollisionCover() {
+    const configKey = `${this.terrain.config.collisionRegionRadiusMetres}:${this.terrain.config.collisionResolution}`;
+    if (this.collisionConfigKey !== configKey) {
+      if (!this.surface?.onFoot) {
+        this.collisionConfigKey = configKey;
+        this.releaseCollisionCover();
+      }
+    }
+    const body = this.getDynamicsBody();
+    if (!body || !this.terrain.currentVisibleLeaves.length) return;
+    const observer = this.engine.world.getComponent(
+      this.surface?.onFoot
+        ? this.travel.flight.player
+        : this.travel.flight.entity,
+      TransformComponent,
+    );
+    const relative = toPlanetLocal(
+      observer.position.clone().sub(body.position),
+      body,
+    );
+    if (relative.length() > body.descriptor.radiusMetres * 8) {
+      this.releaseCollisionCover();
+      return;
+    }
+    if (!this.planetEntity) return;
+    if (!this.colliders) {
+      this.colliders = new PlanetaryTerrainColliderManager({
+        world: this.engine.world,
+        physics: this.physics,
+        planetEntity: this.planetEntity,
+        radiusMetres: body.descriptor.radiusMetres,
+        regionRadiusMetres: this.terrain.config.collisionRegionRadiusMetres,
+        collisionResolution: this.terrain.config.collisionResolution,
+      });
+    }
+    try {
+      this.colliders.update(
+        this.terrain.currentVisibleLeaves,
+        relative,
+        (id) => this.terrain.meshes.get(id),
+        {
+          canReplace: (replacement) =>
+            this.restoringSurface ||
+            (this.surface?.canReplace(replacement) ?? true),
+        },
+      );
+      this.error = null;
+    } catch (error) {
+      if (this.error !== error.message) {
+        console.error('Planetary flight collision streaming failed:', error);
+      }
+      this.error = error.message;
+    }
+  }
+
+  prepareSurfaceRenderCover(leaves) {
+    if (this.restoringSurface) return true;
+    if (!this.surface?.onFoot) return true;
+    if (!this.colliders || !this.planetEntity) return false;
+    const body = this.getDynamicsBody();
+    const player = this.engine.world.getComponent(
+      this.travel.flight.player,
+      TransformComponent,
+    );
+    if (!body) return false;
+    return this.colliders.update(
+      leaves,
+      toPlanetLocal(player.position.clone().sub(body.position), body),
+      (id) => this.terrain.meshes.get(id),
+      { canReplace: (replacement) => this.surface.canReplace(replacement) },
+    );
+  }
+
+  releaseCollisionCover() {
+    this.colliders?.dispose();
+    this.colliders = null;
+  }
+
+  releasePlanetFrame() {
+    this.releaseCollisionCover();
+    if (this.planetEntity !== null) {
+      this.shipFrame?.setParent(
+        null,
+        this.frameVelocity ?? new THREE.Vector3(),
+      );
+      this.engine.world.destroyEntity(this.planetEntity);
+      this.planetEntity = null;
+      this.planetFrameBodyId = null;
+    }
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.surface) {
+      this.travel.floatingOrigin.getObserverPosition = this.previousObserver;
+      this.surface.dispose();
+    }
+    if (this.system) this.engine.world.removeSystem(this.system);
+    if (this.landing) this.engine.world.removeSystem(this.landing);
+    if (this.dynamics) this.engine.world.removeSystem(this.dynamics);
+    if (this.frameCommitSystem)
+      this.engine.world.removeSystem(this.frameCommitSystem);
+    if (this.flightPreparation)
+      this.engine.world.removeSystem(this.flightPreparation);
+    if (this.bodyMotionSystem)
+      this.engine.world.removeSystem(this.bodyMotionSystem);
+    this.releasePlanetFrame();
+    this.terrain?.dispose();
+    if (this.physics) {
+      this.physics.removeCollider(this.travel.flight.entity);
+      this.engine.world.removeSystem(this.physics);
+      this.physics.dispose();
+    }
+    this.travel?.dispose();
+  }
+}
+
+function createSeed() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const values = new Uint32Array(4);
+  globalThis.crypto.getRandomValues(values);
+  return Array.from(values, (value) => value.toString(16)).join('-');
+}

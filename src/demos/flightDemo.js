@@ -289,6 +289,7 @@ export class FlightDemo {
       document.pointerLockElement === input.canvas
         ? input.getMouseDelta()
         : { x: 0, y: 0 };
+    const steeringScale = this.getMouseSteeringScale?.(target) ?? 1;
     const look = action('freeLook').held;
     const ySign = this.settings.invertMouseY ? -1 : 1;
     if (look) {
@@ -296,7 +297,7 @@ export class FlightDemo {
       this.camera.look.pitch -=
         mouse.y * this.settings.mouseLookSensitivity * ySign;
     } else {
-      const factor = this.settings.mouseSteeringSensitivity;
+      const factor = this.settings.mouseSteeringSensitivity * steeringScale;
       if (this.settings.mouseMode === 'virtual') {
         this.joystick.x = THREE.MathUtils.clamp(
           this.joystick.x + mouse.x * factor,
@@ -335,12 +336,16 @@ export class FlightDemo {
       1.3,
     );
     const usePad = input.activeDevice === 'gamepad';
-    controls.yaw = usePad ? action('yaw').value : look ? 0 : -this.joystick.x;
+    controls.yaw = usePad
+      ? action('yaw').value
+      : look
+        ? 0
+        : -this.joystick.x * steeringScale;
     controls.pitch = usePad
       ? action('pitch').value
       : look
         ? 0
-        : -this.joystick.y;
+        : -this.joystick.y * steeringScale;
     controls.roll = action('rollLeft').value - action('rollRight').value;
     controls.thrust = action('thrust').value;
     controls.brake = action('brake').value;

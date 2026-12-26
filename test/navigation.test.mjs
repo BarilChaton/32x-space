@@ -40,6 +40,15 @@ test('navigation speed readout identifies surface and system velocity references
     hud.travelReadout.textContent,
     /VELOCITY 40436.0 M\/S \/ SYSTEM/,
   );
+  travel.cruiseSpeed = 20_000;
+  travel.cruiseInfluenceName = 'Untargeted Moon';
+  travel.cruiseLockName = 'Target Planet';
+  NavigationHud.prototype.updateTravelReadout.call(hud);
+  assert.match(
+    hud.travelReadout.textContent,
+    /CRUISE 20000.0 M\/S \/ INFLUENCE Untargeted Moon/,
+  );
+  assert.match(hud.travelReadout.textContent, /CRUISE LOCK Target Planet/);
 });
 
 function createUniverse() {

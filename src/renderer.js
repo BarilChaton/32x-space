@@ -14,6 +14,7 @@ import { SectorNavigationDemo } from './demos/sectorNavigationDemo.js';
 import { SolarSystemDemo } from './demos/solarSystemDemo.js';
 import { PlanetaryTerrainDemo } from './demos/planetaryTerrainDemo.js';
 import { PlanetaryExplorationDemo } from './demos/planetaryExplorationDemo.js';
+import { GameEnvironment } from './game/gameEnvironment.js';
 import { validatePlanetaryExplorationSave } from './demos/planetaryExplorationPersistence.js';
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 import { isUiControl } from './engine/input/inputManager.js';
@@ -22,6 +23,9 @@ const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
 const fullscreenButton = document.querySelector('#fullscreen-button');
 const demoMenu = document.querySelector('#demo-menu');
+const gameButton = document.querySelector('#game-button');
+const gameControls = document.querySelector('#game-controls');
+const gameStatus = document.querySelector('#game-status');
 const proceduralButton = document.querySelector('#procedural-button');
 const proceduralClose = document.querySelector('#procedural-close');
 const proceduralPanel = document.querySelector('#procedural-demo');
@@ -286,6 +290,7 @@ let navigationDemo;
 let solarSystemDemo;
 let planetaryTerrainDemo;
 let planetaryExplorationDemo;
+let isGameMode = false;
 let resourceReturnMode = 'flight';
 let disposed = false;
 const toggleAstronomical = async () => {
@@ -1009,7 +1014,34 @@ const togglePlanetaryTerrain = () => {
     planetaryTerrainButton.disabled = false;
   }
 };
-const togglePlanetaryExploration = async () => {
+const configureGameUi = (active) => {
+  gameControls.hidden = !active;
+  document.querySelector('#application-mode').textContent = active
+    ? 'GAME / PROCEDURAL EXPLORATION'
+    : 'DEVELOPMENT DEMONSTRATIONS';
+  planetaryTerrainExit.hidden = active;
+  planetaryTerrainPanel.querySelector('h2').textContent = active
+    ? 'DIAGNOSTICS'
+    : 'PLANETARY TERRAIN INSPECTION';
+  if (active) {
+    document
+      .querySelector('#game-save-container')
+      .append(planetarySaveControls);
+    planetaryTerrainPanel.classList.add('is-minimized');
+    planetaryTerrainMinimize.setAttribute('aria-expanded', 'false');
+    planetaryTerrainMinimize.textContent = 'EXPAND';
+  } else {
+    planetaryTerrainPanel.insertBefore(
+      planetarySaveControls,
+      document.querySelector('#planetary-terrain-seed-form'),
+    );
+    planetaryTerrainPanel.classList.remove('is-minimized');
+    planetaryTerrainMinimize.setAttribute('aria-expanded', 'true');
+    planetaryTerrainMinimize.textContent = 'MINIMIZE';
+  }
+};
+const togglePlanetaryExploration = async (options = {}) => {
+  const game = options.game === true;
   const otherButtons = [
     demoButton,
     characterButton,
@@ -1027,6 +1059,8 @@ const togglePlanetaryExploration = async () => {
   if (planetaryExplorationDemo) {
     planetaryExplorationDemo.dispose();
     planetaryExplorationDemo = null;
+    isGameMode = false;
+    configureGameUi(false);
     engine.resumeSimulation();
     planetarySaveControls.hidden = true;
     planetaryTerrainPanel.hidden = true;
@@ -1056,14 +1090,19 @@ const togglePlanetaryExploration = async () => {
     return;
   }
   planetaryExplorationButton.disabled = true;
+  gameButton.disabled = true;
+  if (game) gameStatus.textContent = 'PREPARING UNIVERSE...';
   for (const button of otherButtons) button.disabled = true;
   flightDemo?.dispose();
   flightDemo = null;
   try {
-    planetaryExplorationDemo = await PlanetaryExplorationDemo.create(
+    const Environment = game ? GameEnvironment : PlanetaryExplorationDemo;
+    planetaryExplorationDemo = await Environment.create(
       engine,
       planetaryTerrainElements(),
     );
+    isGameMode = game;
+    configureGameUi(game);
     planetaryTerrainPanel.hidden = false;
     planetarySaveControls.hidden = false;
     planetarySaveStatus.textContent = engine.saveManager
@@ -1073,17 +1112,60 @@ const togglePlanetaryExploration = async () => {
     flightHelp.hidden = true;
     navigationHelp.hidden = false;
     planetaryExplorationButton.textContent = 'EXIT PLANETARY EXPLORATION';
+    if (game) {
+      gameStatus.textContent = '';
+      for (const button of otherButtons) button.disabled = false;
+    }
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   } catch (error) {
     console.error('Unable to start planetary exploration:', error);
     planetaryExplorationDemo?.dispose();
     planetaryExplorationDemo = null;
+    isGameMode = false;
+    configureGameUi(false);
     flightDemo = new FlightDemo(engine, flightStatus);
     planetaryExplorationButton.textContent = 'PLANETARY EXPLORATION ERROR';
+    if (game) gameStatus.textContent = `GAME FAILED: ${error.message}`;
     for (const button of otherButtons) button.disabled = false;
   } finally {
     planetaryExplorationButton.disabled = false;
+    gameButton.disabled = false;
   }
+};
+const startGame = async () => {
+  if (isGameMode || gameButton.disabled) return;
+  if (planetaryExplorationDemo) await togglePlanetaryExploration();
+  if (
+    characterDemo ||
+    integratedDemo ||
+    environmentDemo ||
+    resourceDemo ||
+    streamingDemo ||
+    astronomicalDemo ||
+    navigationDemo ||
+    solarSystemDemo ||
+    planetaryTerrainDemo ||
+    cubeDemo ||
+    !sectorPanel.hidden ||
+    !proceduralPanel.hidden
+  ) {
+    gameStatus.textContent = 'EXIT THE CURRENT DEMO BEFORE SELECTING GAME.';
+    return;
+  }
+  await togglePlanetaryExploration({ game: true });
+};
+const newGame = async () => {
+  if (!isGameMode || gameButton.disabled) return;
+  gameControls.open = false;
+  await togglePlanetaryExploration();
+  await startGame();
+};
+const leaveGameForDemo = async (event) => {
+  const button = event.target.closest('button');
+  if (!button || !isGameMode) return;
+  event.stopImmediatePropagation();
+  await togglePlanetaryExploration();
+  button.click();
 };
 const withPlanetarySaveControls = async (operation) => {
   if (!planetaryExplorationDemo) return;
@@ -1092,6 +1174,9 @@ const withPlanetarySaveControls = async (operation) => {
   planetarySaveSlot.disabled = true;
   planetaryTerrainExit.disabled = true;
   planetaryExplorationButton.disabled = true;
+  gameButton.disabled = true;
+  document.querySelector('#new-game-button').disabled = true;
+  demoMenu.inert = true;
   try {
     if (!engine.saveManager)
       throw new Error('Saves require the Electron application.');
@@ -1105,6 +1190,9 @@ const withPlanetarySaveControls = async (operation) => {
     planetarySaveSlot.disabled = false;
     planetaryTerrainExit.disabled = false;
     planetaryExplorationButton.disabled = false;
+    gameButton.disabled = false;
+    document.querySelector('#new-game-button').disabled = false;
+    demoMenu.inert = false;
   }
 };
 const handlePlanetarySave = () =>
@@ -1155,7 +1243,10 @@ const handlePlanetaryLoad = () =>
     planetaryExplorationDemo.dispose();
     planetaryExplorationDemo = null;
     try {
-      planetaryExplorationDemo = await PlanetaryExplorationDemo.create(
+      const Environment = isGameMode
+        ? GameEnvironment
+        : PlanetaryExplorationDemo;
+      planetaryExplorationDemo = await Environment.create(
         engine,
         planetaryTerrainElements(),
         {
@@ -1171,7 +1262,10 @@ const handlePlanetaryLoad = () =>
     } catch (error) {
       if (disposed) return;
       if (!planetaryExplorationDemo) {
-        planetaryExplorationDemo = await PlanetaryExplorationDemo.create(
+        const Environment = isGameMode
+          ? GameEnvironment
+          : PlanetaryExplorationDemo;
+        planetaryExplorationDemo = await Environment.create(
           engine,
           planetaryTerrainElements(),
         );
@@ -1289,6 +1383,11 @@ const handleKeyDown = (event) => {
 const dispose = () => {
   disposed = true;
   fullscreenButton.removeEventListener('click', toggleFullscreen);
+  gameButton.removeEventListener('click', startGame);
+  document
+    .querySelector('#new-game-button')
+    .removeEventListener('click', newGame);
+  demoMenu.removeEventListener('click', leaveGameForDemo, true);
   demoMenu.removeEventListener('click', handleDemoMenuClick);
   demoButton.removeEventListener('click', toggleDemo);
   characterButton.removeEventListener('click', toggleCharacter);
@@ -1335,6 +1434,9 @@ const dispose = () => {
 };
 
 fullscreenButton.addEventListener('click', toggleFullscreen);
+gameButton.addEventListener('click', startGame);
+document.querySelector('#new-game-button').addEventListener('click', newGame);
+demoMenu.addEventListener('click', leaveGameForDemo, true);
 demoMenu.addEventListener('click', handleDemoMenuClick);
 demoButton.addEventListener('click', toggleDemo);
 characterButton.addEventListener('click', toggleCharacter);
@@ -1410,3 +1512,8 @@ engine.start({
     resourceDemo?.update(delta);
   },
 });
+if (!new URLSearchParams(window.location.search).has('demos')) {
+  startGame();
+} else {
+  configureGameUi(false);
+}

@@ -1,5 +1,10 @@
 # Phase 15: interplanetary and interstellar travel
 
+The default [GAME](./GAME.md) entry now reuses these travel systems alongside
+planetary landing and walking. Local celestial HUD labels and fixed-size
+distant-body point fallbacks make outer-orbit destinations identifiable without
+exaggerating physical body meshes.
+
 The **INTERSTELLAR TRAVEL DEMO** combines the generated 250-system sector,
 local solar-system generation, arcade flight, authoritative astronomical
 coordinates, and existing environment transitions. The player can fly
@@ -20,7 +25,10 @@ map is not required for either travel system.
   failure recovery, and future resource hooks through injected adapters.
 - `AstronomicalFlightSyncSystem` bridges conventional local flight to
   `AstronomicalPositionComponent`. It accounts for floating-origin shifts and
-  deliberately skips translation already written authoritatively by cruise.
+  subtracts translation already written authoritatively by cruise, including
+  the final swept safety-boundary step that releases drive ownership. GAME
+  runs this synchronization after frame motion and conventional integration
+  so HUD distances and the ship's completed fixed-step pose agree.
 - The integrated demo installs a `FloatingOriginSystem` with a 1,000-display-
   unit threshold and registers the camera and local-system presentation groups
   as rebasing participants.
@@ -79,9 +87,13 @@ provider is queried every fixed step, so current orbit positions are followed
 throughout travel. Destination-free travel can be engaged toward a supplied
 `THREE.Vector3` direction through the system API.
 Destination coordinates are converted into the ship's astronomical reference
-frame before distance, arrival-safety, and ETA calculations.
+frame before distance, arrival-safety, and ETA calculations. In GAME, aiming
+the ship at a planet or moon during cruise acquires a soft steering lock. The
+lock tracks the moving body, but deliberate steering can override and release
+it. It does not change the selected navigation destination; independent free
+look does not acquire a lock. The HUD identifies the locked body.
 
-The drive accelerates to its configured maximum, estimates braking distance
+In the travel demo, the drive accelerates to its configured maximum, estimates braking distance
 from current speed, and automatically enters deceleration before the safety
 boundary. Each fixed-step movement is swept against all stars, planets and moons
 in the current system, not just the selected destination. The sweep uses each
@@ -89,6 +101,39 @@ body's authoritative start/end orbital positions, so moving planets and moons
 cannot be tunnelled through at high cruise speed. A selected destination retains
 its arrival behavior; an intervening or untargeted body clamps movement at its
 safety boundary and begins cruise disengagement.
+
+GAME enables proximity-based speed control. Each fixed step finds the smallest
+surface altitude (center distance minus physical radius) among all stars,
+planets and moons, using their current orbital positions. For altitude `h`, the
+allowed speed is `minimum + (maximum - minimum) * (h / (h + distance)) **
+exponent`. With no bodies it is the maximum. Actual speed approaches that limit
+at the configured acceleration or deceleration, without automatically engaging
+the drive. Braking and swept safety checks still run independently; an emergency
+boundary hit stops cruise immediately. Moving bodies are swept using their
+start and end positions. Solid bodies in GAME add a conservative bound on
+their generated terrain relief to the safety radius, in addition to the
+configured clearance. Proximity altitude still uses the physical radius.
+
+GAME accepts `cruiseConfig` options when constructing `GameEnvironment`:
+`maximumSpeed` (500,000,000,000 m/s), `acceleration`
+(50,000,000,000 m/s²), `deceleration` (500,000,000,000 m/s²),
+`proximityMinimumSpeed` (150,000 m/s),
+`proximityDistanceMetres` (200,000,000,000 m), and `proximityExponent` (1).
+`proximityEnabled` defaults to true in GAME, and `autoSteer` defaults to false;
+the travel demo retains its existing behavior. `arrivalSafetyDistance` is
+50,000 m and `terrainClearanceMetres` is 10,000 m in GAME. The speed curve is
+a target, not a guarantee of instantaneous compliance; emergency boundary
+stops can be abrupt. ETA remains a rough estimate and does not predict the
+proximity curve or future orbits.
+
+GAME's `cruiseMouseSteeringScale` option defaults to `0.35`, applied to both
+mouse movement and virtual-joystick steering output while cruise is active.
+It does not change gamepad steering, free-look sensitivity, or normal flight.
+`cruiseConfig.aimAssistDegreesPerSecond` (2), `aimAssistResponse` (3 per
+second), and `aimAssistReleaseDegrees` (6) tune lock correction and release.
+The existing local targeting cone acquires the lock. The drive API also
+supports `setAimLock(entity, stableBodyId)`; assistance is disabled by default
+outside GAME.
 
 Safety boundaries use the body's authoritative physical radius plus
 `arrivalSafetyDistance`, `terrainClearanceMetres`, and
@@ -139,12 +184,22 @@ After charging, destination solar data and render resources are generated
 deterministically on demand. The current environment remains active while the
 destination is prepared and during the original shader-based transit effect.
 Only after preparation succeeds does `TransitionManager` activate the
-destination and transfer the existing player and ship. The demo calculates an
-arrival position outside current stellar and planetary safety spheres, points
-the ship consistently toward the system's barycentre, applies the new
-authoritative local position, and commits the new current-system ID. That commit
+destination and transfer the existing player and ship. The demo places arrivals
+outside the full orbital envelopes and physical radii of every star, planet
+and moon, including cruise safety clearance. The deterministic position remains
+clear as those bodies move. At transfer, the ship faces the primary star's
+current position; its forward flight speed is preserved and therefore follows
+the new orientation. The authoritative position and render pose are synchronized
+before committing the new current-system ID. That commit
 also refreshes starfield directions. The old source environment and its
 resources are released after a successful commit.
+
+`SectorNavigationDemo` accepts `arrivalConfig.minimumDistanceMetres` (default
+0.5 AU from each star's centre), including for systems without planets, and
+`arrivalConfig.safetyDistanceMetres` (default zero). The effective safety
+clearance is at least the configured cruise arrival, terrain and atmosphere
+clearances combined, plus the ship's collision bounding radius. More distant or
+larger bodies increase the arrival distance automatically.
 
 Preparation or transition failure leaves the source system and navigation
 commit intact, reports a propulsion warning, and releases prepared destination

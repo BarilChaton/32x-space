@@ -117,8 +117,8 @@ export class InterstellarSystemEnvironment {
         new THREE.BufferGeometry(),
         new THREE.PointsMaterial({
           color: material?.color ?? 0xffffff,
-          size: radiusMetres * 2,
-          sizeAttenuation: true,
+          size: 2,
+          sizeAttenuation: false,
           depthWrite: true,
         }),
       );
@@ -185,9 +185,6 @@ export class InterstellarSystemEnvironment {
       const diameterPixels = depth > 0 ? (2 * radius * focalPixels) / depth : 0;
       mesh.visible = diameterPixels >= MESH_MINIMUM_DIAMETER_PIXELS;
       point.visible = depth > 0 && !mesh.visible;
-      if (point.visible) {
-        point.material.size = Math.max(2 * radius, depth / focalPixels);
-      }
     }
   }
 
@@ -258,65 +255,76 @@ export class InterstellarSystemEnvironment {
       : new THREE.Vector3();
   }
 
-  safeArrivalPosition(simulationTimeSeconds) {
+  safeArrivalPosition(
+    simulationTimeSeconds,
+    {
+      minimumDistanceMetres = 0.5 * METRES_PER_AU,
+      safetyDistanceMetres = 0.03 * METRES_PER_AU,
+    } = {},
+  ) {
+    if (
+      !Number.isFinite(minimumDistanceMetres) ||
+      minimumDistanceMetres < 0 ||
+      !Number.isFinite(safetyDistanceMetres) ||
+      safetyDistanceMetres < 0
+    ) {
+      throw new RangeError('Arrival distances must be finite and nonnegative.');
+    }
     const positions = calculateSolarSystemPositions(
       this.solarSystem,
       simulationTimeSeconds,
     );
-    let radius = 0.5;
-    for (const star of this.solarSystem.stars) {
-      const position = positions.get(star.id) ?? [0, 0, 0];
-      const bodyRadiusAu = celestialRadiusMetres(star) / METRES_PER_AU;
-      radius = Math.max(
-        radius,
-        new THREE.Vector3(...position).length() + bodyRadiusAu,
-      );
+    if (this.solarSystem.stars.length === 0) {
+      throw new RangeError('An arrival system must contain a star.');
     }
-    for (const moon of this.solarSystem.moons) {
-      const position = positions.get(moon.id) ?? [0, 0, 0];
-      const bodyRadiusAu = celestialRadiusMetres(moon) / METRES_PER_AU;
-      radius = Math.max(
-        radius,
-        new THREE.Vector3(...position).length() + bodyRadiusAu,
+    const orbitExtent = (body) =>
+      body.orbit
+        ? body.orbit.semiMajorAxisAu * (1 + body.orbit.eccentricity)
+        : 0;
+    const planetExtents = new Map(
+      this.solarSystem.planets.map((planet) => [
+        planet.id,
+        orbitExtent(planet),
+      ]),
+    );
+    let maximumExtentMetres = 0;
+    let maximumStellarOrbitMetres = 0;
+    for (const body of [
+      ...this.solarSystem.stars,
+      ...this.solarSystem.planets,
+      ...this.solarSystem.moons,
+    ]) {
+      const position = positions.get(body.id);
+      if (!position) {
+        throw new RangeError(`Missing arrival position for body: ${body.id}`);
+      }
+      const parentExtent = body.parentPlanetId
+        ? planetExtents.get(body.parentPlanetId)
+        : 0;
+      if (parentExtent === undefined) {
+        throw new RangeError(`Unknown parent planet: ${body.parentPlanetId}`);
+      }
+      const extentAu = Math.max(
+        new THREE.Vector3(...position).length(),
+        parentExtent + orbitExtent(body),
       );
-    }
-    for (const planet of this.solarSystem.planets) {
-      const position = positions.get(planet.id) ?? [0, 0, 0];
-      const bodyRadiusAu = celestialRadiusMetres(planet) / METRES_PER_AU;
-      radius = Math.max(
-        radius,
-        new THREE.Vector3(...position).length() + bodyRadiusAu,
+      maximumExtentMetres = Math.max(
+        maximumExtentMetres,
+        extentAu * METRES_PER_AU + celestialRadiusMetres(body),
       );
-    }
-    const directions = deterministicDirections(32);
-    for (let shell = 0; shell < 12; shell += 1) {
-      const candidateRadius = radius + shell * 0.25;
-      for (const direction of directions) {
-        const candidate = direction.clone().multiplyScalar(candidateRadius);
-        const clear = [
-          ...this.solarSystem.stars.map((body) => ({
-            body,
-            radius: celestialRadiusMetres(body) / METRES_PER_AU,
-          })),
-          ...this.solarSystem.planets.map((body) => ({
-            body,
-            radius: celestialRadiusMetres(body) / METRES_PER_AU,
-          })),
-          ...this.solarSystem.moons.map((body) => ({
-            body,
-            radius: celestialRadiusMetres(body) / METRES_PER_AU,
-          })),
-        ].every(({ body, radius: bodyRadius }) => {
-          const bodyPosition = positions.get(body.id) ?? [0, 0, 0];
-          return (
-            candidate.distanceTo(new THREE.Vector3(...bodyPosition)) >
-            bodyRadius + 0.02
-          );
-        });
-        if (clear) return candidate.multiplyScalar(METRES_PER_AU);
+      if (this.solarSystem.stars.includes(body)) {
+        maximumStellarOrbitMetres = Math.max(
+          maximumStellarOrbitMetres,
+          extentAu * METRES_PER_AU,
+        );
       }
     }
-    return new THREE.Vector3(0, 0, (radius + 3) * METRES_PER_AU);
+    const margin = Math.max(1, maximumExtentMetres * Number.EPSILON * 8);
+    const radius = Math.max(
+      maximumStellarOrbitMetres + minimumDistanceMetres,
+      maximumExtentMetres + safetyDistanceMetres + margin,
+    );
+    return new THREE.Vector3(0, radius, 0);
   }
 
   setVisible(visible) {
@@ -349,18 +357,4 @@ export class InterstellarSystemEnvironment {
 
 function scaleAu(position) {
   return position.map((component) => component * METRES_PER_AU);
-}
-
-function deterministicDirections(count) {
-  const directions = [];
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  for (let index = 0; index < count; index += 1) {
-    const y = 1 - (index / (count - 1)) * 2;
-    const radial = Math.sqrt(1 - y * y);
-    const angle = goldenAngle * index;
-    directions.push(
-      new THREE.Vector3(Math.cos(angle) * radial, y, Math.sin(angle) * radial),
-    );
-  }
-  return directions;
 }

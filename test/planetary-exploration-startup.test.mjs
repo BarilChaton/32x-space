@@ -6,7 +6,7 @@ import electron from 'electron';
 import { createServer } from 'vite';
 
 test(
-  'planetary exploration starts and exits from the application button',
+  'GAME startup, saves, destination pixels and landed intersystem travel preserve demos',
   { timeout: 150_000 },
   async () => {
     const server = await createServer({
@@ -75,6 +75,16 @@ test(
         result.errors.join('\n'),
       );
       assert.equal(result.panelVisible, true);
+      assert.deepEqual(result.gameStartup, {
+        defaultGame: true,
+        diagnosticsCollapsed: true,
+        hudDiagnosticsCollapsed: true,
+        menuVisible: true,
+        saveInGameMenu: true,
+        newSeed: true,
+        flightSaved: true,
+        flightRestored: true,
+      });
       assert.deepEqual(result.surfaceControls, {
         visible: true,
         label: 'EXPLORATION SAVE SLOT',
@@ -124,6 +134,103 @@ test(
       assert.ok(
         altitudeMetres >= 50_000 && altitudeMetres < 1_000_000,
         `expected a close, above-surface start: ${result.scale}`,
+      );
+      assert.equal(
+        result.generatedJump.candidateId,
+        result.generatedJump.targetId,
+      );
+      assert.equal(
+        result.generatedJump.currentId,
+        result.generatedJump.targetId,
+      );
+      assert.equal(result.generatedJump.attachedBeforeJump, true);
+      assert.equal(result.generatedJump.startedLanded, true);
+      assert.equal(result.generatedJump.transitionSaveRejected, true);
+      assert.equal(result.generatedJump.transitionShown, true);
+      assert.equal(result.generatedJump.activeEnvironment, 'Active');
+      assert.equal(result.generatedJump.systemVisible, true);
+      assert.equal(result.generatedJump.detached, true);
+      assert.equal(result.generatedJump.sameShip, true);
+      assert.equal(result.generatedJump.samePlayer, true);
+      assert.equal(result.generatedJump.sourceUnloaded, true);
+      assert.equal(
+        result.generatedJump.starfieldSystem,
+        result.generatedJump.targetId,
+      );
+      assert.equal(result.generatedJump.terrainStarfield, false);
+      assert.deepEqual(
+        result.generatedJump.visibleTargets,
+        result.generatedJump.expectedTargets,
+      );
+      assert.equal(result.generatedJump.primaryInView, true);
+      assert.equal(result.generatedJump.primaryMarkerVisible, true);
+      assert.ok(
+        result.generatedJump.primaryLabel.includes(
+          result.generatedJump.primaryName,
+        ),
+      );
+      assert.ok(result.generatedJump.arrivalError < 0.01);
+      assert.ok(
+        result.generatedJump.primaryPixels > 0,
+        'primary star must render at arrival',
+      );
+      assert.ok(
+        result.generatedJump.planetPixels > 0,
+        'distant planet must render at retro resolution',
+      );
+      assert.deepEqual(
+        result.generatedJump.planetHandoff.map((sample) => sample.phase),
+        [
+          'approach-loading',
+          'cancel-stop-loading',
+          'stopped-loading',
+          'retreat-loading',
+          '16000-km',
+          'approach',
+          'stopped-ready',
+          'descent-ready',
+          'retreat-ready',
+        ],
+      );
+      for (const sample of result.generatedJump.planetHandoff) {
+        assert.ok(sample.solidPixels > 0, sample.phase);
+        assert.equal(
+          sample.terrainVisible,
+          sample.phase === 'stopped-ready' || sample.phase === 'descent-ready',
+          sample.phase,
+        );
+        assert.notEqual(sample.distant, sample.terrainVisible, sample.phase);
+      }
+      assert.equal(result.generatedJump.approachState, 'Cooldown');
+      assert.ok(result.generatedJump.cruiseLock);
+      assert.equal(result.generatedJump.cruiseMouseScale, 0.35);
+      assert.equal(result.generatedJump.postCruiseMouseScale, 1);
+      assert.ok(result.generatedJump.safetyAltitude > 60_000);
+      assert.ok(
+        result.generatedJump.approachDistance >=
+          result.generatedJump.safetyAltitude - 1,
+      );
+      assert.ok(
+        result.generatedJump.approachDistance <=
+          result.generatedJump.safetyAltitude + 70_000,
+      );
+      assert.equal(
+        result.destinationLanding.system,
+        result.generatedJump.targetId,
+      );
+      assert.equal(
+        result.destinationLanding.body,
+        result.surfaceLoad.expectedBody,
+      );
+      assert.equal(result.destinationLanding.tookOff, true);
+      assert.equal(result.destinationLanding.landed, true);
+      assert.equal(result.destinationLanding.exitedShip, true);
+      assert.equal(result.destinationLanding.reboarded, true);
+      assert.equal(result.destinationLanding.sameShip, true);
+      assert.equal(result.destinationLanding.samePlayer, true);
+      assert.equal(
+        result.destinationLanding.returnSystem,
+        result.generatedJump.sourceId,
       );
       assert.equal(result.surfaceLoad.onFoot, true);
       assert.equal(result.surfaceLoad.input, 'demo.planetary-walk');

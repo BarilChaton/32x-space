@@ -16,7 +16,10 @@ import {
 import { CruiseDriveSystem } from '../game/travel/cruiseDriveSystem.js';
 import { JumpDriveSystem } from '../game/travel/jumpDriveSystem.js';
 import { AstronomicalFlightSyncSystem } from '../game/travel/astronomicalFlightSyncSystem.js';
-import { SpaceshipFlightComponent } from '../engine/controllers/flightSystem.js';
+import {
+  SpaceshipFlightComponent,
+  VehicleCollisionComponent,
+} from '../engine/controllers/flightSystem.js';
 import { LocalCelestialTargetingSystem } from '../game/navigation/localCelestialTargetingSystem.js';
 import { InterstellarSystemEnvironment } from './interstellarSystemEnvironment.js';
 import { RetroTravelEffects } from './retroTravelEffects.js';
@@ -98,8 +101,16 @@ export class SectorNavigationDemo {
       universe = null,
       initialSystemId = null,
       cruiseConfig = {},
+      arrivalConfig = {},
     } = {},
   ) {
+    for (const [name, value] of Object.entries(arrivalConfig)) {
+      if (!Number.isFinite(value) || value < 0) {
+        throw new RangeError(
+          `Arrival configuration ${name} must be nonnegative.`,
+        );
+      }
+    }
     this.engine = engine;
     this.world = engine.world;
     this.generator = new UniverseGenerator();
@@ -195,6 +206,11 @@ export class SectorNavigationDemo {
       coordinates: engine.coordinates,
       jumpRangeLy: this.jumpRangeLy,
       getTravelStatus: () => this.getTravelStatus(),
+      getLocalTargets: (camera) =>
+        this.currentPresentation?.localTargeting.getTargets(
+          camera.getWorldPosition(new THREE.Vector3()),
+          this.currentPresentation.elapsed,
+        ) ?? [],
     });
     this.effects = new RetroTravelEffects(engine.scene, {
       intensity: travelEffectIntensity,
@@ -233,10 +249,25 @@ export class SectorNavigationDemo {
         },
       }),
     );
+    const cruiseClearance =
+      this.cruise.config.arrivalSafetyDistance +
+      this.cruise.config.terrainClearanceMetres +
+      this.cruise.config.atmosphereClearanceMetres;
+    this.arrivalConfig = {
+      minimumDistanceMetres: 0.5 * METRES_PER_AU,
+      ...arrivalConfig,
+      safetyDistanceMetres:
+        Math.max(cruiseClearance, arrivalConfig.safetyDistanceMetres ?? 0) +
+        this.world
+          .getComponent(this.flight.entity, VehicleCollisionComponent)
+          .halfExtents.length(),
+    };
     this.jump = this.world.addSystem(
       new JumpDriveSystem({
         navigation: this.navigation,
-        transitions: engine.transitions,
+        transitions: {
+          transition: (options) => this.transitionToSystem(options),
+        },
         config: {
           jumpRangeLy: this.jumpRangeLy,
           minimumSafeDepartureDistanceMetres: METRES_PER_AU * 0.02,
@@ -249,8 +280,10 @@ export class SectorNavigationDemo {
           this.environmentIds.get(systemId),
         entitiesForTransfer: () => [this.flight.player, this.flight.entity],
         getArrival: ({ destination }) => this.getArrival(destination),
-        applyArrival: ({ entity, arrival }) =>
-          this.applyArrival(entity, arrival),
+        applyArrival: ({ entity, destination }) =>
+          this.applyArrival(entity, this.getArrival(destination), {
+            preserveSpeed: true,
+          }),
         onCommit: ({ destination }) => this.commitSystemEntry(destination),
         releaseSource: (systemId) => this.releaseSourceEnvironment(systemId),
         cleanupDestination: (_systemId, environmentId) =>
@@ -307,6 +340,7 @@ export class SectorNavigationDemo {
     const environmentId = this.getEnvironmentId(system.id);
     this.environmentIds.set(system.id, environmentId);
     if (!this.engine.environments.environments.has(environmentId)) {
+      let initialEntitiesOwned = false;
       this.engine.environments.register(environmentId, {
         parent: this.travelRootId,
         prepare: (scope, preparationSignal) => {
@@ -349,9 +383,10 @@ export class SectorNavigationDemo {
               this.systemEnvironments.delete(system.id);
             }
           });
-          if (ownEntities) {
+          if (ownEntities && !initialEntitiesOwned) {
             scope.ownEntity(this.flight.player, { persistent: true });
             scope.ownEntity(this.flight.entity, { persistent: true });
+            initialEntitiesOwned = true;
           }
           scope.addSystem({
             fixedUpdate: (delta) => {
@@ -383,6 +418,16 @@ export class SectorNavigationDemo {
     return this.prepareSystemEnvironment(system, false, signal);
   }
 
+  /** Transfers the existing crew and ship out of any source-local frame. */
+  async transitionToSystem(options) {
+    const result = await this.engine.transitions.transition({
+      ...options,
+      frame: null,
+    });
+    this.onSystemTransfer?.();
+    return result;
+  }
+
   getDepartureDistanceMetres() {
     const position = this.world.getComponent(
       this.flight.entity,
@@ -399,8 +444,22 @@ export class SectorNavigationDemo {
     const record = this.systemEnvironments.get(system.id);
     if (!record)
       throw new Error(`Arrival system ${system.id} is not prepared.`);
-    const position = record.presentation.safeArrivalPosition(record.elapsed);
-    const towardStar = position.clone().negate().normalize();
+    const position = record.presentation.safeArrivalPosition(
+      record.elapsed,
+      this.arrivalConfig,
+    );
+    const primaryStar = record.solarSystem.stars[0];
+    const starPosition = record.presentation.destination(
+      primaryStar.id,
+      record.elapsed,
+    );
+    if (!starPosition) {
+      throw new RangeError(`Missing arrival star position: ${primaryStar.id}`);
+    }
+    const towardStar = new THREE.Vector3(...starPosition.positionAu)
+      .multiplyScalar(METRES_PER_AU)
+      .sub(position)
+      .normalize();
     const rotation = new THREE.Quaternion().setFromUnitVectors(
       new THREE.Vector3(0, 0, -1),
       towardStar,
@@ -413,7 +472,7 @@ export class SectorNavigationDemo {
     return { position, rotation, astronomicalPosition };
   }
 
-  applyArrival(entity, arrival) {
+  applyArrival(entity, arrival, { preserveSpeed = false } = {}) {
     const transform = this.world.getComponent(entity, TransformComponent);
     transform.teleport({
       position: arrival.position.clone().sub(this.floatingOrigin.origin),
@@ -422,7 +481,9 @@ export class SectorNavigationDemo {
     this.world
       .getComponent(entity, AstronomicalPositionComponent)
       .position.copy(arrival.astronomicalPosition);
-    this.world.getComponent(entity, SpaceshipFlightComponent).speed = 0;
+    if (!preserveSpeed) {
+      this.world.getComponent(entity, SpaceshipFlightComponent).speed = 0;
+    }
     this.astronomicalSync.synchronize(arrival.astronomicalPosition);
     this.engine.renderSystem.resetInterpolation(entity);
     this.flight.camera.initialized = false;
@@ -533,6 +594,11 @@ export class SectorNavigationDemo {
         propulsion.state === PROPULSION_STATES.CONVENTIONAL
           ? flight.speed * this.metresPerLocalUnit
           : flight.speed,
+      cruiseSpeed: isCruiseState(propulsion.state)
+        ? propulsion.cruiseSpeed
+        : null,
+      cruiseInfluenceName: propulsion.cruiseInfluenceName,
+      cruiseLockName: propulsion.cruiseLockName,
       destinationName:
         propulsion.destinationName ??
         this.navigation.destination?.name ??
@@ -592,6 +658,17 @@ export class SectorNavigationDemo {
     const localCandidate = this.updateLocalTargeting();
     if (propulsion.state === PROPULSION_STATES.CONVENTIONAL && localCandidate) {
       this.cruise.setDestination(this.flight.entity, localCandidate.id);
+    } else if (
+      isCruiseState(propulsion.state) &&
+      localCandidate &&
+      (this.currentPresentation.localTargeting.solarSystem.planets.includes(
+        localCandidate,
+      ) ||
+        this.currentPresentation.localTargeting.solarSystem.moons.includes(
+          localCandidate,
+        ))
+    ) {
+      this.cruise.setAimLock(this.flight.entity, localCandidate.id);
     }
   }
 
@@ -659,7 +736,7 @@ export class SectorNavigationDemo {
     const sourceSystemId = this.navigation.currentSystemId;
     const sourceId = this.currentEnvironmentId;
     const destinationId = await this.prepareSystemEnvironment(system);
-    await this.engine.transitions.transition({
+    await this.transitionToSystem({
       source: sourceId,
       destination: destinationId,
       entities: [this.flight.player, this.flight.entity],
@@ -783,7 +860,7 @@ export class SectorNavigationDemo {
       const sourceSystemId = this.navigation.currentSystemId;
       const sourceId = this.currentEnvironmentId;
       const destinationId = await this.prepareSystemEnvironment(destination);
-      await this.engine.transitions.transition({
+      await this.transitionToSystem({
         source: sourceId,
         destination: destinationId,
         entities: [this.flight.player, this.flight.entity],

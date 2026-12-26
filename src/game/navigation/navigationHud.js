@@ -10,6 +10,7 @@ export class NavigationHud {
     coordinates,
     jumpRangeLy,
     getTravelStatus = () => null,
+    getLocalTargets = () => [],
   }) {
     if (!container || !universe || !navigation || !coordinates) {
       throw new TypeError('NavigationHud requires navigation display data.');
@@ -19,6 +20,8 @@ export class NavigationHud {
     this.coordinates = coordinates;
     this.jumpRangeLy = jumpRangeLy;
     this.getTravelStatus = getTravelStatus;
+    this.getLocalTargets = getLocalTargets;
+    this.localMarkers = new Map();
     this.root = document.createElement('section');
     this.root.className = 'navigation-hud';
     this.root.innerHTML = `
@@ -90,6 +93,39 @@ export class NavigationHud {
     this.updateTravelReadout();
     this.positionMarker(this.candidateMarker, candidate, camera);
     this.positionMarker(this.destinationMarker, destination, camera);
+    this.updateLocalMarkers(camera);
+  }
+
+  updateLocalMarkers(camera) {
+    const targets = this.getLocalTargets(camera);
+    const ids = new Set(targets.map((target) => target.id));
+    for (const [id, marker] of this.localMarkers) {
+      if (ids.has(id)) continue;
+      marker.remove();
+      this.localMarkers.delete(id);
+    }
+    for (const target of targets) {
+      let marker = this.localMarkers.get(target.id);
+      if (!marker) {
+        marker = document.createElement('span');
+        marker.className = 'navigation-hud__local-marker';
+        marker.dataset.bodyId = target.id;
+        this.root.querySelector('.navigation-hud__markers').append(marker);
+        this.localMarkers.set(target.id, marker);
+      }
+      marker.textContent = `${target.kind} ${target.name} / ${formatDistance(target.distanceMetres)}`;
+      const projection = projectNavigationMarker(
+        target.direction,
+        camera,
+        this.root.clientWidth,
+        this.root.clientHeight,
+      );
+      marker.hidden = !projection.onScreen && !target.primary;
+      marker.style.left = `${projection.x}px`;
+      marker.style.top = `${projection.y}px`;
+      marker.classList.toggle('is-offscreen', !projection.onScreen);
+      marker.classList.toggle('is-primary', target.primary);
+    }
   }
 
   updateTravelReadout() {
@@ -112,12 +148,26 @@ export class NavigationHud {
       ? formatDuration(travel.etaSeconds)
       : '--';
     const lines = [
+      `SYSTEM ${travel.currentSystemName ?? this.navigation.currentSystem.name}`,
       `PROPULSION ${travel.state?.toUpperCase() ?? 'UNKNOWN'}`,
       `VELOCITY ${speed}${travel.velocityReference ? ` / ${travel.velocityReference}` : ''}`,
       `DESTINATION ${destination} / ${distance}`,
       `ARRIVAL ${eta} / PROGRESS ${Math.round((travel.progress ?? 0) * 100)}%`,
       `JUMP RANGE ${Number.isFinite(travel.jumpRangeLy) ? travel.jumpRangeLy.toFixed(1) : '--'} LY`,
     ];
+    if (Number.isFinite(travel.cruiseSpeed)) {
+      lines.push(
+        `CRUISE ${formatNumber(travel.cruiseSpeed)} M/S / INFLUENCE ${travel.cruiseInfluenceName ?? 'NONE'}`,
+      );
+    }
+    if (travel.cruiseLockName) {
+      lines.push(`CRUISE LOCK ${travel.cruiseLockName}`);
+    }
+    if (travel.localDestination) {
+      lines.push(
+        `LOCAL ${travel.localDestination.name} / ${formatDistance(travel.distanceMetres)}`,
+      );
+    }
     if (travel.cooldownRemaining > 0) {
       lines.push(`COOLDOWN ${travel.cooldownRemaining.toFixed(1)} S`);
     }

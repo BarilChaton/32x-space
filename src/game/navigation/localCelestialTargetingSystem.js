@@ -86,8 +86,34 @@ export class LocalCelestialTargetingSystem {
         'Local body position providers must return Vector3 values.',
       );
     }
+
     const direction = position.sub(shipPosition);
     return direction.lengthSq() > 1e-12 ? direction.normalize() : null;
+  }
+
+  /** Returns stable, camera-relative navigation targets at their physical positions. */
+  getTargets(observerPosition, simulationTimeSeconds) {
+    return this.bodies.map((body) => {
+      const position = this.positionForBody(body, simulationTimeSeconds);
+      if (!position?.isVector3) {
+        throw new TypeError(
+          'Local body position providers must return Vector3 values.',
+        );
+      }
+      const offset = position.sub(observerPosition);
+      return {
+        id: body.id,
+        name: body.name ?? body.id,
+        primary: body.id === this.solarSystem.stars[0]?.id,
+        kind: this.solarSystem.stars.includes(body)
+          ? 'STAR'
+          : body.parentPlanetId
+            ? 'MOON'
+            : 'PLANET',
+        distanceMetres: offset.length(),
+        direction: offset.normalize(),
+      };
+    });
   }
 
   getAngle(body, shipPosition, forward, simulationTimeSeconds) {

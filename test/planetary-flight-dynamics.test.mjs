@@ -524,7 +524,11 @@ test('distant exploration does not accelerate orbital motion into collision swee
         presentation: { meshes: new Map(), points: new Map() },
       },
     },
-    terrain: { selectedBody: { id: 'planet' } },
+    terrain: {
+      selectedBody: { id: 'planet' },
+      terrainGroup: new THREE.Group(),
+      currentVisibleLeaves: [],
+    },
     activeBodyId: 'planet',
     engine: { world },
     getDynamicsBody: () => ({

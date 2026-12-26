@@ -24,6 +24,14 @@ const DEFAULT_CONFIG = Object.freeze({
   cooldownSeconds: 3,
   steeringDegreesPerSecond: 8,
   metresPerLocalUnit: 1,
+  proximityEnabled: false,
+  autoSteer: true,
+  proximityMinimumSpeed: 10_000,
+  proximityDistanceMetres: 1_000_000_000,
+  proximityExponent: 1,
+  aimAssistDegreesPerSecond: 0,
+  aimAssistResponse: 3,
+  aimAssistReleaseDegrees: 6,
 });
 
 /** Fixed-step interplanetary cruise using segmented astronomical positions. */
@@ -123,6 +131,8 @@ export class CruiseDriveSystem {
     drive.destinationName = target?.name ?? null;
     drive.warning = null;
     drive.travelledMetres = 0;
+    drive.cruiseInfluenceName = null;
+    drive.cruiseLockName = null;
     this.elapsed.set(entity, 0);
     this.targets.set(entity, {
       destinationId: target?.id ?? null,
@@ -131,6 +141,7 @@ export class CruiseDriveSystem {
         ? position.position.distanceTo(targetPosition)
         : null,
       cancelling: false,
+      aimLockId: null,
     });
     const flight = this.world.getComponent(entity, SpaceshipFlightComponent);
     this.previousSteeringLimit.set(
@@ -156,6 +167,8 @@ export class CruiseDriveSystem {
       drive.destinationId = null;
       drive.destinationName = null;
       drive.cruiseSpeed = 0;
+      drive.cruiseInfluenceName = null;
+      drive.cruiseLockName = null;
       this.elapsed.delete(entity);
       this.targets.delete(entity);
       this.setExternalMovement(entity, false);
@@ -167,7 +180,9 @@ export class CruiseDriveSystem {
       target.destinationId = null;
       target.direction = null;
       target.cancelling = true;
+      target.aimLockId = null;
     }
+    drive.cruiseLockName = null;
     drive.state = PROPULSION_STATES.CRUISE_DECELERATION;
     drive.warning = warning;
     return true;
@@ -185,6 +200,8 @@ export class CruiseDriveSystem {
     drive.state = PROPULSION_STATES.CONVENTIONAL;
     drive.progress = 0;
     drive.cruiseSpeed = 0;
+    drive.cruiseInfluenceName = null;
+    drive.cruiseLockName = null;
     drive.destinationId = null;
     drive.destinationName = null;
     drive.warning = warning;
@@ -193,6 +210,24 @@ export class CruiseDriveSystem {
     const flight = this.world.getComponent(entity, SpaceshipFlightComponent);
     flight.speed = 0;
     this.setExternalMovement(entity, false);
+    return true;
+  }
+
+  /** Locks cruise steering assistance to a currently aimed-at local body. */
+  setAimLock(entity, destinationId) {
+    const targetState = this.targets.get(entity);
+    if (
+      !targetState ||
+      targetState.cancelling ||
+      this.config.aimAssistDegreesPerSecond === 0
+    ) {
+      return false;
+    }
+    if (targetState.aimLockId === destinationId) return true;
+    const destination = this.getDestination(destinationId);
+    if (!destination) return false;
+    targetState.aimLockId = destination.id;
+    this.getDrive(entity).cruiseLockName = destination.name ?? destination.id;
     return true;
   }
 
@@ -257,6 +292,30 @@ export class CruiseDriveSystem {
       return;
     }
     const safetyBodies = this.resolveSafetyBodies(delta, positionComponent);
+    let speedLimit = this.config.maximumSpeed;
+    if (this.config.proximityEnabled) {
+      let nearest = null;
+      for (const body of safetyBodies) {
+        const altitude = Math.max(
+          0,
+          body.position.distanceTo(positionComponent.position) -
+            body.radiusMetres,
+        );
+        if (!nearest || altitude < nearest.altitude) {
+          nearest = { body, altitude };
+        }
+      }
+      drive.cruiseInfluenceName = nearest?.body.name ?? null;
+      if (nearest) {
+        const ratio =
+          nearest.altitude /
+          (nearest.altitude + this.config.proximityDistanceMetres);
+        speedLimit =
+          this.config.proximityMinimumSpeed +
+          (this.config.maximumSpeed - this.config.proximityMinimumSpeed) *
+            ratio ** this.config.proximityExponent;
+      }
+    }
     let targetOffset = null;
     let safeDistance = 0;
     if (target) {
@@ -273,7 +332,7 @@ export class CruiseDriveSystem {
       }
       const brakingDistance =
         drive.cruiseSpeed ** 2 / (2 * this.config.deceleration);
-      if (!targetState.cancelling) {
+      if (!targetState.cancelling && !this.config.proximityEnabled) {
         drive.state =
           targetOffset.length() <= safeDistance + brakingDistance
             ? PROPULSION_STATES.CRUISE_DECELERATION
@@ -282,17 +341,23 @@ export class CruiseDriveSystem {
               : PROPULSION_STATES.CRUISE_TRAVEL;
       }
       const targetDirection = targetOffset.clone().normalize();
-      steerToward(
-        transform,
-        targetDirection,
-        THREE.MathUtils.degToRad(this.config.steeringDegreesPerSecond) * delta,
-      );
+      if (this.config.autoSteer) {
+        steerToward(
+          transform,
+          targetDirection,
+          THREE.MathUtils.degToRad(this.config.steeringDegreesPerSecond) *
+            delta,
+        );
+      }
     } else if (targetState?.direction) {
-      steerToward(
-        transform,
-        targetState.direction,
-        THREE.MathUtils.degToRad(this.config.steeringDegreesPerSecond) * delta,
-      );
+      if (this.config.autoSteer) {
+        steerToward(
+          transform,
+          targetState.direction,
+          THREE.MathUtils.degToRad(this.config.steeringDegreesPerSecond) *
+            delta,
+        );
+      }
       drive.state =
         drive.cruiseSpeed < this.config.maximumSpeed
           ? PROPULSION_STATES.CRUISE_ACCELERATION
@@ -305,12 +370,45 @@ export class CruiseDriveSystem {
           ? PROPULSION_STATES.CRUISE_ACCELERATION
           : PROPULSION_STATES.CRUISE_TRAVEL;
     }
+    if (targetState?.aimLockId && !targetState.cancelling) {
+      const lockedBody = this.getDestination(targetState.aimLockId);
+      const offset = lockedBody
+        ? this.destinationPosition(
+            lockedBody,
+            positionComponent.frameId,
+          ).relativeTo(positionComponent.position)
+        : null;
+      const forward = FORWARD.clone().applyQuaternion(transform.rotation);
+      const angle = offset?.lengthSq() ? forward.angleTo(offset) : Infinity;
+      if (
+        angle > THREE.MathUtils.degToRad(this.config.aimAssistReleaseDegrees)
+      ) {
+        targetState.aimLockId = null;
+        drive.cruiseLockName = null;
+      } else if (angle > 1e-8) {
+        const turnAngle = Math.min(
+          angle * (1 - Math.exp(-this.config.aimAssistResponse * delta)),
+          THREE.MathUtils.degToRad(this.config.aimAssistDegreesPerSecond) *
+            delta,
+        );
+        const correction = new THREE.Quaternion().setFromUnitVectors(
+          forward,
+          offset.normalize(),
+        );
+        transform.rotation
+          .premultiply(
+            new THREE.Quaternion().slerp(correction, turnAngle / angle),
+          )
+          .normalize();
+      }
+    }
     const forward = FORWARD.clone()
       .applyQuaternion(transform.rotation)
       .normalize();
     const approachingBody = safetyBodies.find(
       (body) =>
-        body.id !== targetState?.destinationId &&
+        (this.config.proximityEnabled ||
+          body.id !== targetState?.destinationId) &&
         this.isWithinBrakingDistance(
           body,
           positionComponent.position,
@@ -322,16 +420,32 @@ export class CruiseDriveSystem {
     if (approachingBody && !targetState?.cancelling) {
       this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
     }
+    if (this.config.proximityEnabled && !targetState?.cancelling) {
+      drive.state =
+        drive.cruiseSpeed > speedLimit
+          ? PROPULSION_STATES.CRUISE_DECELERATION
+          : drive.cruiseSpeed < speedLimit
+            ? PROPULSION_STATES.CRUISE_ACCELERATION
+            : PROPULSION_STATES.CRUISE_TRAVEL;
+    }
     const previousSpeed = drive.cruiseSpeed;
-    const acceleration =
-      drive.state === PROPULSION_STATES.CRUISE_DECELERATION
-        ? -this.config.deceleration
-        : this.config.acceleration;
-    drive.cruiseSpeed = THREE.MathUtils.clamp(
-      drive.cruiseSpeed + acceleration * delta,
-      0,
-      this.config.maximumSpeed,
-    );
+    const desiredSpeed = targetState?.cancelling
+      ? 0
+      : this.config.proximityEnabled
+        ? speedLimit
+        : drive.state === PROPULSION_STATES.CRUISE_DECELERATION
+          ? 0
+          : this.config.maximumSpeed;
+    drive.cruiseSpeed =
+      drive.cruiseSpeed > desiredSpeed
+        ? Math.max(
+            desiredSpeed,
+            drive.cruiseSpeed - this.config.deceleration * delta,
+          )
+        : Math.min(
+            desiredSpeed,
+            drive.cruiseSpeed + this.config.acceleration * delta,
+          );
     flight.speed = drive.cruiseSpeed;
     if (targetState?.cancelling && drive.cruiseSpeed === 0) {
       this.finishDisengage(entity);
@@ -343,6 +457,7 @@ export class CruiseDriveSystem {
       : distance;
     let hitSafetyBoundary = false;
     let hitDestinationBoundary = false;
+    let earliestFraction = 1;
     for (const body of safetyBodies) {
       const relativeStart = body.position.relativeTo(
         positionComponent.position,
@@ -355,19 +470,20 @@ export class CruiseDriveSystem {
       const entryFraction = segmentSphereEntryFraction(
         relativeStart,
         relativeMovement,
-        body.radiusMetres + this.getAdditionalClearance(),
+        body.safetyRadiusMetres + this.getAdditionalClearance(),
       );
-      if (entryFraction === null) continue;
-      boundedDistance *= entryFraction;
+      if (entryFraction === null || entryFraction > earliestFraction) continue;
+      earliestFraction = entryFraction;
       hitSafetyBoundary = true;
       hitDestinationBoundary = body.id === targetState?.destinationId;
-      break;
     }
+    boundedDistance *= earliestFraction;
     if (boundedDistance <= 0) {
       if (hitDestinationBoundary) {
         this.finishArrival(entity);
       } else if (hitSafetyBoundary) {
         this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+        if (this.config.proximityEnabled) this.finishDisengage(entity);
       } else {
         this.finishArrival(entity);
       }
@@ -382,7 +498,11 @@ export class CruiseDriveSystem {
     drive.travelledMetres += boundedDistance;
     if (hitSafetyBoundary) {
       if (hitDestinationBoundary) this.finishArrival(entity);
-      else this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+      else {
+        this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+        if (this.config.proximityEnabled) this.finishDisengage(entity);
+      }
+      if (drive.state === PROPULSION_STATES.COOLDOWN) return;
     }
     if (target && targetState.startingDistance > 0) {
       drive.progress = THREE.MathUtils.clamp(
@@ -400,6 +520,8 @@ export class CruiseDriveSystem {
   finishDisengage(entity) {
     const drive = this.getDrive(entity);
     drive.cruiseSpeed = 0;
+    drive.cruiseInfluenceName = null;
+    drive.cruiseLockName = null;
     this.world.getComponent(entity, SpaceshipFlightComponent).speed = 0;
     drive.state = PROPULSION_STATES.COOLDOWN;
     drive.cooldownRemaining = this.config.cooldownSeconds;
@@ -412,6 +534,8 @@ export class CruiseDriveSystem {
   finishArrival(entity) {
     const drive = this.getDrive(entity);
     drive.cruiseSpeed = 0;
+    drive.cruiseInfluenceName = null;
+    drive.cruiseLockName = null;
     this.world.getComponent(entity, SpaceshipFlightComponent).speed = 0;
     drive.state = PROPULSION_STATES.COOLDOWN;
     drive.cooldownRemaining = this.config.cooldownSeconds;
@@ -517,7 +641,10 @@ export class CruiseDriveSystem {
         !(body.position instanceof SegmentedPosition) ||
         !(body.nextPosition instanceof SegmentedPosition) ||
         !Number.isFinite(body.radiusMetres) ||
-        body.radiusMetres < 0
+        body.radiusMetres < 0 ||
+        (body.safetyRadiusMetres !== undefined &&
+          (!Number.isFinite(body.safetyRadiusMetres) ||
+            body.safetyRadiusMetres < body.radiusMetres))
       ) {
         throw new TypeError(
           'Cruise safety bodies require an ID, swept positions and radius.',
@@ -525,7 +652,9 @@ export class CruiseDriveSystem {
       }
       return {
         id: body.id,
+        name: body.name ?? body.id,
         radiusMetres: body.radiusMetres,
+        safetyRadiusMetres: body.safetyRadiusMetres ?? body.radiusMetres,
         position: this.destinationPosition(
           { ...body, position: body.position },
           positionComponent.frameId,
@@ -548,7 +677,7 @@ export class CruiseDriveSystem {
     const contactTime = timeToSphereEntry(
       relativePosition,
       relativeVelocity,
-      body.radiusMetres + this.getAdditionalClearance(),
+      body.safetyRadiusMetres + this.getAdditionalClearance(),
     );
     return (
       contactTime !== null &&
@@ -661,6 +790,12 @@ function timeToSphereEntry(position, velocity, radius) {
 
 function validateConfig(config) {
   for (const [key, value] of Object.entries(config)) {
+    if (key === 'proximityEnabled' || key === 'autoSteer') {
+      if (typeof value !== 'boolean') {
+        throw new TypeError(`Cruise configuration ${key} must be boolean.`);
+      }
+      continue;
+    }
     if (!Number.isFinite(value) || value < 0) {
       throw new RangeError(`Cruise configuration ${key} must be nonnegative.`);
     }
@@ -670,7 +805,14 @@ function validateConfig(config) {
     config.maximumSpeed <= 0 ||
     config.acceleration <= 0 ||
     config.deceleration <= 0 ||
-    config.metresPerLocalUnit <= 0
+    config.metresPerLocalUnit <= 0 ||
+    config.proximityDistanceMetres <= 0 ||
+    config.proximityExponent <= 0 ||
+    config.aimAssistResponse <= 0 ||
+    config.aimAssistReleaseDegrees <= 0 ||
+    config.aimAssistReleaseDegrees > 180 ||
+    (config.proximityEnabled &&
+      config.proximityMinimumSpeed > config.maximumSpeed)
   ) {
     throw new RangeError(
       'Cruise speed, acceleration, and scales must be positive.',

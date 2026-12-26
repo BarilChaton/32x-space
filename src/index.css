@@ -566,6 +566,50 @@ button:focus-visible {
   transform: translate(-50%, -50%);
 }
 
+.navigation-hud__local-marker {
+  position: absolute;
+  padding: 3px 5px;
+  border-left: 2px solid #87a9bb;
+  color: #d3faff;
+  background: rgb(5 12 20 / 65%);
+  font-size: 9px;
+  transform: translate(10px, 10px);
+  white-space: nowrap;
+}
+
+.navigation-hud__local-marker.is-primary {
+  border-color: #ffcf79;
+  color: #ffcf79;
+}
+
+.navigation-hud__local-marker.is-offscreen {
+  transform: translate(-50%, -50%);
+}
+
+.navigation-hud__local-marker[hidden],
+.game-transition[hidden] {
+  display: none;
+}
+
+.game-transition {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  padding: 10px;
+  transform: translateX(-50%);
+  background: #080f1c;
+  color: #d3faff;
+  font-size: 12px;
+}
+
+.navigation-hud--game .navigation-hud__diagnostics .navigation-hud__scale {
+  position: static;
+  display: block;
+  min-width: 0;
+  max-width: none;
+  white-space: pre-line;
+}
+
 .navigation-hud__marker--candidate {
   border: 1px solid #71f6dc;
   border-radius: 50%;

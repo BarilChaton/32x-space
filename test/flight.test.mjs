@@ -500,6 +500,71 @@ test('mouse free look does not inject ship steering in either mouse mode', () =>
   globalThis.document = previousDocument;
 });
 
+test('cruise mouse steering scale reduces mouse response without changing gamepad or free look', (t) => {
+  const previousDocument = globalThis.document;
+  t.after(() => {
+    globalThis.document = previousDocument;
+  });
+  const canvas = {};
+  globalThis.document = { pointerLockElement: canvas };
+  let scale = 1;
+  let freeLook = false;
+  const flight = new SpaceshipFlightComponent();
+  const demo = {
+    player: 1,
+    world: {
+      getComponent: (entity, type) =>
+        type === PlayerControllerComponent ? { target: 2 } : flight,
+    },
+    controlledFlight: flight,
+    enabled: true,
+    joystick: { x: 0, y: 0 },
+    camera: { look: { yaw: 0, pitch: 0 } },
+    settings: {
+      mouseMode: 'direct',
+      mouseSteeringSensitivity: 0.003,
+      mouseLookSensitivity: 0.003,
+      invertMouseY: false,
+    },
+    getMouseSteeringScale: () => scale,
+  };
+  const input = {
+    canvas,
+    activeDevice: 'keyboard/mouse',
+    getMouseDelta: () => ({ x: 100, y: 0 }),
+    getAction: (name) => ({
+      value: name === 'yaw' ? 0.7 : 0,
+      held: name === 'freeLook' && freeLook,
+      pressed: false,
+    }),
+  };
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  const normalYaw = flight.controls.yaw;
+  scale = 0.35;
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.ok(Math.abs(flight.controls.yaw) < Math.abs(normalYaw) / 4);
+  input.activeDevice = 'gamepad';
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.equal(flight.controls.yaw, 0.7);
+  input.activeDevice = 'keyboard/mouse';
+  freeLook = true;
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.equal(flight.controls.yaw, 0);
+  assert.equal(demo.camera.look.yaw, -0.3);
+  freeLook = false;
+  scale = 1;
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.equal(flight.controls.yaw, normalYaw);
+  demo.settings.mouseMode = 'virtual';
+  demo.joystick.x = 0;
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.equal(flight.controls.yaw, normalYaw);
+  demo.joystick.x = 0;
+  scale = 0.35;
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.ok(Math.abs(flight.controls.yaw) < Math.abs(normalYaw) / 4);
+});
+
 test('flight input retargets ownership and neutralizes the previously controlled ship', () => {
   const previousDocument = globalThis.document;
   globalThis.document = { pointerLockElement: null };

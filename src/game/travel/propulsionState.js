@@ -23,6 +23,8 @@ export class PropulsionStateComponent {
     this.cooldownRemaining = 0;
     this.travelledMetres = 0;
     this.cruiseSpeed = 0;
+    this.cruiseInfluenceName = null;
+    this.cruiseLockName = null;
     this.jumpRangeLy = 0;
   }
 
@@ -71,6 +73,8 @@ export class PropulsionStateComponent {
         ? snapshot.destinationName
         : null;
     this.cruiseSpeed = snapshot.state === this.state ? snapshot.cruiseSpeed : 0;
+    this.cruiseInfluenceName = null;
+    this.cruiseLockName = null;
     this.travelledMetres = snapshot.travelledMetres;
     this.progress = 0;
     this.warning =

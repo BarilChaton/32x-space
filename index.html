@@ -7,18 +7,29 @@
     <title>32X Space</title>
   </head>
   <body>
-    <main id="game" aria-label="32X Space rendering test">
-      <canvas id="game-canvas" aria-label="Space flight demonstration"></canvas>
+    <main id="game" aria-label="32X Space">
+      <canvas id="game-canvas" aria-label="Space exploration"></canvas>
       <section class="hud" aria-label="Engine status">
         <header class="hud-header">
           <div>
             <h1>32X SPACE</h1>
-            <p>ARCADE FLIGHT <span>/</span> PHASE 15</p>
+            <p id="application-mode">GAME / PROCEDURAL EXPLORATION</p>
           </div>
           <div class="hud-controls">
             <output id="fps-counter" aria-label="Frames per second"
               >FPS --</output
             >
+            <button id="game-button" type="button">GAME</button>
+            <output id="game-status" aria-live="polite"></output>
+            <details id="game-controls" class="demo-menu" hidden>
+              <summary>GAME MENU</summary>
+              <div class="demo-menu__items">
+                <div id="game-save-container"></div>
+                <button id="new-game-button" type="button">
+                  NEW UNIVERSE / UNSAVED PROGRESS LOST
+                </button>
+              </div>
+            </details>
             <details id="demo-menu" class="demo-menu">
               <summary>DEMOS</summary>
               <div class="demo-menu__items">

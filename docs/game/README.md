@@ -7,3 +7,6 @@ technical demonstrations, so engine API and demonstration guides remain in
 
 Atmospheric profile generation and experimental rendering are documented in
 [ATMOSPHERES.md](./ATMOSPHERES.md).
+
+The main playable entry, controls, destination-loading diagnosis and verified
+limitations are documented in [GAME.md](./GAME.md).

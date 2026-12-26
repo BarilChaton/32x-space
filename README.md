@@ -23,15 +23,13 @@ are intended to provide accessible ways to explore it.
 
 ## Current development status
 
-**Early development / technical demonstrations.** The repository contains a
-working engine foundation and separate demonstrations, not a finished game.
-Sector and solar-system generation, navigation, cruise and jumps are implemented
-as technical systems and demos. Spherical planetary terrain is **work in
-progress**: surface walking, planetary colliders and landing are not complete.
-
-The latest local automated run passed **173 tests**. Tests exercise engine and
-game systems; they do not replace manual visual checks or physical controller
-testing.
+**Early development / first integrated playable environment.** `npm start`
+opens **GAME**, connecting generated systems, flight, direct star jumps,
+planetary terrain, assisted landing and the existing character/ship ownership
+systems. Development demos remain under **DEMOS**.
+See [GAME controls and verified limitations](./docs/game/GAME.md).
+This is not a finished game; the full conventional descent from cruise to
+touchdown and physical-controller/visual quality still need manual validation.
 
 ## Implemented features
 
