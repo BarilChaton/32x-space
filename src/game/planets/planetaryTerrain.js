@@ -5,7 +5,19 @@ import {
   sampleSphericalSurface,
 } from '../../engine/procedural/sphericalTerrain.js';
 
-export const PLANETARY_TERRAIN_GENERATOR_VERSION = '2';
+export const PLANETARY_TERRAIN_GENERATOR_VERSION = '3';
+export const LEGACY_PLANETARY_TERRAIN_GENERATOR_VERSION = '2';
+
+/** Rejects terrain versions that cannot be regenerated faithfully. */
+export function validatePlanetaryTerrainVersion(version) {
+  if (
+    version !== PLANETARY_TERRAIN_GENERATOR_VERSION &&
+    version !== LEGACY_PLANETARY_TERRAIN_GENERATOR_VERSION
+  ) {
+    throw new RangeError(`Unsupported planetary terrain version: ${version}`);
+  }
+  return version;
+}
 
 /** Returns whether a generated celestial descriptor has a solid surface. */
 export function supportsSolidTerrain(body) {
@@ -22,7 +34,11 @@ export function supportsSolidTerrain(body) {
  * Derives stable terrain data from a generated planet or moon descriptor.
  * The returned descriptor contains no mesh, renderer, or runtime entity state.
  */
-export function createPlanetTerrainDescriptor(body, { isMoon = false } = {}) {
+export function createPlanetTerrainDescriptor(
+  body,
+  { isMoon = false, version = PLANETARY_TERRAIN_GENERATOR_VERSION } = {},
+) {
+  validatePlanetaryTerrainVersion(version);
   if (!supportsSolidTerrain(body)) {
     throw new RangeError(
       'Gas giants, ice giants, and invalid bodies have no solid terrain.',
@@ -51,7 +67,7 @@ export function createPlanetTerrainDescriptor(body, { isMoon = false } = {}) {
     depth: radiusMetres * amplitudeScale * craterRandom.float(0.08, 0.48),
   }));
   const profile = {
-    version: PLANETARY_TERRAIN_GENERATOR_VERSION,
+    version,
     seeds: {
       continents: deriveSeed(profileSeed, 'continents'),
       regions: deriveSeed(profileSeed, 'regions'),
@@ -85,8 +101,28 @@ export function createPlanetTerrainDescriptor(body, { isMoon = false } = {}) {
     craters,
     colors,
   };
+  if (version === PLANETARY_TERRAIN_GENERATOR_VERSION) {
+    const landformSeed = deriveSeed(terrainSeed, 'landforms', 'v3');
+    const landformRandom = new SeededRandom(landformSeed);
+    const relief = Math.min(radiusMetres * amplitudeScale, 8_000);
+    profile.landforms = {
+      regionSeed: deriveSeed(landformSeed, 'regions'),
+      hillSeed: deriveSeed(landformSeed, 'hills'),
+      mountainSeed: deriveSeed(landformSeed, 'mountains'),
+      canyonSeed: deriveSeed(landformSeed, 'canyons'),
+      regionFrequency: radiusMetres / landformRandom.float(45_000, 90_000),
+      hillFrequency: radiusMetres / landformRandom.float(7_000, 15_000),
+      mountainFrequency: radiusMetres / landformRandom.float(12_000, 25_000),
+      canyonFrequency: radiusMetres / landformRandom.float(14_000, 30_000),
+      hillAmplitudeMetres: relief * landformRandom.float(0.025, 0.06),
+      mountainAmplitudeMetres: relief * landformRandom.float(0.18, 0.38),
+      canyonDepthMetres: relief * landformRandom.float(0.1, 0.22),
+      canyonWidth: landformRandom.float(0.025, 0.045),
+      sharpness: landformRandom.float(0.25, 0.75),
+    };
+  }
   return {
-    version: PLANETARY_TERRAIN_GENERATOR_VERSION,
+    version,
     planetId: body.id,
     planetName: body.name ?? body.id,
     seed: terrainSeed,
@@ -124,7 +160,9 @@ function validateDescriptor(descriptor) {
     typeof descriptor.planetId !== 'string' ||
     !Number.isFinite(descriptor.radiusMetres) ||
     descriptor.radiusMetres <= 0 ||
-    descriptor.version !== PLANETARY_TERRAIN_GENERATOR_VERSION
+    (descriptor.version !== PLANETARY_TERRAIN_GENERATOR_VERSION &&
+      descriptor.version !== LEGACY_PLANETARY_TERRAIN_GENERATOR_VERSION) ||
+    descriptor.profile?.version !== descriptor.version
   ) {
     throw new TypeError('Invalid or unsupported planetary terrain descriptor.');
   }

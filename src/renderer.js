@@ -1139,6 +1139,14 @@ const handlePlanetaryLoad = () =>
     if (save.gameState?.navigation?.universeId !== save.manifest.universeId) {
       throw new Error('Saved universe identity is inconsistent.');
     }
+    const terrainVersion = save.manifest.generatorVersions.planetaryTerrain;
+    if (
+      typeof terrainVersion !== 'string' ||
+      save.gameState.navigation.generatorVersions?.planetaryTerrain !==
+        terrainVersion
+    ) {
+      throw new Error('Saved terrain generator version is inconsistent.');
+    }
     planetarySaveStatus.textContent =
       snapshot.mode === 'flight'
         ? 'RESTORING FLIGHT AND COLLISION COVER...'
@@ -1150,7 +1158,10 @@ const handlePlanetaryLoad = () =>
       planetaryExplorationDemo = await PlanetaryExplorationDemo.create(
         engine,
         planetaryTerrainElements(),
-        { seed: save.manifest.masterSeed },
+        {
+          seed: save.manifest.masterSeed,
+          planetaryTerrainVersion: terrainVersion,
+        },
       );
       await planetaryExplorationDemo.restorePlanetaryExplorationGameState(
         save.gameState,

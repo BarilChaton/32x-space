@@ -74,7 +74,9 @@ export class PlanetaryExplorationDemo {
   async initialize() {
     const seed = this.options.seed ?? createSeed();
     const generator = new UniverseGenerator();
-    const universe = generator.generate(seed);
+    const universe = generator.generate(seed, undefined, {
+      planetaryTerrainVersion: this.options.planetaryTerrainVersion,
+    });
     let initialSystemId = null;
     for (const system of universe.systems) {
       const solarSystem = generator.generateSolarSystem(universe, system.id);

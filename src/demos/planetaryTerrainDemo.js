@@ -27,6 +27,11 @@ import {
   samplePlanetarySurface,
   supportsSolidTerrain,
 } from '../game/planets/planetaryTerrain.js';
+import {
+  colorPlanetaryTerrainChunk,
+  createPlanetaryClimateDescriptor,
+  createPlanetaryClimateSampler,
+} from '../game/planets/planetaryClimate.js';
 import { cubeSphereDirection } from '../engine/procedural/cubeSphere.js';
 import { NavigableStarfield } from '../engine/rendering/navigableStarfield.js';
 import { PlanetaryDiagnosticStars } from './planetaryDiagnosticStars.js';
@@ -888,7 +893,13 @@ export class PlanetaryTerrainDemo {
     if (!body) throw new RangeError(`Unknown solid-surface body: ${bodyId}`);
     const isMoon = Boolean(body.parentPlanetId);
     this.clearBody();
-    this.descriptor = createPlanetTerrainDescriptor(body, { isMoon });
+    this.descriptor = createPlanetTerrainDescriptor(body, {
+      isMoon,
+      version: this.universe.generatorVersions?.planetaryTerrain,
+    });
+    this.climateSampler = createPlanetaryClimateSampler(
+      createPlanetaryClimateDescriptor(body),
+    );
     this.backgroundStarfield?.setRadius(
       Math.max(900, this.descriptor.radiusMetres * 12),
     );
@@ -994,6 +1005,14 @@ export class PlanetaryTerrainDemo {
   }
 
   buildChunk(result, chunk) {
+    const baseline = this.elements.baseline?.checked;
+    if (!baseline) {
+      colorPlanetaryTerrainChunk(
+        result,
+        this.descriptor.radiusMetres,
+        this.climateSampler,
+      );
+    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute(
       'position',
@@ -1014,7 +1033,6 @@ export class PlanetaryTerrainDemo {
       result.localOrigin,
     );
     geometry.computeBoundingSphere();
-    const baseline = this.elements.baseline?.checked;
     if (baseline) {
       const color = new THREE.Color(FACE_COLORS[chunk.payload.face]);
       const colors = geometry.getAttribute('color');
@@ -1340,6 +1358,7 @@ export class PlanetaryTerrainDemo {
           regionalAmplitudeMetres: 0,
           mountainAmplitudeMetres: 0,
           localAmplitudeMetres: 0,
+          landforms: undefined,
           surfaceBands: [],
           craters: [],
         }
@@ -1989,6 +2008,7 @@ export class PlanetaryTerrainDemo {
       `${this.descriptor.planetName} / SEED ${this.descriptor.seed}`,
       `RADIUS ${(this.descriptor.radiusMetres / 1000).toFixed(2)} km`,
       `ALTITUDE ${altitude.toFixed(1)} m / ELEVATION ${elevation.toFixed(1)} m`,
+      `BIOME ${diagnostics.climate.biome.toUpperCase()} / TEMPERATURE ${diagnostics.climate.temperatureK.toFixed(1)} K / MOISTURE ${(diagnostics.climate.moisture * 100).toFixed(0)}%`,
       `ATMOSPHERE ${atmosphereProfile.present ? 'PRESENT' : 'AIRLESS'} / SEED ${atmosphereProfile.seed ?? '--'} / PRESET ${this.elements.atmospherePreset?.value ?? 'GENERATED'}`,
       `ATMOSPHERE THICKNESS ${((atmosphereProfile.physical?.thicknessMetres ?? 0) * Number(this.elements.atmosphereThickness?.value ?? 1)).toFixed(0)} m / DENSITY ${atmosphericDensity.toExponential(2)} kg/m^3`,
       `VERTICAL OPTICAL DEPTH ${opticalDepth.toFixed(3)} / HAZE ${Number(this.elements.atmosphereHaze?.value ?? 1).toFixed(2)}`,
@@ -2092,6 +2112,7 @@ export class PlanetaryTerrainDemo {
     const values = cover.map((chunk) => chunk.value).filter(Boolean);
     const info = this.engine.renderer.renderer.info;
     return {
+      climate: this.climateSampler(cameraPosition, sample.elevationMetres),
       altitudeMetres:
         Math.hypot(...cameraPosition) -
         this.descriptor.radiusMetres -
@@ -2706,12 +2727,18 @@ function terrainReliefBound(descriptor) {
     (total, { amplitudeMetres }) => total + amplitudeMetres,
     0,
   );
+  const landforms = profile.landforms
+    ? profile.landforms.hillAmplitudeMetres +
+      profile.landforms.mountainAmplitudeMetres +
+      profile.landforms.canyonDepthMetres * 1.2
+    : 0;
   return (
     profile.continentalAmplitudeMetres +
     regional +
     mountains +
     local +
     crater +
-    surface
+    surface +
+    landforms
   );
 }

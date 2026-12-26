@@ -158,7 +158,7 @@ app.whenReady().then(async () => {
             stats: document.querySelector('#planetary-terrain-stats'),
           };
           try {
-            testDemo = await PlanetaryExplorationDemo.create(testEngine, elements, { seed: 'surface-load-test' });
+            testDemo = await PlanetaryExplorationDemo.create(testEngine, elements, { seed: 'surface-load-test', planetaryTerrainVersion: '2' });
             const target = testDemo.travel.universe.systems.find(system => {
               if (system.id === testDemo.travel.navigation.currentSystemId) return false;
               const solar = testDemo.travel.generator.generateSolarSystem(testDemo.travel.universe, system.id);
@@ -189,7 +189,7 @@ app.whenReady().then(async () => {
               gameState: state,
             });
             testDemo.dispose();
-            testDemo = await PlanetaryExplorationDemo.create(testEngine, elements, { seed: 'surface-load-test' });
+            testDemo = await PlanetaryExplorationDemo.create(testEngine, elements, { seed: 'surface-load-test', planetaryTerrainVersion: '2' });
             await testDemo.restoreSurfaceGameState(state);
             const player = testEngine.world.getComponent(testDemo.travel.flight.player, TransformComponent);
             const local = player.position.clone().sub(testDemo.getDynamicsBody().position)
@@ -248,6 +248,7 @@ app.whenReady().then(async () => {
             onFoot: savedDocument.gameState.planetaryExploration.onFoot,
             system: savedDocument.gameState.navigation.currentSystemId,
             seed: savedDocument.manifest.masterSeed,
+            terrainVersion: savedDocument.manifest.generatorVersions.planetaryTerrain,
           };
           button.click();
         }

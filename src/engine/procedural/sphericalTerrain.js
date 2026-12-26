@@ -9,6 +9,15 @@ export function createSphericalHeightSampler(profile) {
   const regions = createNoise(profile.seeds.regions);
   const mountains = createNoise(profile.seeds.mountains);
   const detail = createNoise(profile.seeds.detail);
+  const landforms = profile.landforms;
+  const landformNoise = landforms
+    ? {
+        region: createNoise(landforms.regionSeed).value3D,
+        hills: createNoise(landforms.hillSeed).gradient3D,
+        mountains: createNoise(landforms.mountainSeed).gradient3D,
+        canyons: createNoise(landforms.canyonSeed).gradient3D,
+      }
+    : null;
   const bands = (profile.surfaceBands ?? []).map((band) => ({
     ...band,
     noise: createNoise(band.seed).gradient3D,
@@ -50,9 +59,48 @@ export function createSphericalHeightSampler(profile) {
         lacunarity: 2.1,
       });
 
+    let surfaceDetailScale = 1;
+    if (landforms) {
+      const region = landformNoise.region(
+        ...scale(unit, landforms.regionFrequency),
+      );
+      const mountainMask = smoothstep(-0.15, 0.45, region);
+      const plainsMask = 1 - smoothstep(-0.55, -0.05, region);
+      const mountainNoise = Math.abs(
+        landformNoise.mountains(...scale(unit, landforms.mountainFrequency)),
+      );
+      const ridge = 1 - smoothstep(0, 0.3, mountainNoise);
+      const rounded = ridge * ridge * (3 - 2 * ridge);
+      const sharp = ridge ** 3;
+      const hills = landformNoise.hills(
+        ...scale(unit, landforms.hillFrequency),
+      );
+      const canyonNoise = Math.abs(
+        landformNoise.canyons(...scale(unit, landforms.canyonFrequency)),
+      );
+      const canyon = 1 - smoothstep(0, landforms.canyonWidth, canyonNoise);
+      const valley =
+        1 -
+        smoothstep(
+          landforms.canyonWidth,
+          landforms.canyonWidth * 4,
+          canyonNoise,
+        );
+      elevation +=
+        hills * landforms.hillAmplitudeMetres * (1 - plainsMask * 0.8) +
+        lerp(rounded, sharp, landforms.sharpness) *
+          mountainMask *
+          landforms.mountainAmplitudeMetres -
+        (canyon + valley * 0.2) *
+          (1 - plainsMask * 0.7) *
+          landforms.canyonDepthMetres;
+      surfaceDetailScale = 1 - plainsMask * 0.75;
+    }
     for (const band of bands) {
       elevation +=
-        band.noise(...scale(unit, band.frequency)) * band.amplitudeMetres;
+        band.noise(...scale(unit, band.frequency)) *
+        band.amplitudeMetres *
+        surfaceDetailScale;
     }
     for (const crater of craterCenters) {
       const cosine = clamp(dot(unit, crater.direction), -1, 1);
@@ -60,7 +108,9 @@ export function createSphericalHeightSampler(profile) {
       const normalizedDistance = angularDistance / crater.radius;
       if (normalizedDistance < 1.25) {
         const bowl = 1 - smoothstep(0.55, 1, normalizedDistance);
-        const rim = Math.exp(-(((normalizedDistance - 0.82) / 0.12) ** 2));
+        const rim =
+          Math.exp(-(((normalizedDistance - 0.82) / 0.12) ** 2)) *
+          (landforms ? 1 - smoothstep(1.1, 1.25, normalizedDistance) : 1);
         elevation += crater.depth * (rim * 0.28 - bowl);
       }
     }
@@ -387,6 +437,34 @@ function validateProfile(profile) {
     profile.colors.length < 3
   ) {
     throw new TypeError('Invalid spherical terrain profile.');
+  }
+  if (profile.landforms !== undefined) {
+    const landforms = profile.landforms;
+    if (
+      !landforms ||
+      ['regionSeed', 'hillSeed', 'mountainSeed', 'canyonSeed'].some(
+        (key) => landforms[key] === undefined,
+      ) ||
+      [
+        'regionFrequency',
+        'hillFrequency',
+        'mountainFrequency',
+        'canyonFrequency',
+        'canyonWidth',
+      ].some(
+        (key) => !Number.isFinite(landforms[key]) || landforms[key] <= 0,
+      ) ||
+      [
+        'hillAmplitudeMetres',
+        'mountainAmplitudeMetres',
+        'canyonDepthMetres',
+      ].some((key) => !Number.isFinite(landforms[key]) || landforms[key] < 0) ||
+      !Number.isFinite(landforms.sharpness) ||
+      landforms.sharpness < 0 ||
+      landforms.sharpness > 1
+    ) {
+      throw new RangeError('Invalid spherical terrain landforms.');
+    }
   }
   for (const key of [
     'continentFrequency',

@@ -150,6 +150,7 @@ test(
       assert.equal(result.surfaceUi.onFoot, true);
       assert.equal(result.surfaceUi.system, result.surfaceLoad.expectedSystem);
       assert.equal(result.surfaceUi.seed, 'surface-load-test');
+      assert.equal(result.surfaceUi.terrainVersion, '2');
       assert.deepEqual(result.errors, []);
     } finally {
       await server.close();

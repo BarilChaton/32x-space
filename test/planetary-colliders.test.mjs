@@ -13,7 +13,10 @@ import {
   createSphericalQuadtree,
   subdivideSphericalNode,
 } from '../src/engine/streaming/sphericalQuadtree.js';
-import { createPlanetTerrainDescriptor } from '../src/game/planets/planetaryTerrain.js';
+import {
+  createPlanetTerrainDescriptor,
+  samplePlanetarySurface,
+} from '../src/game/planets/planetaryTerrain.js';
 import { PlanetaryTerrainColliderManager } from '../src/game/planets/planetaryTerrainColliderManager.js';
 import { PlanetarySurfaceSpawner } from '../src/game/planets/planetarySurfaceSpawner.js';
 import {
@@ -115,7 +118,12 @@ test('colliders reuse terrain vertices and raycast the generated surface; dispos
     assert.deepEqual(value.localOrigin, source.localOrigin);
   }
   step(f);
-  assert.ok(probe(f, new THREE.Vector3(0, 0, 1)));
+  const hit = probe(f, new THREE.Vector3(0, 0, 1));
+  assert.ok(hit);
+  const surface = samplePlanetarySurface(descriptor, [0, 0, 1]);
+  assert.ok(
+    Math.abs(hit.timeOfImpact - (500 - surface.elevationMetres)) < 0.01,
+  );
   f.manager.dispose();
   assert.equal(f.physics.colliders.size, 0);
   assert.equal(f.world.entities.size, 1);

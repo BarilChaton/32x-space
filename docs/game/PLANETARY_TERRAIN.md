@@ -12,6 +12,9 @@ positions, or serialize generated meshes.
   from a generated planet or moon. The descriptor contains a stable body ID,
   terrain seed, physical radius, gravity baseline, colors and feature
   parameters. Giant planets are rejected as solid terrain targets.
+- `src/game/planets/planetaryClimate.js` derives a separate climate profile and
+  samples temperature, moisture, biome and blended color in body-relative
+  directions. It colors completed terrain meshes without changing their shape.
 - `src/engine/procedural/cubeSphere.js` provides the six face bases, projection,
   inverse direction mapping and stable `planet/<id>/<face>/<level>/<x>/<y>`
   chunk IDs.
@@ -48,7 +51,7 @@ buffers.
 
 ## Surface sampling and terrain features
 
-`createPlanetTerrainDescriptor(body, { isMoon })` calculates the exact
+`createPlanetTerrainDescriptor(body, { isMoon, version })` calculates the exact
 `radiusKm * 1,000` metre radius from generated descriptors and derives
 independent continent, regional, mountain, detail and crater seeds.
 `createPlanetaryHeightSampler(descriptor)` returns a pure sampler taking a
@@ -64,10 +67,66 @@ fields per face. Crater centers also derive from the terrain seed.
 - stable cube-face coordinates for the normalized direction.
 
 The same normalized direction uses the same profile at face edges and across
-chunk/LOD changes. Generated vertex colors are temporary and depend on
-elevation, slope and the generated palette. The current model includes
-continental, regional, mountain, local and impact-crater contributions; it is
-not a biome, climate, ocean or erosion simulation.
+chunk/LOD changes.
+
+## Climate and biomes
+
+The climate profile uses the body's climate seed (or derives one from its
+seed), generated temperature, atmospheric presence and pressure, and water
+potential. Latitude, elevation and independent seeded 3D regional fields
+determine an approximate surface temperature in kelvin and a relative moisture
+index from 0 to 1. Airless bodies are always barren. Atmospheric bodies blend
+rocky, desert, temperate and icy colors; the diagnostic biome is the dominant
+color contribution. The blends are continuous across biome boundaries, while
+the label changes discretely.
+
+Worker-generated terrain is colored when each mesh is built. Both orbital and
+surface views use the same samples; shared vertices agree across faces and
+LODs. Between vertices, colors are interpolated, so coarse orbital meshes
+approximate fine boundaries. The distant simple celestial mesh used before
+exploration terrain streams in is not biome-colored. Color generation runs on
+the main thread within the existing chunk-build budget; terrain geometry and
+collision remain unchanged. The fixed-sphere diagnostic keeps its face colors.
+
+Climate is regenerated from body data on load or revisit, without adding save
+fields or changing terrain versions. These are illustrative static climate
+estimates, not a physical atmosphere, weather, seasons, oceans or vegetation
+simulation. Atmospheric inspection presets do not change the generated climate.
+
+To inspect multiple biomes, open **Planetary Terrain**, enter seed
+`biome-demo-245`, and select **Tavenen Aster** in the initial system. Orbit with
+the arrow keys or mouse and zoom toward the surface; the terrain panel reports
+the biome, temperature and moisture at the observer's surface direction. Use
+**SPAWN ON SURFACE** to inspect the same terrain on foot. For reference,
+latitude/longitude samples (-80, 0), (-80, 45), (-70, 75), and (-70, 270)
+degrees are icy, rocky, temperate, and desert respectively. Longitude is
+measured from +Z toward +X; the demo initially points near 11.5 degrees north
+at longitude zero.
+
+Version **3** adds a seed-derived landform profile with independently varying
+regional masks, rolling hills, rounded and sharper mountain ridges, broad
+valleys, narrow canyon channels and quieter plains. The fields are sampled in
+3D planet-relative directions, not per chunk or cube face. Their wavelengths
+are specified in metres and relief is bounded for small bodies. This is
+procedural shaping, not an ocean or erosion simulation.
+
+For a repeatable inspection, open the **Planetary Terrain** demo, enter seed
+`landforms-37` and submit it. The initial system is **Caelaraen V**, and its
+first solid body is **Caelaraen V Aster**. Body selection resets the camera to
+yaw 0 and pitch 0.2 radians (direction `[0, 0.198669, 0.980067]`), at a
+mountain/canyon area. Without orbiting, choose the **10 km** altitude preset
+and disable oblique view for an overhead view; use lower altitudes and oblique
+view to inspect the relief. The generated landform contribution varies by
+more than 3 km across the surrounding roughly 32 km east-west transect.
+
+New universes record terrain version 3 in their existing manifest and
+navigation state. Loading a version 2 exploration save regenerates the original
+version 2 height field for every body, including after changing systems, and
+subsequent saves retain that version. Unsupported or inconsistent saved
+versions are rejected. Generated meshes and colliders remain transient.
+Landing queries sample the same height field as render vertices; colliders use
+the render mesh, so between vertices collision is a piecewise-triangular
+approximation rather than an exact evaluation of the height field.
 
 ### Why the old two-metre view was nearly featureless
 
@@ -86,7 +145,7 @@ alone could not add missing geographical frequencies:
   balanced neighbors were included. A large maximum depth is not evidence
   that the observer's actual tile reaches it.
 
-Terrain generator version **2** retains the original macro seeds, physical
+Terrain generator version **2** retained the original macro seeds, physical
 radius, and continent/regional/mountain/crater fields, and adds independently
 seeded, smooth 3D gradient-noise bands:
 
@@ -107,8 +166,9 @@ levels sample the same field; fine meshes resolve additional wavelengths
 instead of changing existing boundary samples. Small bands are not currently
 band-limited for distant meshes; their relatively low amplitude limits, but
 does not eliminate, distant aliasing. Normals now use a 0.25 m difference step.
-Changing the generator version intentionally changes regenerated elevations;
-there is no migration of old generated meshes or terrain edits.
+Version 3 retains these bands while modulating their amplitude in plains.
+Old generated meshes are not migrated; version 2 saves regenerate them using
+their original terrain algorithm.
 
 ## Cube-sphere patches, LOD and cracks
 

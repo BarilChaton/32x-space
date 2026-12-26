@@ -46,6 +46,8 @@ import {
   PLANETARY_TERRAIN_QUALITY_PRESETS,
   predictTerrainObserverPosition,
 } from '../src/demos/planetaryTerrainDemo.js';
+import { UniverseGenerator } from '../src/game/universe/universeGenerator.js';
+import { NavigationState } from '../src/game/navigation/navigationState.js';
 
 const rockyBody = (overrides = {}) => ({
   id: 'system:planet-0',
@@ -88,6 +90,93 @@ test('planet terrain profile is seeded and retains the physical generated radius
         rockyBody({ seed: 813, proceduralSeeds: { terrain: 913 } }),
       ),
     )([0.2, 0.7, -0.4]),
+  );
+});
+
+test('legacy saves regenerate version 2 terrain while new worlds use version 3', () => {
+  const generator = new UniverseGenerator();
+  const oldUniverse = generator.generate('legacy-terrain', undefined, {
+    planetaryTerrainVersion: '2',
+  });
+  const savedNavigation = new NavigationState(oldUniverse).serialize();
+  const restored = generator.generate('legacy-terrain', undefined, {
+    planetaryTerrainVersion:
+      oldUniverse.manifest.generatorVersions.planetaryTerrain,
+  });
+  assert.equal(new NavigationState(restored).restore(savedNavigation), true);
+  assert.equal(restored.manifest.generatorVersions.planetaryTerrain, '2');
+  assert.equal(
+    generator.generate('legacy-terrain').generatorVersions.planetaryTerrain,
+    '3',
+  );
+  const descriptor = createPlanetTerrainDescriptor(rockyBody(), {
+    version: restored.generatorVersions.planetaryTerrain,
+  });
+  const sample = createPlanetaryHeightSampler(descriptor);
+  for (const [direction, expected] of [
+    [[1, 0, 0], 25129.12186463119],
+    [[0.2, 0.7, -0.4], 24387.573072255505],
+    [[-1, 0.3, 1], 33697.70703404384],
+  ]) {
+    assert.ok(Math.abs(sample(direction) - expected) < 1e-8);
+  }
+  assert.throws(
+    () =>
+      generator.generate('legacy-terrain', undefined, {
+        planetaryTerrainVersion: '4',
+      }),
+    /Unsupported planetary terrain version/,
+  );
+});
+
+test('documented landforms are deterministic and produce mountain and canyon relief', () => {
+  const generator = new UniverseGenerator();
+  const universe = generator.generate('landforms-37');
+  const body = generator.generateSolarSystem(universe, universe.systems[0].id)
+    .planets[0];
+  const descriptor = createPlanetTerrainDescriptor(body);
+  const repeated = createPlanetTerrainDescriptor(body);
+  const sample = createPlanetaryHeightSampler(descriptor);
+  const legacy = createPlanetaryHeightSampler(
+    createPlanetTerrainDescriptor(body, { version: '2' }),
+  );
+  const direction = (metres) => [
+    metres / descriptor.radiusMetres,
+    Math.sin(0.2),
+    Math.cos(0.2),
+  ];
+  assert.deepEqual(descriptor, repeated);
+  assert.equal(
+    sample(direction(0)),
+    createPlanetaryHeightSampler(repeated)(direction(0)),
+  );
+  assert.ok(sample(direction(-8000)) - legacy(direction(-8000)) > 2000);
+  assert.ok(sample(direction(16000)) - legacy(direction(16000)) < -1000);
+});
+
+test('version 3 crater rim fades continuously at its boundary', () => {
+  const descriptor = createPlanetTerrainDescriptor(rockyBody());
+  const profile = {
+    ...descriptor.profile,
+    continentalAmplitudeMetres: 0,
+    regionalAmplitudeMetres: 0,
+    mountainAmplitudeMetres: 0,
+    localAmplitudeMetres: 0,
+    surfaceBands: [],
+    craters: [{ direction: [0, 0, 1], radius: 0.1, depth: 500_000 }],
+    landforms: {
+      ...descriptor.profile.landforms,
+      hillAmplitudeMetres: 0,
+      mountainAmplitudeMetres: 0,
+      canyonDepthMetres: 0,
+    },
+  };
+  const sample = createPlanetaryHeightSampler({ ...descriptor, profile });
+  const direction = (angle) => [Math.sin(angle), 0, Math.cos(angle)];
+  assert.ok(
+    Math.abs(
+      sample(direction(0.125 - 1e-10)) - sample(direction(0.125 + 1e-10)),
+    ) < 1e-6,
   );
 });
 
@@ -672,6 +761,39 @@ test('regional terrain publication preserves coverage and ignores unrelated pend
   );
 });
 
+test('fixed sphere inspection omits version 3 landforms', () => {
+  const descriptor = createPlanetTerrainDescriptor(rockyBody());
+  const root = createSphericalQuadtree(descriptor.planetId)[0];
+  let payload;
+  const demo = {
+    roots: [root],
+    pendingTargetKey: '',
+    descriptor,
+    config: { chunkResolution: 4 },
+    currentVisibleLeaves: [],
+    currentVisibleIds: new Set(),
+    chunkManager: {
+      request(_id, value) {
+        payload = value;
+      },
+      getStats: () => ({ chunks: [] }),
+    },
+    chunkIdentity: () => 'baseline',
+    publishReadyTarget() {},
+  };
+  PlanetaryTerrainDemo.prototype.applySelection.call(
+    demo,
+    [root],
+    descriptor.radiusMetres,
+    true,
+  );
+  const sampler = createPlanetaryHeightSampler({
+    ...descriptor,
+    profile: payload.profile,
+  });
+  assert.equal(sampler([0.2, 0.7, -0.4]), 0);
+});
+
 test('terrain demo rejects a memory budget too small for a safe handoff', () => {
   assert.throws(
     () =>
@@ -1077,6 +1199,8 @@ test('all six fixed-resolution faces have outward triangles and matching displac
           regionalAmplitudeMetres: 0,
           mountainAmplitudeMetres: 0,
           localAmplitudeMetres: 0,
+          landforms: undefined,
+          surfaceBands: [],
           craters: [],
         };
     const edges = new Map();

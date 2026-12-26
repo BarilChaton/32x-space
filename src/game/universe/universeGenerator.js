@@ -10,7 +10,10 @@ import {
   PlanetarySystemGenerator,
   SOLAR_SYSTEM_GENERATOR_VERSION,
 } from './planetarySystemGenerator.js';
-import { PLANETARY_TERRAIN_GENERATOR_VERSION } from '../planets/planetaryTerrain.js';
+import {
+  PLANETARY_TERRAIN_GENERATOR_VERSION,
+  validatePlanetaryTerrainVersion,
+} from '../planets/planetaryTerrain.js';
 
 export class UniverseGenerator {
   constructor(config = {}) {
@@ -18,8 +21,13 @@ export class UniverseGenerator {
       config instanceof UniverseConfig ? config : new UniverseConfig(config);
   }
 
-  generate(seed, overrides) {
+  generate(
+    seed,
+    overrides,
+    { planetaryTerrainVersion = PLANETARY_TERRAIN_GENERATOR_VERSION } = {},
+  ) {
     if (seed === undefined) throw new TypeError('Universe seed is required.');
+    validatePlanetaryTerrainVersion(planetaryTerrainVersion);
     const config =
       overrides instanceof UniverseConfig
         ? overrides
@@ -36,7 +44,7 @@ export class UniverseGenerator {
         sector: UNIVERSE_GENERATOR_VERSION,
         stars: UNIVERSE_GENERATOR_VERSION,
         solarSystems: SOLAR_SYSTEM_GENERATOR_VERSION,
-        planetaryTerrain: PLANETARY_TERRAIN_GENERATOR_VERSION,
+        planetaryTerrain: planetaryTerrainVersion,
       },
       configuration: config.toJSON(),
     });
