@@ -2,6 +2,7 @@
 export class SectorMap {
   constructor({ universe, navigation, onClose }) {
     this.universe = universe;
+    this.settledSystemIds = new Set(universe.settledSystemIds ?? []);
     this.navigation = navigation;
     this.onClose = onClose;
     this.yaw = 0.55;
@@ -26,6 +27,7 @@ export class SectorMap {
       <aside class="navigation-map__panel">
         <h3 data-role="selection"></h3>
         <p data-role="destination"></p>
+        <p style="color: #8fffa0">○ SETTLED SYSTEM</p>
         <label>CLASS FILTER
           <select data-filter="classification" multiple>
             <option value="O">O CLASS</option><option value="B">B CLASS</option>
@@ -170,6 +172,25 @@ export class SectorMap {
         Math.PI * 2,
       );
       context.fill();
+
+      if (this.settledSystemIds.has(system.id)) {
+        context.globalAlpha = 0.9;
+        context.strokeStyle = '#8fffa0';
+        context.lineWidth = 1;
+        context.beginPath();
+
+        // Leave room for the existing selection/destination ring.
+        context.arc(
+          x,
+          y,
+          current || selected || destination ? 10 : 5,
+          0,
+          Math.PI * 2,
+        );
+
+        context.stroke();
+      }
+
       if (current || selected || destination) {
         context.globalAlpha = 1;
         context.strokeStyle = color;
@@ -373,6 +394,9 @@ export class SectorMap {
       system.id === this.navigation.currentSystemId
         ? 'CURRENT SYSTEM'
         : `${this.navigation.isDiscovered(system.id) ? 'DISCOVERED' : 'UNDISCOVERED'} / ${range}`;
+    if (this.settledSystemIds.has(system.id)) {
+      this.destinationText.textContent += ' / SETTLED';
+    }
   }
 
   dispose() {
