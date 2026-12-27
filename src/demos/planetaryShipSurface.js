@@ -42,6 +42,16 @@ export class PlanetaryShipSurface {
     this.rockRaycaster.far = 8;
     this.rockInspectElapsed = 0;
     this.rockInspection = null;
+    this.rockHit = null;
+
+    this.miningRockId = null;
+    this.miningProgress = 0;
+    this.miningSeconds = 2;
+
+    this.inventoryVisible = false;
+    this.miningMessage = '';
+    this.miningMessageSeconds = 0;
+
     this.screenCentre = new THREE.Vector2(0, 0);
     this.controller = this.world.getComponent(
       this.player,
@@ -51,6 +61,16 @@ export class PlanetaryShipSurface {
     this.input.registerContext(CONTEXT, {
       ...CHARACTER_BINDINGS,
       releaseMouse: [{ type: 'key', code: 'Escape' }],
+
+      mine: [
+        { type: 'mouse', button: 0 },
+        { type: 'button', index: 7 },
+      ],
+
+      inventory: [
+        { type: 'key', code: 'KeyI' },
+        { type: 'button', index: 3 },
+      ],
     });
     this.controller.characterContext = CONTEXT;
     this.character = this.world.addComponent(
@@ -123,7 +143,7 @@ export class PlanetaryShipSurface {
       }),
     );
     this.system = this.world.addSystem({
-      fixedUpdate: (_delta, input) => this.fixedUpdate(input),
+      fixedUpdate: (delta, input) => this.fixedUpdate(input, delta),
       update: (delta) => {
         this.updateRockInspection(delta);
         this.updateHud();
@@ -162,7 +182,9 @@ export class PlanetaryShipSurface {
     ).length > 0;
   }
 
-  fixedUpdate(input) {
+  fixedUpdate(input, delta) {
+    this.updateMining(input, delta);
+
     if (
       input?.getAction('interact').pressed &&
       this.controller.seat === this.ship &&
@@ -329,6 +351,7 @@ export class PlanetaryShipSurface {
   updateRockInspection(delta) {
     if (!this.onFoot || this.demo.travel.mapOpen) {
       this.rockInspection = null;
+      this.rockHit = null;
       return;
     }
 
@@ -339,6 +362,7 @@ export class PlanetaryShipSurface {
 
     this.rockInspectElapsed = 0;
     this.rockInspection = null;
+    this.rockHit = null;
 
     const regions = this.demo.terrain?.rockStream?.regions;
     if (!regions) return;
@@ -370,9 +394,121 @@ export class PlanetaryShipSurface {
     const hit = hits[0];
 
     if (hit && Number.isInteger(hit.instanceId)) {
-      this.rockInspection =
+      const rock =
         hit.object.userData.rockResources?.[hit.instanceId] ?? null;
+
+      if (
+        rock &&
+        !this.demo.suitInventory.isRockDepleted(rock.id)
+      ) {
+        this.rockInspection = rock;
+        this.rockHit = {
+          mesh: hit.object,
+          instanceId: hit.instanceId,
+        };
+      }
     }
+  }
+
+  updateMining(input, delta) {
+    const elapsed = Number.isFinite(delta) ? Math.max(0, delta) : 0;
+
+    if (this.miningMessageSeconds > 0) {
+      this.miningMessageSeconds = Math.max(
+        0,
+        this.miningMessageSeconds - elapsed,
+      );
+
+      if (this.miningMessageSeconds === 0) {
+        this.miningMessage = '';
+      }
+    }
+
+    if (
+      !input ||
+      !this.onFoot ||
+      this.demo.travel.mapOpen ||
+      this.input.activeContext !== CONTEXT
+    ) {
+      this.miningRockId = null;
+      this.miningProgress = 0;
+      this.inventoryVisible = false;
+      return;
+    }
+
+    if (input.getAction('inventory').pressed) {
+      this.inventoryVisible = !this.inventoryVisible;
+    }
+
+    if (!input.getAction('mine').held) {
+      this.miningRockId = null;
+      this.miningProgress = 0;
+      return;
+    }
+
+    // Refresh the raycast while mining so progress follows the rock
+    // currently under the crosshair.
+    this.updateRockInspection(0.25);
+
+    const rock = this.rockInspection;
+    const hit = this.rockHit;
+
+    if (!rock || !hit) {
+      this.miningRockId = null;
+      this.miningProgress = 0;
+      return;
+    }
+
+    if (this.miningRockId !== rock.id) {
+      this.miningRockId = rock.id;
+      this.miningProgress = 0;
+    }
+
+    this.miningProgress += elapsed;
+
+    if (this.miningProgress < this.miningSeconds) return;
+
+    const result = this.demo.suitInventory.collectRock(
+      rock.id,
+      rock.resource,
+      rock.estimatedUnits,
+    );
+
+    this.miningRockId = null;
+    this.miningProgress = 0;
+
+    if (!result.success) {
+      this.miningMessage =
+        result.reason === 'inventory-full'
+          ? 'INVENTORY FULL'
+          : 'ROCK ALREADY DEPLETED';
+
+      this.miningMessageSeconds = 2;
+      return;
+    }
+
+    // Hide the mined instance immediately. Terrain regeneration also
+    // checks the saved depletion state and keeps it hidden.
+    const matrix = new THREE.Matrix4();
+    hit.mesh.getMatrixAt(hit.instanceId, matrix);
+
+    const position = new THREE.Vector3();
+    const rotation = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+
+    matrix.decompose(position, rotation, scale);
+    scale.set(0, 0, 0);
+    matrix.compose(position, rotation, scale);
+
+    hit.mesh.setMatrixAt(hit.instanceId, matrix);
+    hit.mesh.instanceMatrix.needsUpdate = true;
+
+    this.miningMessage =
+      `COLLECTED ${result.quantity} ${result.resource.toUpperCase()}`;
+    this.miningMessageSeconds = 3;
+
+    this.rockInspection = null;
+    this.rockHit = null;
   }
 
   updateHud() {
@@ -395,7 +531,40 @@ export class PlanetaryShipSurface {
       if (this.rockInspection) {
         this.hud.textContent +=
           ` / ROCK: ${this.rockInspection.resource.toUpperCase()}` +
-          ` / EST. ${this.rockInspection.estimatedUnits} UNITS`;
+          ` / EST. ${this.rockInspection.estimatedUnits} UNITS` +
+          ' / HOLD LMB OR RT TO MINE';
+      }
+
+      if (this.miningRockId) {
+        const percent = Math.min(
+          100,
+          Math.floor((this.miningProgress / this.miningSeconds) * 100),
+        );
+
+        this.hud.textContent += ` / MINING ${percent}%`;
+      }
+
+      if (this.miningMessage) {
+        this.hud.textContent += ` / ${this.miningMessage}`;
+      }
+
+      this.hud.textContent += ' / [I / Y] INVENTORY';
+
+      if (this.inventoryVisible) {
+        const entries = this.demo.suitInventory.slots
+          .map((slot, index) =>
+            slot
+              ? `${index + 1}: ${slot.resource.toUpperCase()} ${slot.quantity}`
+              : null,
+          )
+          .filter(Boolean);
+
+        const used = entries.length;
+        const total = this.demo.suitInventory.slotCount;
+
+        this.hud.textContent +=
+          ` / SUIT ${used}/${total}: ` +
+          (entries.length ? entries.join(' | ') : 'EMPTY');
       }
     } else {
       this.hud.textContent =
