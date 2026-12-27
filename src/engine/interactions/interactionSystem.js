@@ -33,13 +33,18 @@ export class InteractionComponent {
 
 /** Selects and activates entity interactions using the camera and active action map. */
 export class InteractionSystem {
-  constructor(world, camera, { getActor, onPrompt = () => {} }) {
+  constructor(
+    world,
+    camera,
+    { getActor, onPrompt = () => { }, proximityFromActor = false },
+  ) {
     if (typeof getActor !== 'function')
       throw new TypeError('InteractionSystem requires an actor resolver.');
     this.world = world;
     this.camera = camera;
     this.getActor = getActor;
     this.onPrompt = onPrompt;
+    this.proximityFromActor = proximityFromActor;
     this.raycaster = new THREE.Raycaster();
     this.center = new THREE.Vector2(0, 0);
     this.currentTarget = null;
@@ -113,13 +118,21 @@ export class InteractionSystem {
       }
     }
 
+    const actorTransform = this.world.getComponent(actor, TransformComponent);
+
+    const proximityOrigin =
+      this.proximityFromActor && actorTransform
+        ? actorTransform.position
+        : origin;
+
     let closest = null;
     let closestDistance = Infinity;
+
     for (const entity of candidates) {
       const interaction = this.world.getComponent(entity, InteractionComponent);
       if (interaction.mode !== 'proximity') continue;
       const transform = this.world.getComponent(entity, TransformComponent);
-      const distance = origin.distanceTo(transform.position);
+      const distance = proximityOrigin.distanceTo(transform.position);
       if (
         distance <= interaction.distance &&
         distance < closestDistance &&

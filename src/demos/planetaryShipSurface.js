@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { TransformComponent } from '../engine/ecs/components.js';
+import {
+  MeshRendererComponent,
+  TransformComponent,
+} from '../engine/ecs/components.js';
 import {
   CHARACTER_BINDINGS,
   CharacterComponent,
@@ -34,6 +37,8 @@ export class PlanetaryShipSurface {
     this.player = this.flight.player;
     this.ship = this.flight.entity;
     this.physics = demo.physics;
+    this.boardingRaycaster = new THREE.Raycaster();
+    this.screenCentre = new THREE.Vector2(0, 0);
     this.controller = this.world.getComponent(
       this.player,
       PlayerControllerComponent,
@@ -79,23 +84,35 @@ export class PlanetaryShipSurface {
     this.hud.setAttribute('aria-live', 'polite');
     document.querySelector('.navigation-hud__rail').prepend(this.hud);
     this.hud.hidden = true;
+
+    const shipCollision = this.world.getComponent(
+      this.ship,
+      VehicleCollisionComponent,
+    );
+
+    const boardingDistance = shipCollision
+      ? Math.max(18, shipCollision.halfExtents.length() + 8)
+      : 18;
+
     this.world.addComponent(
       this.ship,
       new InteractionComponent({
         prompt: 'ENTER SHIP',
         mode: 'proximity',
-        distance: 18,
+        distance: boardingDistance,
         available: (_world, _ship, actor) =>
           actor === this.player &&
           this.onFoot &&
           this.shipState() === SpaceshipStateComponent.LANDED &&
-          !this.pending,
+          !this.pending &&
+          this.isLookingAtShip(),
         interact: () => this.enter(),
       }),
     );
     this.interactions = this.world.addSystem(
       new InteractionSystem(this.world, demo.engine.camera, {
         getActor: () => this.player,
+        proximityFromActor: true,
         onPrompt: (prompt) => {
           this.prompt = prompt;
         },
@@ -115,6 +132,27 @@ export class PlanetaryShipSurface {
 
   shipState() {
     return this.world.getComponent(this.ship, SpaceshipStateComponent)?.state;
+  }
+
+  isLookingAtShip() {
+    const renderer = this.world.getComponent(
+      this.ship,
+      MeshRendererComponent,
+    );
+
+    if (!renderer?.object) return false;
+
+    const camera = this.demo.engine.camera;
+
+    camera.updateMatrixWorld(true);
+    renderer.object.updateWorldMatrix(true, true);
+
+    this.boardingRaycaster.setFromCamera(this.screenCentre, camera);
+
+    return this.boardingRaycaster.intersectObject(
+      renderer.object,
+      true,
+    ).length > 0;
   }
 
   fixedUpdate(input) {
