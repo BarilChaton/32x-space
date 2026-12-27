@@ -2231,12 +2231,45 @@ export class PlanetaryTerrainDemo {
 
     const desired = new Map();
 
-    // Visit nearby samples first so nearby rocks appear before distant ones.
+    // Approximate surface distance in metres.
+    const rockViewDistance = 2_000;
+
     const offsets = [];
 
+    // Keep the existing denser sampling close to the player.
     for (let x = -5; x <= 5; x += 1) {
       for (let y = -5; y <= 5; y += 1) {
         offsets.push({ x, y, distanceSquared: x * x + y * y });
+      }
+    }
+
+    // Sample distant regions more sparsely.
+    // The existing code converts each offset unit to 40 metres.
+    const distantStepMetres = 80;
+    const steps = Math.ceil(rockViewDistance / distantStepMetres);
+
+    for (let x = -steps; x <= steps; x += 1) {
+      for (let y = -steps; y <= steps; y += 1) {
+        const sampleX = x * 2;
+        const sampleY = y * 2;
+        const distanceSquared = sampleX * sampleX + sampleY * sampleY;
+
+        // Nearby samples were already added above.
+        if (Math.abs(sampleX) <= 5 && Math.abs(sampleY) <= 5) continue;
+
+        // Keep the distant search approximately circular.
+        if (
+          distanceSquared * 40 * 40 >
+          rockViewDistance * rockViewDistance
+        ) {
+          continue;
+        }
+
+        offsets.push({
+          x: sampleX,
+          y: sampleY,
+          distanceSquared,
+        });
       }
     }
 
@@ -2282,7 +2315,7 @@ export class PlanetaryTerrainDemo {
 
     // Retain already-loaded regions beyond the creation area. This
     // prevents small movements from immediately removing them.
-    const unloadDistance = 320;
+    const unloadDistance = rockViewDistance + 320;
 
     for (const [key, rocks] of stream.regions) {
       if (rocks.position.distanceTo(surfacePosition) <= unloadDistance) {
@@ -2299,7 +2332,7 @@ export class PlanetaryTerrainDemo {
 
     for (const [key, region] of desired) {
       if (stream.regions.has(key)) continue;
-      if (created >= 8) break;
+      if (created >= 16) break;
 
       const rocks = this.createRockRegion(region, stream);
 
