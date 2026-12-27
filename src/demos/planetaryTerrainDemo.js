@@ -4,6 +4,7 @@ import { World } from '../engine/ecs/world.js';
 import { TransformComponent } from '../engine/ecs/components.js';
 import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem.js';
 import { PhysicsSystem } from '../engine/physics/physicsSystem.js';
+import { deriveSeed, SeededRandom } from '../engine/procedural/index.js';
 import {
   ChunkManager,
   CHUNK_STATES,
@@ -33,7 +34,7 @@ import {
   createPlanetaryClimateDescriptor,
   createPlanetaryClimateSampler,
 } from '../game/planets/planetaryClimate.js';
-import { cubeSphereDirection } from '../engine/procedural/cubeSphere.js';
+import { cubeSphereDirection, directionToCubeSphere } from '../engine/procedural/cubeSphere.js';
 import { NavigableStarfield } from '../engine/rendering/navigableStarfield.js';
 import { PlanetaryDiagnosticStars } from './planetaryDiagnosticStars.js';
 import { PlanetaryTerrainColliderManager } from '../game/planets/planetaryTerrainColliderManager.js';
@@ -1104,6 +1105,7 @@ export class PlanetaryTerrainDemo {
       .applyQuaternion(this.group.quaternion.clone().invert())
       .multiplyScalar(this.descriptor.radiusMetres);
     const observerPosition = this.getObserverPosition();
+    this.updateRockStream(observerPosition, delta);
     this.localRadialUp
       .copy(observerPosition)
       .applyQuaternion(this.group.quaternion)
@@ -2167,7 +2169,236 @@ export class PlanetaryTerrainDemo {
     };
   }
 
+  updateRockStream(observerPosition, delta) {
+    if (
+      !this.exploration ||
+      !this.descriptor ||
+      !this.heightSampler
+    ) {
+      return;
+    }
+
+    const radius = this.descriptor.radiusMetres;
+    const up = observerPosition.clone().normalize();
+    const surfaceHeight = this.heightSampler(up.toArray());
+    const altitude = observerPosition.length() - radius - surfaceHeight;
+
+    // Release surface rocks when the player is well above the terrain.
+    if (altitude > 500 || altitude < -50) {
+      this.clearRockStream();
+      return;
+    }
+
+    if (!this.rockStream) {
+      this.rockStream = {
+        regions: new Map(),
+        geometry: new THREE.IcosahedronGeometry(1, 0),
+        material: new THREE.MeshStandardMaterial({
+          color: 0x77736c,
+          flatShading: true,
+          roughness: 1,
+        }),
+        elapsed: 0.25,
+      };
+    }
+
+    const stream = this.rockStream;
+    stream.elapsed += Math.max(0, delta);
+
+    // Check nearby regions four times per second.
+    if (stream.elapsed < 0.25) return;
+    stream.elapsed = 0;
+
+    const level = Math.max(
+      0,
+      Math.min(28, Math.ceil(Math.log2((2 * radius) / 80))),
+    );
+
+    const cellsPerFace = 2 ** level;
+
+    const reference =
+      Math.abs(up.y) < 0.9
+        ? new THREE.Vector3(0, 1, 0)
+        : new THREE.Vector3(1, 0, 0);
+
+    const east = new THREE.Vector3()
+      .crossVectors(reference, up)
+      .normalize();
+
+    const north = new THREE.Vector3()
+      .crossVectors(up, east)
+      .normalize();
+
+    const desired = new Map();
+
+    // Visit nearby samples first so nearby rocks appear before distant ones.
+    const offsets = [];
+
+    for (let x = -5; x <= 5; x += 1) {
+      for (let y = -5; y <= 5; y += 1) {
+        offsets.push({ x, y, distanceSquared: x * x + y * y });
+      }
+    }
+
+    offsets.sort((a, b) => a.distanceSquared - b.distanceSquared);
+
+    for (const { x, y } of offsets) {
+      const direction = up
+        .clone()
+        .addScaledVector(east, (x * 40) / radius)
+        .addScaledVector(north, (y * 40) / radius)
+        .normalize();
+
+      const mapped = directionToCubeSphere(direction.toArray());
+
+      const cellX = THREE.MathUtils.clamp(
+        Math.floor(((mapped.u + 1) / 2) * cellsPerFace),
+        0,
+        cellsPerFace - 1,
+      );
+
+      const cellY = THREE.MathUtils.clamp(
+        Math.floor(((mapped.v + 1) / 2) * cellsPerFace),
+        0,
+        cellsPerFace - 1,
+      );
+
+      const key = `${mapped.face}/${level}/${cellX}/${cellY}`;
+
+      if (!desired.has(key)) {
+        desired.set(key, {
+          face: mapped.face,
+          level,
+          x: cellX,
+          y: cellY,
+          cellsPerFace,
+        });
+      }
+    }
+
+    const surfacePosition = up
+      .clone()
+      .multiplyScalar(radius + surfaceHeight);
+
+    // Retain already-loaded regions beyond the creation area. This
+    // prevents small movements from immediately removing them.
+    const unloadDistance = 320;
+
+    for (const [key, rocks] of stream.regions) {
+      if (rocks.position.distanceTo(surfacePosition) <= unloadDistance) {
+        continue;
+      }
+
+      this.terrainGroup.remove(rocks);
+      rocks.dispose();
+      stream.regions.delete(key);
+    }
+
+    // Create a few regions per update instead of all of them at once.
+    let created = 0;
+
+    for (const [key, region] of desired) {
+      if (stream.regions.has(key)) continue;
+      if (created >= 8) break;
+
+      const rocks = this.createRockRegion(region, stream);
+
+      this.terrainGroup.add(rocks);
+      stream.regions.set(key, rocks);
+      created += 1;
+    }
+  }
+
+  createRockRegion(region, stream) {
+    const { face, level, x, y, cellsPerFace } = region;
+    const radius = this.descriptor.radiusMetres;
+
+    const random = new SeededRandom(
+      deriveSeed(
+        this.descriptor.seed,
+        'surface-rock-region',
+        `${face}/${level}/${x}/${y}`,
+      ),
+    );
+
+    const cellWidth = 2 / cellsPerFace;
+    const minimumU = -1 + x * cellWidth;
+    const minimumV = -1 + y * cellWidth;
+
+    const centreDirection = new THREE.Vector3().fromArray(
+      cubeSphereDirection(
+        face,
+        minimumU + cellWidth / 2,
+        minimumV + cellWidth / 2,
+      ),
+    );
+
+    const centreHeight = this.heightSampler(centreDirection.toArray());
+
+    const anchor = centreDirection
+      .clone()
+      .multiplyScalar(radius + centreHeight);
+
+    const rockCount = 8;
+    const rocks = new THREE.InstancedMesh(
+      stream.geometry,
+      stream.material,
+      rockCount,
+    );
+
+    rocks.position.copy(anchor);
+    rocks.frustumCulled = false;
+
+    const matrix = new THREE.Matrix4();
+    const position = new THREE.Vector3();
+    const rotation = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    const localUp = new THREE.Vector3(0, 1, 0);
+
+    for (let index = 0; index < rockCount; index += 1) {
+      const u = minimumU + random.float() * cellWidth;
+      const v = minimumV + random.float() * cellWidth;
+
+      const direction = new THREE.Vector3().fromArray(
+        cubeSphereDirection(face, u, v),
+      );
+
+      const height = this.heightSampler(direction.toArray());
+      const width = random.float(0.35, 2.5);
+      const rockHeight = random.float(0.3, 1.8);
+
+      const surfacePosition = direction
+        .clone()
+        .multiplyScalar(radius + height + rockHeight * 0.25);
+
+      position.copy(surfacePosition).sub(anchor);
+      rotation.setFromUnitVectors(localUp, direction);
+      scale.set(width, rockHeight, width * random.float(0.6, 1.3));
+
+      matrix.compose(position, rotation, scale);
+      rocks.setMatrixAt(index, matrix);
+    }
+
+    rocks.instanceMatrix.needsUpdate = true;
+
+    return rocks;
+  }
+
+  clearRockStream() {
+    if (!this.rockStream) return;
+
+    for (const rocks of this.rockStream.regions.values()) {
+      this.terrainGroup.remove(rocks);
+      rocks.dispose();
+    }
+
+    this.rockStream.geometry.dispose();
+    this.rockStream.material.dispose();
+    this.rockStream = null;
+  }
+
   clearBody() {
+    this.clearRockStream();
     this.returnToOrbit();
     this.atmosphereRenderer?.dispose();
     this.atmosphereRenderer = null;
