@@ -66,6 +66,10 @@ export class PlanetaryExplorationEnvironment {
     this.elements = elements;
     this.options = options;
     this.suitInventory = new SuitInventory();
+    this.shipCargo = new SuitInventory({
+      slots: 32,
+      stackSize: 25,
+    });
     this.travel = null;
     this.terrain = null;
     this.physics = null;
@@ -715,6 +719,7 @@ export class PlanetaryExplorationEnvironment {
       },
     });
     gameState.suitInventory = this.suitInventory.serialize();
+    gameState.shipCargo = this.shipCargo.serialize();
     if (
       this.shipFrame.parent !== null &&
       Number.isFinite(this.frameBodyElapsed)
@@ -741,6 +746,7 @@ export class PlanetaryExplorationEnvironment {
     }
     this.traffic.restore(gameState.traffic);
     this.suitInventory.restore(gameState.suitInventory ?? null);
+    this.shipCargo.restore(gameState.shipCargo ?? null);
     this.terrain.clearRockStream();
     if (
       this.travel.navigation.currentSystemId !==
@@ -825,6 +831,7 @@ export class PlanetaryExplorationEnvironment {
     }
     this.traffic.restore(gameState.traffic);
     this.suitInventory.restore(gameState.suitInventory ?? null);
+    this.shipCargo.restore(gameState.shipCargo ?? null);
     this.terrain.clearRockStream();
     this.releasePlanetFrame();
     this.frameBodyId = null;

@@ -72,6 +72,16 @@ export class PlanetaryShipSurface {
         { type: 'key', code: 'KeyI' },
         { type: 'button', index: 3 },
       ],
+
+      transferToShip: [
+        { type: 'key', code: 'KeyB' },
+        { type: 'button', index: 4 },
+      ],
+
+      transferToSuit: [
+        { type: 'key', code: 'KeyN' },
+        { type: 'button', index: 5 },
+      ],
     });
     this.controller.characterContext = CONTEXT;
     this.character = this.world.addComponent(
@@ -119,6 +129,7 @@ export class PlanetaryShipSurface {
     const boardingDistance = shipCollision
       ? Math.max(18, shipCollision.halfExtents.length() + 8)
       : 18;
+    this.cargoTransferDistance = boardingDistance;
 
     this.world.addComponent(
       this.ship,
@@ -197,6 +208,7 @@ export class PlanetaryShipSurface {
 
   fixedUpdate(input, delta) {
     this.updateMining(input, delta);
+    this.updateCargoTransfer(input);
 
     if (
       input?.getAction('interact').pressed &&
@@ -423,6 +435,62 @@ export class PlanetaryShipSurface {
     }
   }
 
+  canTransferCargo() {
+    if (
+      !this.onFoot ||
+      this.demo.travel.mapOpen ||
+      this.input.activeContext !== CONTEXT ||
+      this.shipState() !== SpaceshipStateComponent.LANDED
+    ) {
+      return false;
+    }
+
+    const ship = this.world.getComponent(
+      this.ship,
+      TransformComponent,
+    );
+
+    const player = this.world.getComponent(
+      this.player,
+      TransformComponent,
+    );
+
+    if (!ship || !player) return false;
+
+    return (
+      ship.position.distanceTo(player.position) <=
+      this.cargoTransferDistance
+    );
+  }
+
+  updateCargoTransfer(input) {
+    if (!input || !this.canTransferCargo()) return;
+
+    if (input.getAction('transferToShip').pressed) {
+      const moved = this.demo.suitInventory.transferAllTo(
+        this.demo.shipCargo,
+      );
+
+      this.miningMessage = moved
+        ? `TRANSFERRED ${moved} UNITS TO SHIP`
+        : 'NOTHING TRANSFERRED TO SHIP';
+
+      this.miningMessageSeconds = 3;
+    }
+
+    if (input.getAction('transferToSuit').pressed) {
+      const moved = this.demo.shipCargo.transferAllTo(
+        this.demo.suitInventory,
+      );
+
+      this.miningMessage = moved
+        ? `TRANSFERRED ${moved} UNITS TO SUIT`
+        : 'NOTHING TRANSFERRED TO SUIT';
+
+      this.miningMessageSeconds = 3;
+    }
+  }
+
   updateMining(input, delta) {
     const elapsed = Number.isFinite(delta) ? Math.max(0, delta) : 0;
 
@@ -562,6 +630,16 @@ export class PlanetaryShipSurface {
       }
 
       this.hud.textContent += ' / [I / Y] INVENTORY';
+
+      if (this.canTransferCargo()) {
+        const used = this.demo.shipCargo.slots.filter(Boolean).length;
+        const total = this.demo.shipCargo.slotCount;
+
+        this.hud.textContent +=
+          ` / SHIP CARGO ${used}/${total} SLOTS` +
+          ' / [B / LB] TO SHIP' +
+          ' / [N / RB] TO SUIT';
+      }
     } else {
       this.hud.textContent =
         this.shipState() === SpaceshipStateComponent.LANDED

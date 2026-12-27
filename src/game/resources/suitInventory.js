@@ -122,6 +122,34 @@ export class SuitInventory {
   }
 
   /**
+ * Moves as much as possible to another inventory.
+ * Returns the total number of units moved.
+ */
+  transferAllTo(destination) {
+    if (!(destination instanceof SuitInventory) || destination === this) {
+      throw new TypeError('Invalid destination inventory');
+    }
+
+    let totalMoved = 0;
+
+    for (let index = 0; index < this.slots.length; index += 1) {
+      const slot = this.slots[index];
+      if (!slot) continue;
+
+      const moved = destination.add(slot.resource, slot.quantity);
+
+      slot.quantity -= moved;
+      totalMoved += moved;
+
+      if (slot.quantity === 0) {
+        this.slots[index] = null;
+      }
+    }
+
+    return totalMoved;
+  }
+
+  /**
    * Produces plain data suitable for the existing save system.
    */
   serialize() {
