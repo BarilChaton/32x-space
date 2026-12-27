@@ -1,8 +1,10 @@
 import { SeededRandom } from '../../engine/procedural/index.js';
 
 export class TrafficSimulation {
-  constructor(universe, { shipCount = 40 } = {}) {
+  constructor(universe, { shipCount = 40, generateSolarSystem = null } = {}) {
     this.universe = universe;
+    this.generateSolarSystem = generateSolarSystem;
+    this.localBodies = new Map();
     this.events = [];
     this.systemIds = [...universe.settledSystemIds];
 
@@ -52,6 +54,8 @@ export class TrafficSimulation {
     if (destinations.length === 0) {
       ship.destinationId = null;
       ship.remainingSeconds = 0;
+      ship.localDurationSeconds = 0;
+      ship.localTargetId = null;
       return;
     }
 
@@ -60,7 +64,33 @@ export class TrafficSimulation {
     );
 
     ship.destinationId = random.pick(destinations);
-    ship.remainingSeconds = random.float(30, 90);
+    ship.remainingSeconds = random.float(180, 360);
+    ship.localDurationSeconds = ship.remainingSeconds;
+    ship.localTargetId = this.chooseLocalTarget(ship);
+  }
+
+  chooseLocalTarget(ship) {
+    if (!this.generateSolarSystem) return null;
+
+    if (!this.localBodies.has(ship.systemId)) {
+      const system = this.universe.query.findByIdentifier(ship.systemId);
+      const solarSystem = this.generateSolarSystem(system);
+
+      this.localBodies.set(
+        ship.systemId,
+        solarSystem.planets.map((planet) => planet.id),
+      );
+    }
+
+    const planets = this.localBodies.get(ship.systemId);
+
+    if (planets.length === 0) return null;
+
+    const random = new SeededRandom(
+      `${this.universe.seed}:${ship.id}:${ship.leg}:local-target`,
+    );
+
+    return random.pick(planets);
   }
 
   update(delta) {
@@ -158,6 +188,34 @@ export class TrafficSimulation {
       // Existing traffic saves were already travelling.
       phase: ship.phase ?? 'in-transit',
     }));
+
+    // Fill in local-route data for traffic saves made before planet visits.
+    for (const ship of this.ships) {
+      if (ship.localTargetId === undefined) {
+        ship.localTargetId = this.chooseLocalTarget(ship);
+      }
+
+      if (
+        !Number.isFinite(ship.localDurationSeconds) ||
+        ship.localDurationSeconds <= 0
+      ) {
+        const random = new SeededRandom(
+          `${this.universe.seed}:${ship.id}:${ship.leg}`,
+        );
+
+        const neighbours = this.neighbours.get(ship.systemId) ?? [];
+
+        if (neighbours.length > 0) {
+          random.pick(neighbours);
+        }
+
+        ship.localDurationSeconds = Math.max(
+          ship.remainingSeconds,
+          random.float(30, 90),
+        );
+      }
+    }
+
     this.events.length = 0;
   }
 }

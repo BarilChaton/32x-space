@@ -106,9 +106,69 @@ export class TrafficVisuals {
     }
   }
 
+  getPathStart(ship) {
+    const random = new SeededRandom(
+      `${ship.systemId}:${ship.id}:${ship.leg}:local-flight`,
+    );
+
+    const offset = new THREE.Vector3(
+      random.float(-180, 180),
+      random.float(-80, 80),
+      -250,
+    ).applyQuaternion(this.anchorRotation);
+
+    return this.anchor.clone().add(offset);
+  }
+
+  getLocalTargetPosition(ship) {
+    if (!ship.localTargetId) return null;
+
+    const record = this.demo.travel.currentPresentation;
+
+    const target = record.presentation.destination(
+      ship.localTargetId,
+      record.elapsed ?? 0,
+    );
+
+    if (!target || !Number.isFinite(target.radiusMetres)) {
+      return null;
+    }
+
+    const centre = target.position.toVector3();
+    const approach = this.anchor.clone().sub(centre);
+
+    if (approach.lengthSq() < 1e-12) {
+      approach.set(1, 0, 0);
+    }
+
+    const clearance = Math.max(
+      100_000,
+      target.radiusMetres * 0.05,
+    );
+
+    return centre.addScaledVector(
+      approach.normalize(),
+      target.radiusMetres + clearance,
+    );
+  }
+
   getHeading(ship) {
-    if (!ship.destinationId)
-      return new THREE.Vector3(0, 0, -1).applyQuaternion(this.anchorRotation);
+    const target = this.getLocalTargetPosition(ship);
+
+    if (target) {
+      const direction = target.sub(this.getPathStart(ship));
+
+      if (direction.lengthSq() > 0) {
+        return direction.normalize();
+      }
+    }
+
+    // Fallback for systems with no planets.
+    if (!ship.destinationId) {
+      return new THREE.Vector3(0, 0, -1)
+        .applyQuaternion(this.anchorRotation);
+    }
+
     return calculateStarDirection(
       this.demo.engine.coordinates,
       this.demo.traffic.universe,
@@ -118,18 +178,76 @@ export class TrafficVisuals {
   }
 
   getLocalPosition(ship) {
-    const random = new SeededRandom(
-      `${ship.systemId}:${ship.id}:${ship.leg}:local-flight`,
+    const start = this.getPathStart(ship);
+    const target = this.getLocalTargetPosition(ship);
+
+    if (target && ship.localDurationSeconds > 0) {
+      const duration = ship.localDurationSeconds;
+
+      // Leave enough time for each stage, including on older saves.
+      const localStageSeconds = Math.min(20, duration / 3);
+
+      const remaining = THREE.MathUtils.clamp(
+        ship.remainingSeconds,
+        0,
+        duration,
+      );
+
+      const elapsed = duration - remaining;
+      const direction = target.clone().sub(start);
+      const distance = direction.length();
+
+      if (distance < 0.001) return target;
+
+      direction.normalize();
+
+      // Local flight covers up to 160 metres at each end.
+      const localDistance = Math.min(160, distance / 3);
+
+      const cruiseStart = start
+        .clone()
+        .addScaledVector(direction, localDistance);
+
+      const cruiseEnd = target
+        .clone()
+        .addScaledVector(direction, -localDistance);
+
+      // Stage 1: slow local flight.
+      if (elapsed < localStageSeconds) {
+        return start.lerp(
+          cruiseStart,
+          elapsed / localStageSeconds,
+        );
+      }
+
+      // Stage 3: slow final approach.
+      if (remaining <= localStageSeconds) {
+        return cruiseEnd.lerp(
+          target,
+          1 - remaining / localStageSeconds,
+        );
+      }
+
+      // Stage 2: fast cruise between the two local-flight areas.
+      const cruiseDuration = duration - 2 * localStageSeconds;
+
+      const cruiseProgress = THREE.MathUtils.clamp(
+        (elapsed - localStageSeconds) / cruiseDuration,
+        0,
+        1,
+      );
+
+      const eased =
+        cruiseProgress * cruiseProgress * (3 - 2 * cruiseProgress);
+
+      return cruiseStart.lerp(cruiseEnd, eased);
+    }
+
+    // Existing fallback for systems without planets.
+    return start.addScaledVector(
+      this.getHeading(ship),
+      (90 - ship.remainingSeconds) * 8,
     );
-    const offset = new THREE.Vector3(
-      random.float(-180, 180),
-      random.float(-80, 80),
-      -250,
-    ).applyQuaternion(this.anchorRotation);
-    return this.anchor
-      .clone()
-      .add(offset)
-      .addScaledVector(this.getHeading(ship), (90 - ship.remainingSeconds) * 8);
   }
 
   addEffect(type, position, followId = null) {
@@ -148,6 +266,36 @@ export class TrafficVisuals {
       elapsed: 0,
       followId,
     });
+  }
+
+  getLocalActivity(ship) {
+    if (!ship.destinationId) return 'IDLE';
+
+    if (ship.remainingSeconds <= 3) {
+      return 'DEPARTING';
+    }
+
+    if (!ship.localTargetId || !ship.localDurationSeconds) {
+      return 'IN SYSTEM';
+    }
+
+    const localStageSeconds = Math.min(
+      20,
+      ship.localDurationSeconds / 3,
+    );
+
+    const elapsed =
+      ship.localDurationSeconds - ship.remainingSeconds;
+
+    if (elapsed < localStageSeconds) {
+      return 'LOCAL FLIGHT';
+    }
+
+    if (ship.remainingSeconds <= localStageSeconds) {
+      return 'APPROACH';
+    }
+
+    return 'CRUISE';
   }
 
   updateEffects(delta) {
@@ -230,16 +378,20 @@ export class TrafficVisuals {
       ship.destinationId,
     );
 
-    const activity = !ship.destinationId
-      ? 'IDLE'
-      : ship.remainingSeconds <= 3
-        ? 'DEPARTING'
-        : 'IN SYSTEM';
+    const planet = ship.localTargetId
+      ? this.demo.travel.currentPresentation.solarSystem.planets.find(
+        (body) => body.id === ship.localTargetId,
+      )
+      : null;
+
+    const activity = this.getLocalActivity(ship);
+
     label.textContent =
       `${ship.id} / ${activity} / ` +
+      `PLANET ${planet?.name ?? 'NONE'} / ` +
       `NEXT ${destination?.name ?? 'NONE'} / ` +
       `${Math.ceil(ship.remainingSeconds)}S / ` +
-      `${Math.round(toShip.length())}M`;
+      formatTrafficDistance(toShip.length());
 
     label.style.left = `${(projected.x * 0.5 + 0.5) * 100}%`;
     label.style.top = `${(-projected.y * 0.5 + 0.5) * 100}%`;
@@ -280,4 +432,18 @@ export class TrafficVisuals {
     this.clearEffects();
     this.scene.remove(this.group);
   }
+}
+
+function formatTrafficDistance(metres) {
+  const metresPerAu = METRES_PER_UNIT.astronomicalUnits;
+
+  if (metres < 1_000) {
+    return `${Math.round(metres)} M`;
+  }
+
+  if (metres < metresPerAu * 0.01) {
+    return `${(metres / 1_000).toFixed(1)} KM`;
+  }
+
+  return `${(metres / metresPerAu).toFixed(2)} AU`;
 }

@@ -139,7 +139,10 @@ export class PlanetaryExplorationEnvironment {
       },
     });
     this.travel.simulationRate = 1;
-    this.traffic = new TrafficSimulation(universe);
+    this.traffic = new TrafficSimulation(universe, {
+      generateSolarSystem: (system) =>
+        generator.generateSolarSystem(universe, system),
+    });
     this.trafficVisuals = new TrafficVisuals(this);
     if (this.travel.cruise.config.proximityEnabled) {
       const reliefByPresentation = new WeakMap();
