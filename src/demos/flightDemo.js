@@ -158,16 +158,26 @@ export class FlightDemo {
     // Keep the data-only design so it can be saved.
     this.shipDesign = { ...design };
 
-    const ship = createShipMesh(this.shipDesign);
+    const model = createShipMesh(this.shipDesign);
 
-    // Measure the generated model while it is still at the local origin.
+    // Keep the ship entity at the centre of its collision box.
+    const ship = new THREE.Group();
+    ship.add(model);
+
+    ship.updateMatrixWorld(true);
+
+    const modelBounds = new THREE.Box3().setFromObject(model);
+
+    if (modelBounds.isEmpty()) {
+      throw new Error('Generated ship has no measurable geometry.');
+    }
+
+    // Centre the visible model vertically around the ship origin.
+    model.position.y = -(modelBounds.min.y + modelBounds.max.y) / 2;
+
     ship.updateMatrixWorld(true);
 
     const shipBounds = new THREE.Box3().setFromObject(ship);
-
-    if (shipBounds.isEmpty()) {
-      throw new Error('Generated ship has no measurable geometry.');
-    }
 
     // The existing physics box is centred on the ship origin.
     // Use the furthest extent in either direction on each axis.

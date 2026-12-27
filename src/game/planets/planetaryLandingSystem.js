@@ -16,7 +16,7 @@ const DEFAULTS = {
   maxAltitude: 150,
   maxSpeed: 15,
   maxSlopeDegrees: 20,
-  clearance: 1,
+  clearance: 0.3,
   searchRadius: 40,
   descentSpeed: 5,
   approachSpeed: 10,
@@ -438,11 +438,11 @@ export class PlanetaryLandingSystem {
           if (
             !Number.isFinite(height) ||
             distance <
-              body.descriptor.radiusMetres +
-                height +
-                extent +
-                this.config.clearance -
-                0.01
+            body.descriptor.radiusMetres +
+            height +
+            extent +
+            this.config.clearance -
+            0.01
           ) {
             this.interrupt(
               state,
