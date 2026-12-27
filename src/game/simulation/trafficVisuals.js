@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { SeededRandom } from '../../engine/procedural/index.js';
-import {
-  createShipMesh,
-  generateShipDesign,
-} from '../ships/shipGenerator.js';
+import { calculateStarDirection } from '../navigation/starTargetingSystem.js';
+import { METRES_PER_UNIT } from '../../engine/coordinates/astronomicalCoordinates.js';
+import { createShipMesh, generateShipDesign } from '../ships/shipGenerator.js';
 
 export class TrafficVisuals {
   constructor(demo) {
@@ -18,9 +17,10 @@ export class TrafficVisuals {
     this.systemId = null;
     this.anchor = null;
     this.anchorRotation = null;
+    this.effects = [];
   }
 
-  update() {
+  update(delta = 0) {
     const travel = this.demo.travel;
     const system = travel.navigation.currentSystem;
 
@@ -28,20 +28,40 @@ export class TrafficVisuals {
 
     if (system.id !== this.systemId) {
       this.clear();
+      this.clearEffects();
 
       this.systemId = system.id;
 
       // Use a system-local arrival location, not the player's position.
-      const arrival = travel.getArrival(system);
-
-      this.anchor = arrival.position.clone();
-      this.anchorRotation = arrival.rotation.clone();
+      // Reconstruct the same system-local anchor after revisiting or loading.
+      const record = travel.currentPresentation;
+      this.anchor = record.presentation.safeArrivalPosition(
+        0,
+        travel.arrivalConfig,
+      );
+      const star = record.presentation.destination(
+        record.solarSystem.stars[0].id,
+        0,
+      );
+      const towardStar = new THREE.Vector3(...star.positionAu)
+        .multiplyScalar(METRES_PER_UNIT.astronomicalUnits)
+        .sub(this.anchor)
+        .normalize();
+      this.anchorRotation = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 0, -1),
+        towardStar,
+      );
     }
 
+    for (const event of this.demo.traffic.drainEvents()) {
+      if (event.ship.systemId === system.id) {
+        this.addEffect(event.type, this.getLocalPosition(event.ship));
+      }
+    }
+    this.updateEffects(delta);
+
     const visibleShips = this.demo.traffic.ships.filter(
-      (ship) =>
-        ship.phase === 'in-system' &&
-        ship.systemId === system.id,
+      (ship) => ship.phase === 'in-system' && ship.systemId === system.id,
     );
 
     const visibleIds = new Set(visibleShips.map((ship) => ship.id));
@@ -67,30 +87,105 @@ export class TrafficVisuals {
         this.models.set(ship.id, model);
       }
 
-      const random = new SeededRandom(
-        `${system.id}:${ship.id}:local-flight`,
-      );
-
-      const offset = new THREE.Vector3(
-        random.float(-180, 180),
-        random.float(-80, 80),
-        -250 - (90 - ship.remainingSeconds) * 8,
-      ).applyQuaternion(this.anchorRotation);
-
       model.position
-        .copy(this.anchor)
-        .add(offset)
+        .copy(this.getLocalPosition(ship))
         .sub(travel.floatingOrigin.origin);
-
-      model.quaternion.copy(this.anchorRotation);
+      model.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 0, -1),
+        this.getHeading(ship),
+      );
+      if (
+        ship.destinationId &&
+        ship.remainingSeconds <= 3 &&
+        model.userData.chargeLeg !== ship.leg
+      ) {
+        model.userData.chargeLeg = ship.leg;
+        this.addEffect('charging', this.getLocalPosition(ship), ship.id);
+      }
       this.updateDebugLabel(ship, model);
     }
   }
 
-  updateDebugLabel(ship, model) {
-    const markerContainer = document.querySelector(
-      '.navigation-hud__markers',
+  getHeading(ship) {
+    if (!ship.destinationId)
+      return new THREE.Vector3(0, 0, -1).applyQuaternion(this.anchorRotation);
+    return calculateStarDirection(
+      this.demo.engine.coordinates,
+      this.demo.traffic.universe,
+      ship.systemId,
+      ship.destinationId,
     );
+  }
+
+  getLocalPosition(ship) {
+    const random = new SeededRandom(
+      `${ship.systemId}:${ship.id}:${ship.leg}:local-flight`,
+    );
+    const offset = new THREE.Vector3(
+      random.float(-180, 180),
+      random.float(-80, 80),
+      -250,
+    ).applyQuaternion(this.anchorRotation);
+    return this.anchor
+      .clone()
+      .add(offset)
+      .addScaledVector(this.getHeading(ship), (90 - ship.remainingSeconds) * 8);
+  }
+
+  addEffect(type, position, followId = null) {
+    const material = new THREE.MeshBasicMaterial({
+      color: type === 'arrival' ? 0x71f6dc : 0xb47cff,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(8, 11, 16), material);
+    this.group.add(mesh);
+    this.effects.push({
+      mesh,
+      position: position.clone(),
+      elapsed: 0,
+      followId,
+    });
+  }
+
+  updateEffects(delta) {
+    for (let index = this.effects.length - 1; index >= 0; index -= 1) {
+      const effect = this.effects[index];
+      effect.elapsed += Math.max(0, delta);
+      if (effect.elapsed >= 2) {
+        this.group.remove(effect.mesh);
+        effect.mesh.geometry.dispose();
+        effect.mesh.material.dispose();
+        this.effects.splice(index, 1);
+        continue;
+      }
+      const followed = this.models.get(effect.followId);
+      if (followed)
+        effect.position
+          .copy(followed.position)
+          .add(this.demo.travel.floatingOrigin.origin);
+      effect.mesh.position
+        .copy(effect.position)
+        .sub(this.demo.travel.floatingOrigin.origin);
+      this.demo.engine.camera.getWorldQuaternion(effect.mesh.quaternion);
+      effect.mesh.scale.setScalar(1 + effect.elapsed * 2);
+      effect.mesh.material.opacity = 0.9 * (1 - effect.elapsed / 2);
+    }
+  }
+
+  clearEffects() {
+    for (const effect of this.effects) {
+      this.group.remove(effect.mesh);
+      effect.mesh.geometry.dispose();
+      effect.mesh.material.dispose();
+    }
+    this.effects.length = 0;
+  }
+
+  updateDebugLabel(ship, model) {
+    const markerContainer = document.querySelector('.navigation-hud__markers');
 
     if (!markerContainer) return;
 
@@ -114,10 +209,7 @@ export class TrafficVisuals {
     const toShip = worldPosition.clone().sub(cameraPosition);
 
     // Hide labels behind the camera or while the sector map is open.
-    if (
-      toShip.dot(cameraForward) <= 0 ||
-      this.demo.travel.mapOpen
-    ) {
+    if (toShip.dot(cameraForward) <= 0 || this.demo.travel.mapOpen) {
       label.hidden = true;
       return;
     }
@@ -138,8 +230,13 @@ export class TrafficVisuals {
       ship.destinationId,
     );
 
+    const activity = !ship.destinationId
+      ? 'IDLE'
+      : ship.remainingSeconds <= 3
+        ? 'DEPARTING'
+        : 'IN SYSTEM';
     label.textContent =
-      `${ship.id} / ${ship.phase.toUpperCase()} / ` +
+      `${ship.id} / ${activity} / ` +
       `NEXT ${destination?.name ?? 'NONE'} / ` +
       `${Math.ceil(ship.remainingSeconds)}S / ` +
       `${Math.round(toShip.length())}M`;
@@ -180,6 +277,7 @@ export class TrafficVisuals {
 
   dispose() {
     this.clear();
+    this.clearEffects();
     this.scene.remove(this.group);
   }
 }

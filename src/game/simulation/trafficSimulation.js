@@ -3,6 +3,7 @@ import { SeededRandom } from '../../engine/procedural/index.js';
 export class TrafficSimulation {
   constructor(universe, { shipCount = 40 } = {}) {
     this.universe = universe;
+    this.events = [];
     this.systemIds = [...universe.settledSystemIds];
 
     if (this.systemIds.length === 0) {
@@ -75,6 +76,10 @@ export class TrafficSimulation {
 
         if (ship.phase === 'in-system') {
           // The ship leaves its current system.
+          this.events.push({
+            type: 'departure',
+            ship: { ...ship, remainingSeconds: 0 },
+          });
           ship.phase = 'in-transit';
 
           const random = new SeededRandom(
@@ -89,6 +94,7 @@ export class TrafficSimulation {
           ship.phase = 'in-system';
 
           this.chooseDestination(ship);
+          this.events.push({ type: 'arrival', ship: { ...ship } });
         }
       }
 
@@ -103,6 +109,10 @@ export class TrafficSimulation {
       version: 1,
       ships: this.ships.map((ship) => ({ ...ship })),
     };
+  }
+
+  drainEvents() {
+    return this.events.splice(0);
   }
 
   restore(snapshot) {
@@ -148,5 +158,6 @@ export class TrafficSimulation {
       // Existing traffic saves were already travelling.
       phase: ship.phase ?? 'in-transit',
     }));
+    this.events.length = 0;
   }
 }

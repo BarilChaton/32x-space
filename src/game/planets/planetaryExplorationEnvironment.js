@@ -341,9 +341,9 @@ export class PlanetaryExplorationEnvironment {
         this.updateRockColliders(delta);
         this.traffic.update(delta);
       },
-      update: () => {
+      update: (delta) => {
         this.updateExploration();
-        this.trafficVisuals.update();
+        this.trafficVisuals.update(delta);
       },
     });
     this.surface = new PlanetaryShipSurface(this);
@@ -1271,10 +1271,7 @@ export class PlanetaryExplorationEnvironment {
     if (this.rockColliderElapsed < 0.2) return;
     this.rockColliderElapsed = 0;
 
-    const planet = world.getComponent(
-      this.planetEntity,
-      TransformComponent,
-    );
+    const planet = world.getComponent(this.planetEntity, TransformComponent);
 
     const ship = world.getComponent(
       this.travel.flight.entity,
@@ -1287,10 +1284,7 @@ export class PlanetaryExplorationEnvironment {
     }
 
     const player = this.surface?.onFoot
-      ? world.getComponent(
-        this.travel.flight.player,
-        TransformComponent,
-      )
+      ? world.getComponent(this.travel.flight.player, TransformComponent)
       : null;
 
     const inversePlanetRotation = planet.rotation.clone().invert();
@@ -1318,10 +1312,7 @@ export class PlanetaryExplorationEnvironment {
     for (const [regionKey, rocks] of regions) {
       // Regions are wider than a single rock, so use a larger
       // preliminary distance before checking individual instances.
-      if (
-        rocks.position.distanceToSquared(observerLocal) >
-        200 * 200
-      ) {
+      if (rocks.position.distanceToSquared(observerLocal) > 200 * 200) {
         continue;
       }
 
@@ -1333,8 +1324,7 @@ export class PlanetaryExplorationEnvironment {
         if (rockScale.x < 0.8) continue;
 
         const localPosition = rocks.position.clone().add(localOffset);
-        const distanceSquared =
-          localPosition.distanceToSquared(observerLocal);
+        const distanceSquared = localPosition.distanceToSquared(observerLocal);
 
         if (distanceSquared > activeDistanceSquared) continue;
 
@@ -1373,17 +1363,13 @@ export class PlanetaryExplorationEnvironment {
 
       // Do not create a solid collider around an actor that is
       // already overlapping the visible rock.
-      if (
-        rock.localPosition.distanceTo(shipLocal) <
-        rockRadius + 12
-      ) {
+      if (rock.localPosition.distanceTo(shipLocal) < rockRadius + 12) {
         continue;
       }
 
       if (
         playerLocal &&
-        rock.localPosition.distanceTo(playerLocal) <
-        rockRadius + 1
+        rock.localPosition.distanceTo(playerLocal) < rockRadius + 1
       ) {
         continue;
       }
