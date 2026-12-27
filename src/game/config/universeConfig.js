@@ -117,6 +117,23 @@ export class UniverseConfig {
       suffixes: [...(overrides.naming?.suffixes ?? defaults.naming.suffixes)],
     };
     this.validate();
+
+    // Size the sector automatically from the number of systems.
+    const systemSpacingLy = this.baselineJumpRangeLy / 1.45;
+
+    if (systemSpacingLy * 0.68 <= this.minimumSystemSeparationLy) {
+      throw new RangeError(
+        'Minimum system separation is too large for the configured jump range.',
+      );
+    }
+
+    const approximateRadiusInCells = Math.cbrt(
+      (3 * this.starSystemCount) / (4 * Math.PI),
+    );
+
+    // Extra space ensures the outermost systems fit inside the map boundary.
+    this.sectorDiameterLy =
+      2 * systemSpacingLy * (approximateRadiusInCells + 3);
   }
 
   validate() {

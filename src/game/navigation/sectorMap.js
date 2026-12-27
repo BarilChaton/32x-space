@@ -19,7 +19,7 @@ export class SectorMap {
     );
     this.root.innerHTML = `
       <header class="navigation-map__header">
-        <div><h2>SECTOR CARTOGRAPHY</h2><p>250 SYSTEMS / FLIGHT SIMULATION CONTINUES</p></div>
+        <div><h2>SECTOR CARTOGRAPHY</h2><p>${universe.systems.length} SYSTEMS / FLIGHT SIMULATION CONTINUES</p></div>
         <button type="button" data-action="close">CLOSE MAP [ESC]</button>
       </header>
       <canvas class="navigation-map__canvas" aria-label="Rotatable star system map"></canvas>
@@ -256,7 +256,7 @@ export class SectorMap {
     this.drag.lastY = event.clientY;
     if (
       Math.abs(event.clientX - this.drag.x) +
-        Math.abs(event.clientY - this.drag.y) >
+      Math.abs(event.clientY - this.drag.y) >
       4
     )
       this.drag.moved = true;

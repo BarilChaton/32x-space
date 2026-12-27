@@ -78,7 +78,7 @@ export class PlanetaryExplorationEnvironment {
 
   async initialize() {
     const seed = this.options.seed ?? createSeed();
-    const generator = new UniverseGenerator();
+    const generator = new UniverseGenerator(this.options.universeConfig);
     const universe = generator.generate(seed, undefined, {
       planetaryTerrainVersion: this.options.planetaryTerrainVersion,
     });

@@ -61,59 +61,82 @@ export class SectorGenerator {
   }
 
   generatePositions(random, radius, separation, count) {
-    const points = [];
+    const jumpRange = this.config.baselineJumpRangeLy;
+    const points = [[0, 0, 0]];
+
+    // Seeded cluster centres are distributed throughout the sector.
+    const clusterCount = Math.max(
+      4,
+      Math.round(Math.cbrt(count) * 1.5),
+    );
+
+    const clusterCentres = Array.from(
+      { length: clusterCount },
+      () => random.sphereVolume(radius * 0.8),
+    );
+
     let attempts = 0;
-    const maxAttempts = Math.max(20000, count * 500);
+    const maxAttempts = Math.max(20_000, count * 1_000);
+
     while (points.length < count && attempts < maxAttempts) {
       attempts += 1;
-      let point;
-      if (this.config.spatialDistribution === 'uniform') {
-        point = random.sphereVolume(radius);
+
+      let target;
+
+      if (random.float() < 0.45) {
+        // Some systems grow around clusters.
+        const centre = random.pick(clusterCentres);
+        const offset = random.sphereVolume(radius * 0.18);
+
+        target = centre.map((value, axis) => value + offset[axis]);
+
+        // Keep the entire layout within the sector boundary.
+        if (Math.hypot(...target) > radius) continue;
       } else {
-        const clusterCount = Math.max(
-          2,
-          Math.ceil(count / this.config.clusterSize),
-        );
-        const clusterIndex = random.integer(0, clusterCount - 1);
-        const clusterAngle = (clusterIndex / clusterCount) * Math.PI * 2;
-        const clusterOffset = random.sphereVolume(radius * 0.58);
-        const clusterNoise = random.sphereVolume(
-          Math.max(separation, radius / 12),
-        );
-        if (random.float() < this.config.clusterDensity) {
-          point = [
-            clusterOffset[0] + clusterNoise[0] * 0.7,
-            clusterOffset[1] + clusterNoise[1] * 0.7,
-            clusterOffset[2] + clusterNoise[2] * 0.7,
-          ];
-        } else {
-          point = random.sphereVolume(radius);
+        // The remaining systems spread through the whole sector.
+        target = random.sphereVolume(radius);
+      }
+
+      // Grow toward the target from the nearest existing system.
+      let nearest = points[0];
+      let nearestDistance = Infinity;
+
+      for (const point of points) {
+        const currentDistance = distance(point, target);
+
+        if (currentDistance < nearestDistance) {
+          nearest = point;
+          nearestDistance = currentDistance;
         }
-        void clusterAngle;
       }
-      point = point.map((value) => Math.max(-radius, Math.min(radius, value)));
-      if (
-        point.length === 3 &&
-        point.every((value) => Number.isFinite(value))
-      ) {
-        const valid = points.every(
-          (other) => distance(point, other) >= separation,
-        );
-        const nearestDistance =
-          points.length === 0
-            ? 0
-            : Math.min(...points.map((other) => distance(point, other)));
-        const reachable =
-          points.length === 0 ||
-          nearestDistance <= this.config.baselineJumpRangeLy;
-        if (valid && reachable) points.push(point);
-      }
+
+      if (nearestDistance < 0.000001) continue;
+
+      const step = Math.min(
+        nearestDistance,
+        random.float(0.55, 0.95) * jumpRange,
+      );
+
+      const candidate = nearest.map(
+        (value, axis) =>
+          value + ((target[axis] - value) / nearestDistance) * step,
+      );
+
+      // Every new system is within jump range of its parent, and
+      // must also respect the minimum separation from all systems.
+      const tooClose = points.some(
+        (point) => distance(point, candidate) < separation,
+      );
+
+      if (!tooClose) points.push(candidate);
     }
+
     if (points.length < count) {
       throw new RangeError(
-        `Unable to place ${count} systems with ${separation} ly minimum separation.`,
+        `Unable to place ${count} connected systems with the current settings.`,
       );
     }
+
     return points;
   }
 

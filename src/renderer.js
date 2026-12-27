@@ -1251,6 +1251,7 @@ const handlePlanetaryLoad = () =>
         planetaryTerrainElements(),
         {
           seed: save.manifest.masterSeed,
+          universeConfig: save.manifest.configuration,
           planetaryTerrainVersion: terrainVersion,
 
           // New saves restore their exact design.
