@@ -243,6 +243,10 @@ export class SuitToolHud {
     document.head.append(this.style);
     document.body.append(this.root);
 
+    // The inventory remains in this UI, but the tool and beam are now 3D.
+    this.root.querySelector('.suit-tool-ui__tool').style.display = 'none';
+    this.root.querySelector('.suit-tool-ui__beam').style.display = 'none';
+
     this.inventory = this.root.querySelector(
       '.suit-tool-ui__inventory',
     );

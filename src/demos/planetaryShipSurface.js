@@ -25,6 +25,7 @@ import {
 } from '../game/planets/planetaryReferenceFrame.js';
 import { isSurfaceReplacementSafe } from './planetarySurfaceSession.js';
 import { SuitToolHud } from './suitToolHud.js';
+import { SuitMultiTool } from './suitMultiTool.js';
 
 const CONTEXT = 'demo.planetary-walk';
 
@@ -120,6 +121,10 @@ export class PlanetaryShipSurface {
     document.querySelector('.navigation-hud__rail').prepend(this.hud);
     this.hud.hidden = true;
     this.suitToolHud = new SuitToolHud();
+    this.suitMultiTool = new SuitMultiTool(
+      demo.engine.scene,
+      demo.engine.camera,
+    );
 
     const shipCollision = this.world.getComponent(
       this.ship,
@@ -158,7 +163,9 @@ export class PlanetaryShipSurface {
     this.system = this.world.addSystem({
       fixedUpdate: (delta, input) => this.fixedUpdate(input, delta),
       update: (delta) => {
-        this.updateRockInspection(delta);
+        this.updateRockInspection(
+          this.miningRockId ? 0.25 : delta,
+        );
         this.updateHud();
 
         this.suitToolHud.update({
@@ -174,6 +181,32 @@ export class PlanetaryShipSurface {
           cargo: this.demo.shipCargo,
           canTransferCargo: this.canTransferCargo(),
         });
+
+        this.suitMultiTool.update({
+          visible:
+            this.onFoot &&
+            !this.demo.travel.mapOpen,
+
+          mining:
+            Boolean(this.miningRockId) &&
+            this.miningRockId === this.rockInspection?.id,
+
+          target: this.rockHit?.point ?? null,
+        });
+
+        if (
+          this.miningRockId &&
+          this.rockHit &&
+          !this.sameFrameDebugged
+        ) {
+          this.sameFrameDebugged = true;
+
+          const camera = this.demo.engine.camera;
+          camera.updateWorldMatrix(true, false);
+
+          const cameraPosition = new THREE.Vector3();
+          camera.getWorldPosition(cameraPosition);
+        }
       },
     });
   }
@@ -396,7 +429,7 @@ export class PlanetaryShipSurface {
     if (!regions) return;
 
     const camera = this.demo.engine.camera;
-    camera.updateMatrixWorld(true);
+    camera.updateWorldMatrix(true, false);
 
     this.rockRaycaster.setFromCamera(this.screenCentre, camera);
 
@@ -420,6 +453,9 @@ export class PlanetaryShipSurface {
     );
 
     const hit = hits[0];
+    if (hit && !this.rockRayDebugged) {
+      this.rockRayDebugged = true;
+    }
 
     if (hit && Number.isInteger(hit.instanceId)) {
       const rock =
@@ -433,6 +469,8 @@ export class PlanetaryShipSurface {
         this.rockHit = {
           mesh: hit.object,
           instanceId: hit.instanceId,
+          point: hit.point.clone(),
+          rayOrigin: this.rockRaycaster.ray.origin.clone(),
         };
       }
     }
@@ -665,6 +703,7 @@ export class PlanetaryShipSurface {
     this.controller.characterContext = this.previousContext;
     this.input.unregisterContext(CONTEXT);
     this.suitToolHud.dispose();
+    this.suitMultiTool.dispose();
     this.hud.remove();
   }
 }
