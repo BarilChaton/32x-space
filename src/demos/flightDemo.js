@@ -148,8 +148,6 @@ export class FlightDemo {
         ),
       }),
     );
-    this.ownership.claimCharacter(this.player);
-    this.ownership.enterVehicle(this.player, this.entity);
 
     const design =
       shipDesign ??
@@ -162,8 +160,53 @@ export class FlightDemo {
 
     const ship = createShipMesh(this.shipDesign);
 
+    // Measure the generated model while it is still at the local origin.
+    ship.updateMatrixWorld(true);
+
+    const shipBounds = new THREE.Box3().setFromObject(ship);
+
+    if (shipBounds.isEmpty()) {
+      throw new Error('Generated ship has no measurable geometry.');
+    }
+
+    // The existing physics box is centred on the ship origin.
+    // Use the furthest extent in either direction on each axis.
+    const collision = this.world.getComponent(
+      this.entity,
+      VehicleCollisionComponent,
+    );
+
+    collision.halfExtents.set(
+      Math.max(Math.abs(shipBounds.min.x), Math.abs(shipBounds.max.x)) + 0.15,
+      Math.max(Math.abs(shipBounds.min.y), Math.abs(shipBounds.max.y)) + 0.15,
+      Math.max(Math.abs(shipBounds.min.z), Math.abs(shipBounds.max.z)) + 0.15,
+    );
+
+    const seat = this.world.getComponent(
+      this.entity,
+      PilotSeatComponent,
+    );
+
+    const canopy = ship.getObjectByName('ship-cockpit-canopy');
+
+    if (!canopy) {
+      throw new Error('Generated ship has no cockpit canopy.');
+    }
+
+    const cockpitPosition = ship.worldToLocal(
+      canopy.getWorldPosition(new THREE.Vector3()),
+    );
+
+    // Place the eye slightly above the canopy centre.
+    seat.position.copy(cockpitPosition);
+    seat.position.y += 0.2;
+
     this.ship = ship;
     this.world.addComponent(this.entity, new MeshRendererComponent(ship));
+
+    // Enter only after the generated cockpit position is known.
+    this.ownership.claimCharacter(this.player);
+    this.ownership.enterVehicle(this.player, this.entity);
 
     this.environment = new THREE.Group();
     if (includeTemporaryStarfield) {

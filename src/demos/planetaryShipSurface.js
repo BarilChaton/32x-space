@@ -10,7 +10,10 @@ import {
   InteractionComponent,
   InteractionSystem,
 } from '../engine/interactions/interactionSystem.js';
-import { SpaceshipStateComponent } from '../engine/controllers/flightSystem.js';
+import {
+  SpaceshipStateComponent,
+  VehicleCollisionComponent,
+} from '../engine/controllers/flightSystem.js';
 import { PlanetarySurfaceSpawner } from '../game/planets/planetarySurfaceSpawner.js';
 import { PlanetarySurfaceMovementGuard } from '../game/planets/planetarySurfaceMovementGuard.js';
 import {
@@ -156,12 +159,28 @@ export class PlanetaryShipSurface {
       .applyQuaternion(shipTransform.rotation)
       .projectOnPlane(up)
       .normalize();
+
+    const collision = this.world.getComponent(
+      this.ship,
+      VehicleCollisionComponent,
+    );
+
+    if (!collision) {
+      this.demo.landing.notify('SHIP COLLISION BOUNDS UNAVAILABLE');
+      return;
+    }
+
+    const clearance = this.character.config.radius + 3;
+    const sideDistance = collision.halfExtents.x + clearance;
+    const endDistance = collision.halfExtents.z + clearance;
+
     const offsets = [
-      right.clone().multiplyScalar(10),
-      right.clone().multiplyScalar(-10),
-      forward.clone().multiplyScalar(14),
-      forward.clone().multiplyScalar(-14),
+      right.clone().multiplyScalar(sideDistance),
+      right.clone().multiplyScalar(-sideDistance),
+      forward.clone().multiplyScalar(endDistance),
+      forward.clone().multiplyScalar(-endDistance),
     ];
+
     const spawner = new PlanetarySurfaceSpawner({
       world: this.world,
       physics: this.physics,

@@ -145,6 +145,7 @@ export function createShipMesh(design) {
 
     canopy.scale.set(1, 0.65, 1.6);
     canopy.position.set(x, 1.1, z);
+    canopy.name = 'ship-cockpit-canopy';
     ship.add(canopy);
   }
 
@@ -192,7 +193,7 @@ export function createShipMesh(design) {
     // Each panel has its own pivot so it can later be animated.
     const pivot = new THREE.Group();
 
-    pivot.position.set(side * 1.6, 0.1, 0);
+    pivot.position.set(side * 1.2, 0.1, 0);
 
     const angle =
       design.wingPosture === 'folded' ? 0.5 : 0.1;
@@ -234,6 +235,15 @@ export function createShipMesh(design) {
 
   function addEngines(offsets) {
     for (const x of offsets) {
+      // Connect the rear of the hull or pod to the engine.
+      const mount = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 0.7, 3),
+        hullMaterial,
+      );
+
+      mount.position.set(x, 0, 5.25);
+      ship.add(mount);
+
       const engine = new THREE.Mesh(
         new THREE.CylinderGeometry(
           design.engineSize,
