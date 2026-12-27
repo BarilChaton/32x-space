@@ -5,7 +5,8 @@ import {
   sampleSphericalSurface,
 } from '../../engine/procedural/sphericalTerrain.js';
 
-export const PLANETARY_TERRAIN_GENERATOR_VERSION = '3';
+export const PLANETARY_TERRAIN_GENERATOR_VERSION = '4';
+export const PREVIOUS_PLANETARY_TERRAIN_GENERATOR_VERSION = '3';
 export const LEGACY_PLANETARY_TERRAIN_GENERATOR_VERSION = '2';
 
 /** Conservative bound on the magnitude of generated terrain relief. */
@@ -23,8 +24,8 @@ export function terrainReliefBound(descriptor) {
   );
   const landforms = profile.landforms
     ? profile.landforms.hillAmplitudeMetres +
-      profile.landforms.mountainAmplitudeMetres +
-      profile.landforms.canyonDepthMetres * 1.2
+    profile.landforms.mountainAmplitudeMetres +
+    profile.landforms.canyonDepthMetres * 1.2
     : 0;
   return (
     profile.continentalAmplitudeMetres +
@@ -41,10 +42,12 @@ export function terrainReliefBound(descriptor) {
 export function validatePlanetaryTerrainVersion(version) {
   if (
     version !== PLANETARY_TERRAIN_GENERATOR_VERSION &&
+    version !== PREVIOUS_PLANETARY_TERRAIN_GENERATOR_VERSION &&
     version !== LEGACY_PLANETARY_TERRAIN_GENERATOR_VERSION
   ) {
     throw new RangeError(`Unsupported planetary terrain version: ${version}`);
   }
+
   return version;
 }
 
@@ -130,7 +133,7 @@ export function createPlanetTerrainDescriptor(
     craters,
     colors,
   };
-  if (version === PLANETARY_TERRAIN_GENERATOR_VERSION) {
+  if (version === PLANETARY_TERRAIN_GENERATOR_VERSION || version === PREVIOUS_PLANETARY_TERRAIN_GENERATOR_VERSION) {
     const landformSeed = deriveSeed(terrainSeed, 'landforms', 'v3');
     const landformRandom = new SeededRandom(landformSeed);
     const relief = Math.min(radiusMetres * amplitudeScale, 8_000);
@@ -149,6 +152,52 @@ export function createPlanetTerrainDescriptor(
       canyonWidth: landformRandom.float(0.025, 0.045),
       sharpness: landformRandom.float(0.25, 0.75),
     };
+
+    if (version === PLANETARY_TERRAIN_GENERATOR_VERSION) {
+      // Choose a consistent landscape style from the planet's terrain seed.
+      const styles = [
+        {
+          name: 'rolling',
+          hills: 2.2,
+          mountains: 0.35,
+          canyons: 0.2,
+          sharpness: 0.15,
+        },
+        {
+          name: 'alpine',
+          hills: 0.5,
+          mountains: 2.0,
+          canyons: 0.45,
+          sharpness: 0.9,
+        },
+        {
+          name: 'canyon',
+          hills: 0.55,
+          mountains: 0.55,
+          canyons: 2.0,
+          sharpness: 0.5,
+        },
+        {
+          name: 'mixed',
+          hills: 1.0,
+          mountains: 1.0,
+          canyons: 1.0,
+          sharpness: 0.5,
+        },
+      ];
+
+      const styleRandom = new SeededRandom(
+        deriveSeed(terrainSeed, 'terrain-style'),
+      );
+
+      const style = styles[styleRandom.integer(0, styles.length - 1)];
+
+      profile.landforms.hillAmplitudeMetres *= style.hills;
+      profile.landforms.mountainAmplitudeMetres *= style.mountains;
+      profile.landforms.canyonDepthMetres *= style.name === 'canyon' ? style.canyons : 0;;
+      profile.landforms.sharpness = style.sharpness;
+      profile.landforms.style = style.name;
+    }
   }
   return {
     version,
@@ -190,6 +239,7 @@ function validateDescriptor(descriptor) {
     !Number.isFinite(descriptor.radiusMetres) ||
     descriptor.radiusMetres <= 0 ||
     (descriptor.version !== PLANETARY_TERRAIN_GENERATOR_VERSION &&
+      descriptor.version !== PREVIOUS_PLANETARY_TERRAIN_GENERATOR_VERSION &&
       descriptor.version !== LEGACY_PLANETARY_TERRAIN_GENERATOR_VERSION) ||
     descriptor.profile?.version !== descriptor.version
   ) {

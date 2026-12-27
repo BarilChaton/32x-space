@@ -12,11 +12,11 @@ export function createSphericalHeightSampler(profile) {
   const landforms = profile.landforms;
   const landformNoise = landforms
     ? {
-        region: createNoise(landforms.regionSeed).value3D,
-        hills: createNoise(landforms.hillSeed).gradient3D,
-        mountains: createNoise(landforms.mountainSeed).gradient3D,
-        canyons: createNoise(landforms.canyonSeed).gradient3D,
-      }
+      region: createNoise(landforms.regionSeed).value3D,
+      hills: createNoise(landforms.hillSeed).gradient3D,
+      mountains: createNoise(landforms.mountainSeed).gradient3D,
+      canyons: createNoise(landforms.canyonSeed).gradient3D,
+    }
     : null;
   const bands = (profile.surfaceBands ?? []).map((band) => ({
     ...band,
@@ -72,6 +72,20 @@ export function createSphericalHeightSampler(profile) {
       const ridge = 1 - smoothstep(0, 0.3, mountainNoise);
       const rounded = ridge * ridge * (3 - 2 * ridge);
       const sharp = ridge ** 3;
+
+      // Version 4 alpine terrain uses separate noise peaks rather than
+      // the continuous ridges produced by the version 3 formula.
+      const peakNoise = landformNoise.mountains(
+        ...scale(unit, landforms.mountainFrequency * 0.55),
+      );
+
+      const isolatedPeak = smoothstep(0.1, 0.35, peakNoise) ** 2;
+
+      const mountainShape =
+        profile.version === '4' && landforms.style === 'alpine'
+          ? isolatedPeak
+          : lerp(rounded, sharp, landforms.sharpness);
+
       const hills = landformNoise.hills(
         ...scale(unit, landforms.hillFrequency),
       );
@@ -88,12 +102,12 @@ export function createSphericalHeightSampler(profile) {
         );
       elevation +=
         hills * landforms.hillAmplitudeMetres * (1 - plainsMask * 0.8) +
-        lerp(rounded, sharp, landforms.sharpness) *
-          mountainMask *
-          landforms.mountainAmplitudeMetres -
+        mountainShape *
+        mountainMask *
+        landforms.mountainAmplitudeMetres -
         (canyon + valley * 0.2) *
-          (1 - plainsMask * 0.7) *
-          landforms.canyonDepthMetres;
+        (1 - plainsMask * 0.7) *
+        landforms.canyonDepthMetres;
       surfaceDetailScale = 1 - plainsMask * 0.75;
     }
     for (const band of bands) {
@@ -333,21 +347,21 @@ export async function generateSphericalTerrainChunk(
         const triangles =
           edgeNumber === 0 || edgeNumber === 3
             ? [
-                sourceIndex,
-                skirtVertex,
-                nextSource,
-                nextSource,
-                skirtVertex,
-                skirtVertex + 1,
-              ]
+              sourceIndex,
+              skirtVertex,
+              nextSource,
+              nextSource,
+              skirtVertex,
+              skirtVertex + 1,
+            ]
             : [
-                sourceIndex,
-                nextSource,
-                skirtVertex,
-                nextSource,
-                skirtVertex + 1,
-                skirtVertex,
-              ];
+              sourceIndex,
+              nextSource,
+              skirtVertex,
+              nextSource,
+              skirtVertex + 1,
+              skirtVertex,
+            ];
         indices.set(triangles, indexOffset);
         indexOffset += 6;
       }
