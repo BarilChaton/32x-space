@@ -18,8 +18,26 @@ const BARREN_PALETTES = [
 ];
 
 const MOON_COMPOSITION_PALETTES = {
-  icy: ['#a7b6ba', '#e0e6df'],
-  'metal-rich': ['#393d43', '#777c80'],
+  icy: [
+    ['#9bb7c2', '#e0eef0'], // pale blue ice
+    ['#738f9e', '#c4dce1'], // blue-grey ice
+    ['#a4a8b7', '#e2e1ed'], // lavender-grey ice
+  ],
+  'metal-rich': [
+    ['#35393f', '#737b83'], // charcoal
+    ['#4b403c', '#89766a'], // dark brown
+    ['#454a55', '#858d9c'], // blue-grey metal
+  ],
+  silicate: [
+    ['#6b5144', '#b48c6b'], // warm brown
+    ['#625950', '#a69a87'], // grey-brown
+    ['#765044', '#b97855'], // rusty rock
+  ],
+  'captured-mixed': [
+    ['#55445f', '#9c80a5'], // violet-grey
+    ['#806022', '#d2a44e'], // ochre
+    ['#394d62', '#799aab'], // cool blue-grey
+  ],
 };
 
 function hexToRgb(hex) {
@@ -53,11 +71,9 @@ export function createPlanetaryClimateDescriptor(body) {
     deriveSeed(seed, 'barren-palette'),
   );
 
-  const barrenPalette =
-    MOON_COMPOSITION_PALETTES[body.composition] ??
-    BARREN_PALETTES[
-    barrenRandom.integer(0, BARREN_PALETTES.length - 1)
-    ];
+  const availablePalettes = MOON_COMPOSITION_PALETTES[body.composition] ?? BARREN_PALETTES;
+  const barrenPalette = availablePalettes[barrenRandom.integer(0, availablePalettes.length - 1)];
+
   return {
     seed,
     atmospheric,
@@ -126,7 +142,7 @@ export function createPlanetaryClimateSampler(profile) {
       );
 
       // Keep the patches subtle and continuous across the planet.
-      const blend = clamp(0.35 + region * 0.35, 0, 0.7);
+      const blend = clamp(0.45 + region * 0.55, 0, 1);
 
       const color = profile.barrenColor.map(
         (base, index) =>

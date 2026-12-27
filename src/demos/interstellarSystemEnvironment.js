@@ -82,6 +82,7 @@ export class InterstellarSystemEnvironment {
       mesh.rotation.x = Math.PI / 2 + ring.inclinationRad;
       this.addBody(ring, null, null, mesh);
     }
+
     for (const belt of this.solarSystem.asteroidBelts) {
       const mesh = new THREE.Mesh(
         new THREE.RingGeometry(
@@ -93,7 +94,8 @@ export class InterstellarSystemEnvironment {
           color: 0x807566,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.15,
+          opacity: 0.04,
+          depthWrite: false,
         }),
       );
       mesh.rotation.x = Math.PI / 2 + belt.inclinationRad;

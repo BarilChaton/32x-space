@@ -84,10 +84,12 @@ export class RetroTravelEffects {
         }
       `,
       transparent: true,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     this.points = new THREE.Points(geometry, material);
+    this.points.renderOrder = 1000;
     this.points.frustumCulled = false;
     this.group.add(this.points);
     scene.add(this.group);

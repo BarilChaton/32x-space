@@ -320,12 +320,12 @@ export class PlanetaryTerrainDemo {
     this.performanceOverlay =
       elements.performanceToggle && elements.performancePanel
         ? new PlanetaryPerformanceOverlay({
-            engine,
-            demo: this,
-            toggle: elements.performanceToggle,
-            panel: elements.performancePanel,
-            graph: elements.performanceGraph,
-          })
+          engine,
+          demo: this,
+          toggle: elements.performanceToggle,
+          panel: elements.performancePanel,
+          graph: elements.performanceGraph,
+        })
         : null;
     this.bound = {
       systemChange: () => this.selectSystem(this.elements.systemSelect.value),
@@ -682,8 +682,8 @@ export class PlanetaryTerrainDemo {
     const profile =
       preset === 'generated'
         ? createCompositionCalibratedAtmosphereProfile(
-            this.selectedBody.atmosphere,
-          )
+          this.selectedBody.atmosphere,
+        )
         : createPlanetaryAtmospherePreset(this.selectedBody, preset);
     this.currentAtmosphereProfile = profile;
     if (!profile.present) {
@@ -1223,7 +1223,7 @@ export class PlanetaryTerrainDemo {
     this.distance =
       surfaceRadius +
       Math.max(2, this.distance - surfaceRadius) *
-        Math.exp(-zoom * delta * 1.5);
+      Math.exp(-zoom * delta * 1.5);
     this.distance = THREE.MathUtils.clamp(
       this.distance,
       surfaceRadius + 2,
@@ -1238,7 +1238,7 @@ export class PlanetaryTerrainDemo {
     const altitude = this.distance - surfaceRadius;
     const tilt = this.elements.oblique?.checked
       ? THREE.MathUtils.degToRad(78) *
-        (1 - THREE.MathUtils.smoothstep(altitude, 100, 100_000))
+      (1 - THREE.MathUtils.smoothstep(altitude, 100, 100_000))
       : 0;
     const up = this.localRadialUp.fromArray(cameraDirection);
     this.cameraTangent.set(
@@ -1288,9 +1288,9 @@ export class PlanetaryTerrainDemo {
         this.selectionPredictedPosition &&
         this.selectionBaseline === baseline &&
         this.selectionObserverPosition.distanceToSquared(cameraPosition) <=
-          movementThreshold ** 2 &&
+        movementThreshold ** 2 &&
         this.selectionPredictedPosition.distanceToSquared(predictedPosition) <=
-          movementThreshold ** 2
+        movementThreshold ** 2
       ) {
         return;
       }
@@ -1320,11 +1320,11 @@ export class PlanetaryTerrainDemo {
         previousLeaves: new Set(this.currentVisibleIds),
         movementDirection: this.surfaceSession?.active
           ? this.surfaceSession.character.velocity
-              .clone()
-              .applyQuaternion(
-                this.surfaceSession.planetTransform.rotation.clone().invert(),
-              )
-              .toArray()
+            .clone()
+            .applyQuaternion(
+              this.surfaceSession.planetTransform.rotation.clone().invert(),
+            )
+            .toArray()
           : [0, 0, 0],
         movementSpeed: this.surfaceSession?.active
           ? this.surfaceSession.character.speed
@@ -1358,15 +1358,15 @@ export class PlanetaryTerrainDemo {
     for (const root of this.roots) desired.add(root.id);
     const profile = baseline
       ? {
-          ...this.descriptor.profile,
-          continentalAmplitudeMetres: 0,
-          regionalAmplitudeMetres: 0,
-          mountainAmplitudeMetres: 0,
-          localAmplitudeMetres: 0,
-          landforms: undefined,
-          surfaceBands: [],
-          craters: [],
-        }
+        ...this.descriptor.profile,
+        continentalAmplitudeMetres: 0,
+        regionalAmplitudeMetres: 0,
+        mountainAmplitudeMetres: 0,
+        localAmplitudeMetres: 0,
+        landforms: undefined,
+        surfaceBands: [],
+        craters: [],
+      }
       : this.descriptor.profile;
     const nearestActiveDepth = Math.max(
       0,
@@ -2065,9 +2065,9 @@ export class PlanetaryTerrainDemo {
       return (
         node.face === coordinates.face &&
         node.x ===
-          Math.min(count - 1, Math.floor(((coordinates.u + 1) * count) / 2)) &&
+        Math.min(count - 1, Math.floor(((coordinates.u + 1) * count) / 2)) &&
         node.y ===
-          Math.min(count - 1, Math.floor(((coordinates.v + 1) * count) / 2))
+        Math.min(count - 1, Math.floor(((coordinates.v + 1) * count) / 2))
       );
     };
     const chunks = this.chunkManager?.getStats();
@@ -2078,15 +2078,15 @@ export class PlanetaryTerrainDemo {
     const target = this.targetNodes.find(containsObserver);
     const nearestNode = nearest
       ? {
-          ...nearest.payload,
-          id: nearest.id,
-          planetId: this.descriptor.planetId,
-        }
+        ...nearest.payload,
+        id: nearest.id,
+        planetId: this.descriptor.planetId,
+      }
       : null;
     const regionalTargets = nearestNode
       ? this.targetNodes.filter((node) =>
-          isSphericalDescendant(node, nearestNode),
-        )
+        isSphericalDescendant(node, nearestNode),
+      )
       : [];
     const publicationDependencies = regionalTargets.filter((node) => {
       const state = this.chunkManager.get(node.id)?.state;
@@ -2094,10 +2094,10 @@ export class PlanetaryTerrainDemo {
     }).length;
     const metrics = nearest
       ? measureSphericalNode(
-          { ...nearest.payload, planetId: this.descriptor.planetId },
-          this.descriptor.radiusMetres,
-          this.config.chunkResolution,
-        )
+        { ...nearest.payload, planetId: this.descriptor.planetId },
+        this.descriptor.radiusMetres,
+        this.config.chunkResolution,
+      )
       : null;
     let cpuMeshBytes = 0;
     let gpuBufferBytes = 0;
@@ -2370,8 +2370,8 @@ export class PlanetaryTerrainDemo {
     const covered = session.manager.covers(
       position,
       session.character.config.radius +
-        session.character.config.stepWidth +
-        session.character.config.offset,
+      session.character.config.stepWidth +
+      session.character.config.offset,
     );
     return [
       `GROUNDED ${session.character.grounded ? 'YES' : 'NO'} / ALTITUDE ${altitude.toFixed(2)} m`,

@@ -14,6 +14,7 @@
   "main": ".vite/build/main.cjs",
   "scripts": {
     "start": "electron-forge start",
+    "start:debug": "set \"SPACE_DEBUG=1\" && npm start",
     "test": "node --test",
     "profile:planetary": "node test-support/planetaryPerformance.mjs",
     "profile:planetary:approach": "node test-support/planetaryPerformance.mjs --approach-only",
