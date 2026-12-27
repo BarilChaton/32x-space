@@ -36,6 +36,22 @@ export class SuitToolHud {
           [I / Y] CLOSE
         </div>
       </section>
+            <section
+        class="suit-tool-ui__inventory suit-tool-ui__cargo"
+        aria-label="Ship cargo"
+        hidden
+      >
+        <div class="suit-tool-ui__heading">
+          <strong>SHIP CARGO</strong>
+          <span class="suit-tool-ui__cargo-capacity"></span>
+        </div>
+
+        <div class="suit-tool-ui__slots suit-tool-ui__cargo-slots"></div>
+
+        <div class="suit-tool-ui__hint">
+          [B / LB] TO SHIP &nbsp; [N / RB] TO SUIT
+        </div>
+      </section>
     `;
 
     this.style = document.createElement('style');
@@ -143,6 +159,28 @@ export class SuitToolHud {
         box-shadow: 0 0 24px rgba(0, 0, 0, 0.45);
       }
 
+            .suit-tool-ui__cargo {
+        right: calc(3% + min(390px, 42vw) + 12px);
+      }
+
+      .suit-tool-ui__cargo-slots {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      .suit-tool-ui__cargo-slots .suit-tool-ui__slot {
+        min-height: 42px;
+        padding: 5px;
+      }
+
+      .suit-tool-ui__cargo-slots .suit-tool-ui__slot-name {
+        margin-bottom: 3px;
+        font-size: 10px;
+      }
+
+      .suit-tool-ui__cargo-slots .suit-tool-ui__slot-quantity {
+        font-size: 11px;
+      }
+
       .suit-tool-ui__heading {
         display: flex;
         justify-content: space-between;
@@ -217,11 +255,31 @@ export class SuitToolHud {
       '.suit-tool-ui__slots',
     );
 
+    this.cargoPanel = this.root.querySelector(
+      '.suit-tool-ui__cargo',
+    );
+
+    this.cargoCapacity = this.root.querySelector(
+      '.suit-tool-ui__cargo-capacity',
+    );
+
+    this.cargoSlots = this.root.querySelector(
+      '.suit-tool-ui__cargo-slots',
+    );
+
+    this.lastCargoState = '';
     this.lastInventoryState = '';
     this.root.hidden = true;
   }
 
-  update({ visible, mining, inventoryVisible, inventory }) {
+  update({
+    visible,
+    mining,
+    inventoryVisible,
+    inventory,
+    cargo,
+    canTransferCargo,
+  }) {
     this.root.hidden = !visible;
 
     if (!visible) return;
@@ -232,8 +290,50 @@ export class SuitToolHud {
     );
 
     this.inventory.hidden = !inventoryVisible;
+    this.cargoPanel.hidden = !inventoryVisible || !canTransferCargo;
 
     if (!inventoryVisible) return;
+
+    if (canTransferCargo) {
+      const cargoState = JSON.stringify(cargo.slots);
+
+      if (cargoState !== this.lastCargoState) {
+        this.lastCargoState = cargoState;
+
+        const used = cargo.slots.filter(Boolean).length;
+        this.cargoCapacity.textContent =
+          `${used} / ${cargo.slotCount} SLOTS`;
+
+        this.cargoSlots.replaceChildren();
+
+        for (const slot of cargo.slots) {
+          const element = document.createElement('div');
+          element.className = 'suit-tool-ui__slot';
+
+          const name = document.createElement('span');
+          name.className = 'suit-tool-ui__slot-name';
+
+          const quantity = document.createElement('span');
+          quantity.className = 'suit-tool-ui__slot-quantity';
+
+          if (slot) {
+            element.classList.add(
+              `suit-tool-ui__slot--${slot.resource}`,
+            );
+
+            name.textContent = slot.resource.toUpperCase();
+            quantity.textContent = `${slot.quantity} UNITS`;
+          } else {
+            element.classList.add('suit-tool-ui__slot--empty');
+            name.textContent = 'EMPTY';
+            quantity.textContent = '—';
+          }
+
+          element.append(name, quantity);
+          this.cargoSlots.append(element);
+        }
+      }
+    }
 
     // Avoid rebuilding the panel every frame when nothing has changed.
     const state = JSON.stringify(inventory.slots);

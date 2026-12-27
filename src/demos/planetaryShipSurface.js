@@ -170,6 +170,9 @@ export class PlanetaryShipSurface {
 
           inventoryVisible: this.inventoryVisible,
           inventory: this.demo.suitInventory,
+
+          cargo: this.demo.shipCargo,
+          canTransferCargo: this.canTransferCargo(),
         });
       },
     });
