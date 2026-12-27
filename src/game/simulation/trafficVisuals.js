@@ -20,6 +20,20 @@ export class TrafficVisuals {
     this.effects = [];
   }
 
+  getDepartureHeading(ship) {
+    if (!ship.destinationId) {
+      return new THREE.Vector3(0, 0, -1)
+        .applyQuaternion(this.anchorRotation);
+    }
+
+    return calculateStarDirection(
+      this.demo.engine.coordinates,
+      this.demo.traffic.universe,
+      ship.systemId,
+      ship.destinationId,
+    );
+  }
+
   update(delta = 0) {
     const travel = this.demo.travel;
     const system = travel.navigation.currentSystem;
@@ -61,7 +75,9 @@ export class TrafficVisuals {
     this.updateEffects(delta);
 
     const visibleShips = this.demo.traffic.ships.filter(
-      (ship) => ship.phase === 'in-system' && ship.systemId === system.id,
+      (ship) =>
+        ['in-system', 'surveying', 'departing'].includes(ship.phase) &&
+        ship.systemId === system.id,
     );
 
     const visibleIds = new Set(visibleShips.map((ship) => ship.id));
@@ -96,6 +112,7 @@ export class TrafficVisuals {
       );
       if (
         ship.destinationId &&
+        ship.phase === 'departing' &&
         ship.remainingSeconds <= 3 &&
         model.userData.chargeLeg !== ship.leg
       ) {
@@ -153,6 +170,10 @@ export class TrafficVisuals {
   }
 
   getHeading(ship) {
+    if (ship.phase === 'departing') {
+      return this.getDepartureHeading(ship);
+    }
+
     const target = this.getLocalTargetPosition(ship);
 
     if (target) {
@@ -180,6 +201,27 @@ export class TrafficVisuals {
   getLocalPosition(ship) {
     const start = this.getPathStart(ship);
     const target = this.getLocalTargetPosition(ship);
+
+    if (ship.phase === 'surveying') {
+      // Stay at the approach point while the planet moves.
+      return target ?? start;
+    }
+
+    if (ship.phase === 'departing') {
+      const heading = this.getDepartureHeading(ship);
+
+      // In a planetless system, continue from the old local-path endpoint.
+      const departureStart = target ?? start.clone()
+        .addScaledVector(heading, 90 * 8);
+
+      const elapsed = THREE.MathUtils.clamp(
+        20 - ship.remainingSeconds,
+        0,
+        20,
+      );
+
+      return departureStart.addScaledVector(heading, elapsed * 8);
+    }
 
     if (target && ship.localDurationSeconds > 0) {
       const duration = ship.localDurationSeconds;
@@ -271,8 +313,14 @@ export class TrafficVisuals {
   getLocalActivity(ship) {
     if (!ship.destinationId) return 'IDLE';
 
-    if (ship.remainingSeconds <= 3) {
-      return 'DEPARTING';
+    if (ship.phase === 'surveying') {
+      return 'SURVEYING';
+    }
+
+    if (ship.phase === 'departing') {
+      return ship.remainingSeconds <= 3
+        ? 'JUMP CHARGING'
+        : 'DEPARTING';
     }
 
     if (!ship.localTargetId || !ship.localDurationSeconds) {

@@ -105,11 +105,25 @@ export class TrafficSimulation {
         remainingDelta -= ship.remainingSeconds;
 
         if (ship.phase === 'in-system') {
-          // The ship leaves its current system.
+          if (ship.localTargetId) {
+            // The ship has reached its planet and starts surveying.
+            ship.phase = 'surveying';
+            ship.remainingSeconds = 45;
+          } else {
+            // A system without planets skips the survey.
+            ship.phase = 'departing';
+            ship.remainingSeconds = 20;
+          }
+        } else if (ship.phase === 'surveying') {
+          // The survey is complete; move away before jumping.
+          ship.phase = 'departing';
+          ship.remainingSeconds = 20;
+        } else if (ship.phase === 'departing') {
           this.events.push({
             type: 'departure',
             ship: { ...ship, remainingSeconds: 0 },
           });
+
           ship.phase = 'in-transit';
 
           const random = new SeededRandom(
@@ -118,13 +132,17 @@ export class TrafficSimulation {
 
           ship.remainingSeconds = random.float(20, 45);
         } else {
-          // The ship arrives and spends time in its new system.
+          // The ship arrives in the next system.
           ship.systemId = ship.destinationId;
           ship.leg += 1;
           ship.phase = 'in-system';
 
           this.chooseDestination(ship);
-          this.events.push({ type: 'arrival', ship: { ...ship } });
+
+          this.events.push({
+            type: 'arrival',
+            ship: { ...ship },
+          });
         }
       }
 
@@ -157,7 +175,12 @@ export class TrafficSimulation {
         if (
           typeof ship.id !== 'string' ||
           (ship.phase !== undefined &&
-            !['in-system', 'in-transit'].includes(ship.phase)) ||
+            ![
+              'in-system',
+              'surveying',
+              'departing',
+              'in-transit',
+            ].includes(ship.phase)) ||
           !settled.has(ship.systemId) ||
           !Number.isInteger(ship.leg) ||
           ship.leg < 0 ||
