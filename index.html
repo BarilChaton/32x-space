@@ -8,6 +8,29 @@
   </head>
   <body>
     <main id="game" aria-label="32X Space">
+      <section id="main-menu" class="main-menu" aria-label="Main menu" hidden>
+        <canvas id="main-menu-canvas" aria-label="Procedural planet"></canvas>
+
+        <div class="main-menu__panel">
+          <h1>32X SPACE</h1>
+          <p>EXPLORE BEYOND THE SETTLED STARS</p>
+
+          <button id="main-menu-new" type="button">NEW GAME</button>
+
+          <label for="main-menu-slot">SAVE SLOT</label>
+          <select id="main-menu-slot">
+            <option value="planetary-1">EXPLORATION SLOT 1</option>
+            <option value="planetary-2">EXPLORATION SLOT 2</option>
+            <option value="planetary-3">EXPLORATION SLOT 3</option>
+          </select>
+
+          <button id="main-menu-load" type="button">LOAD GAME</button>
+          <button id="main-menu-demos" type="button">DEMOS</button>
+          <button id="main-menu-exit" type="button">EXIT</button>
+
+          <output id="main-menu-status" aria-live="polite"></output>
+        </div>
+      </section>
       <canvas id="game-canvas" aria-label="Space exploration"></canvas>
       <section class="hud" aria-label="Engine status">
         <header class="hud-header">
@@ -27,6 +50,9 @@
                 <div id="game-save-container"></div>
                 <button id="new-game-button" type="button">
                   NEW UNIVERSE / UNSAVED PROGRESS LOST
+                </button>
+                <button id="return-to-main-menu" type="button">
+                  RETURN TO MAIN MENU / UNSAVED PROGRESS LOST
                 </button>
               </div>
             </details>

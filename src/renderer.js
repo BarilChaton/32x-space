@@ -18,6 +18,7 @@ import { GameEnvironment } from './game/gameEnvironment.js';
 import { validatePlanetaryExplorationSave } from './demos/planetaryExplorationPersistence.js';
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 import { isUiControl } from './engine/input/inputManager.js';
+import { MainMenuBackground } from './game/mainMenuBackground.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
@@ -1521,8 +1522,186 @@ engine.start({
     resourceDemo?.update(delta);
   },
 });
+const mainMenu = document.querySelector('#main-menu');
+const mainMenuCanvas = document.querySelector('#main-menu-canvas');
+const mainMenuStatus = document.querySelector('#main-menu-status');
+const mainMenuSlot = document.querySelector('#main-menu-slot');
+
+const mainMenuNew = document.querySelector('#main-menu-new');
+const mainMenuLoad = document.querySelector('#main-menu-load');
+const mainMenuDemos = document.querySelector('#main-menu-demos');
+const mainMenuExit = document.querySelector('#main-menu-exit');
+
+const returnToMainMenu = document.querySelector('#return-to-main-menu');
+
+// One seed per application launch. Returning to the menu keeps the same planet.
+const menuSeed = globalThis.crypto?.randomUUID?.() ??
+  `menu-${Date.now()}-${Math.random()}`;
+
+let mainMenuBackground = null;
+let menuBusy = false;
+
+function setMainMenuBusy(busy) {
+  menuBusy = busy;
+
+  mainMenuNew.disabled = busy;
+  mainMenuLoad.disabled = busy;
+  mainMenuDemos.disabled = busy;
+  mainMenuSlot.disabled = busy;
+}
+
+function showMainMenu() {
+  mainMenu.hidden = false;
+  mainMenuStatus.textContent = '';
+
+  if (flightDemo) {
+    flightDemo.enabled = false;
+  }
+
+  try {
+    mainMenuBackground = new MainMenuBackground(
+      mainMenuCanvas,
+      menuSeed,
+    );
+  } catch (error) {
+    console.error('Unable to generate menu planet:', error);
+    mainMenuStatus.textContent =
+      'BACKGROUND UNAVAILABLE — MENU CONTROLS ARE STILL AVAILABLE.';
+  }
+
+  mainMenuNew.focus();
+}
+
+function hideMainMenu() {
+  mainMenu.hidden = true;
+
+  mainMenuBackground?.dispose();
+  mainMenuBackground = null;
+}
+
+mainMenuNew.addEventListener('click', async () => {
+  if (menuBusy) return;
+
+  setMainMenuBusy(true);
+  mainMenuStatus.textContent = 'PREPARING UNIVERSE...';
+
+  try {
+    // A previous failed load may have left a game environment active.
+    if (isGameMode) {
+      await togglePlanetaryExploration();
+    }
+
+    await startGame();
+
+    if (!isGameMode) {
+      throw new Error(gameStatus.textContent || 'Unable to start game.');
+    }
+
+    hideMainMenu();
+  } catch (error) {
+    console.error('Unable to start a new game:', error);
+    mainMenuStatus.textContent = `START FAILED: ${error.message}`;
+
+    if (flightDemo) flightDemo.enabled = false;
+  } finally {
+    setMainMenuBusy(false);
+  }
+});
+
+mainMenuLoad.addEventListener('click', async () => {
+  if (menuBusy) return;
+
+  setMainMenuBusy(true);
+  mainMenuStatus.textContent = 'LOADING SAVE...';
+
+  try {
+    if (!engine.saveManager) {
+      throw new Error('Save slots require the Electron application.');
+    }
+
+    const slotId = mainMenuSlot.value;
+    const slots = await engine.saveManager.list();
+
+    if (!slots.some((slot) => slot.id === slotId)) {
+      throw new Error('That save slot is empty.');
+    }
+
+    planetarySaveSlot.value = slotId;
+
+    if (!isGameMode) {
+      await startGame();
+    }
+
+    if (!isGameMode) {
+      throw new Error(gameStatus.textContent || 'Unable to start game.');
+    }
+
+    await handlePlanetaryLoad();
+
+    if (!planetarySaveStatus.textContent.startsWith('LOADED ')) {
+      throw new Error(
+        planetarySaveStatus.textContent || 'Unable to load save.',
+      );
+    }
+
+    hideMainMenu();
+  } catch (error) {
+    console.error('Unable to load from main menu:', error);
+    mainMenuStatus.textContent = `LOAD FAILED: ${error.message}`;
+
+    if (flightDemo) flightDemo.enabled = false;
+  } finally {
+    setMainMenuBusy(false);
+  }
+});
+
+mainMenuDemos.addEventListener('click', async () => {
+  if (menuBusy) return;
+
+  setMainMenuBusy(true);
+
+  try {
+    if (isGameMode) {
+      await togglePlanetaryExploration();
+    }
+
+    configureGameUi(false);
+
+    if (flightDemo) {
+      flightDemo.enabled = true;
+    }
+
+    hideMainMenu();
+  } finally {
+    setMainMenuBusy(false);
+  }
+});
+
+mainMenuExit.addEventListener('click', () => {
+  if (window.appControls?.quit) {
+    window.appControls.quit();
+  } else {
+    window.close();
+  }
+});
+
+returnToMainMenu.addEventListener('click', async () => {
+  if (!isGameMode || gameButton.disabled) return;
+
+  gameControls.open = false;
+
+  await togglePlanetaryExploration();
+  showMainMenu();
+});
+
+window.addEventListener(
+  'pagehide',
+  () => mainMenuBackground?.dispose(),
+  { once: true },
+);
+
 if (!new URLSearchParams(window.location.search).has('demos')) {
-  startGame();
+  showMainMenu();
 } else {
   configureGameUi(false);
 }

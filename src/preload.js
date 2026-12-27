@@ -8,3 +8,7 @@ contextBridge.exposeInMainWorld('saveSlots', {
   backup: (id) => ipcRenderer.invoke('saves:backup', id),
   remove: (id) => ipcRenderer.invoke('saves:remove', id),
 });
+
+contextBridge.exposeInMainWorld('appControls', {
+  quit: () => ipcRenderer.send('app:quit'),
+});

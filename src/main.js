@@ -9,10 +9,13 @@ if (started) {
 }
 
 const createWindow = () => {
-  // Create the browser window.
+  const isDebug = !app.isPackaged && process.env.SPACE_DEBUG === '1';
+
+  // Start fullscreen normally, but keep the debug window windowed.
   const mainWindow = new BrowserWindow({
     width: 1280,
     height: 720,
+    fullscreen: !isDebug,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -53,6 +56,7 @@ const registerSaveHandlers = () => {
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
   registerSaveHandlers();
+  ipcMain.on('app:quit', () => app.quit());
   createWindow();
 
   // On OS X it's common to re-create a window in the app when the

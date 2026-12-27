@@ -1048,3 +1048,90 @@ button:focus-visible {
   color: #ffcf79;
   background: rgb(5 12 20 / 95%);
 }
+
+.main-menu {
+  position: absolute;
+  z-index: 100;
+  inset: 0;
+  overflow: hidden;
+  background: #030711;
+  color: #d3faff;
+}
+
+.main-menu[hidden] {
+  display: none;
+}
+
+#main-menu-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.main-menu__panel {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: clamp(24px, 7vw, 130px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(320px, calc(100vw - 48px));
+  padding: 24px;
+  transform: translateY(-50%);
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 88%);
+  font-family: monospace;
+  letter-spacing: 0.1em;
+}
+
+.main-menu__panel h1 {
+  margin: 0;
+  font-size: 28px;
+  letter-spacing: 0.2em;
+}
+
+.main-menu__panel p {
+  margin: 0 0 18px;
+  color: #87a9bb;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.main-menu__panel label {
+  margin-top: 8px;
+  color: #87a9bb;
+  font-size: 10px;
+}
+
+.main-menu__panel button,
+.main-menu__panel select {
+  min-height: 42px;
+  padding: 10px;
+  border: 1px solid #347184;
+  background: #080f1c;
+  color: #d3faff;
+  font: inherit;
+  text-align: left;
+}
+
+.main-menu__panel button:hover,
+.main-menu__panel button:focus-visible,
+.main-menu__panel select:focus-visible {
+  border-color: #71f6dc;
+  outline: 1px solid #71f6dc;
+}
+
+.main-menu__panel button:disabled,
+.main-menu__panel select:disabled {
+  opacity: 0.5;
+}
+
+#main-menu-status {
+  min-height: 2em;
+  color: #ffcf79;
+  font-size: 10px;
+  line-height: 1.5;
+}
