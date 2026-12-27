@@ -83,10 +83,74 @@ export class TrafficVisuals {
         .sub(travel.floatingOrigin.origin);
 
       model.quaternion.copy(this.anchorRotation);
+      this.updateDebugLabel(ship, model);
     }
   }
 
+  updateDebugLabel(ship, model) {
+    const markerContainer = document.querySelector(
+      '.navigation-hud__markers',
+    );
+
+    if (!markerContainer) return;
+
+    let label = model.userData.trafficDebugLabel;
+
+    if (!label) {
+      label = document.createElement('span');
+      label.className = 'traffic-debug-label';
+      markerContainer.append(label);
+      model.userData.trafficDebugLabel = label;
+    }
+
+    const camera = this.demo.engine.camera;
+    camera.updateMatrixWorld(true);
+
+    // The traffic group is positioned at the scene origin.
+    const worldPosition = model.position.clone();
+    const cameraPosition = camera.getWorldPosition(new THREE.Vector3());
+    const cameraForward = camera.getWorldDirection(new THREE.Vector3());
+
+    const toShip = worldPosition.clone().sub(cameraPosition);
+
+    // Hide labels behind the camera or while the sector map is open.
+    if (
+      toShip.dot(cameraForward) <= 0 ||
+      this.demo.travel.mapOpen
+    ) {
+      label.hidden = true;
+      return;
+    }
+
+    const projected = worldPosition.clone().project(camera);
+
+    if (
+      Math.abs(projected.x) > 1 ||
+      Math.abs(projected.y) > 1 ||
+      projected.z < -1 ||
+      projected.z > 1
+    ) {
+      label.hidden = true;
+      return;
+    }
+
+    const destination = this.demo.traffic.universe.query.findByIdentifier(
+      ship.destinationId,
+    );
+
+    label.textContent =
+      `${ship.id} / ${ship.phase.toUpperCase()} / ` +
+      `NEXT ${destination?.name ?? 'NONE'} / ` +
+      `${Math.ceil(ship.remainingSeconds)}S / ` +
+      `${Math.round(toShip.length())}M`;
+
+    label.style.left = `${(projected.x * 0.5 + 0.5) * 100}%`;
+    label.style.top = `${(-projected.y * 0.5 + 0.5) * 100}%`;
+    label.hidden = false;
+  }
+
   removeModel(id, model) {
+    model.userData.trafficDebugLabel?.remove();
     this.group.remove(model);
 
     const geometries = new Set();

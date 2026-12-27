@@ -1,6 +1,6 @@
 :root {
   color-scheme: dark;
-  font-family: Consolas, 'Courier New', monospace;
+  font-family: Consolas, "Courier New", monospace;
   color: #d3faff;
   background: #05070d;
   font-synthesis: none;
@@ -387,7 +387,7 @@ button:focus-visible {
   letter-spacing: 0.1em;
 }
 
-#sector-seed-form input[type='text'] {
+#sector-seed-form input[type="text"] {
   grid-column: 1 / -1;
   width: 100%;
   padding: 8px;
@@ -397,7 +397,7 @@ button:focus-visible {
   font: inherit;
 }
 
-#sector-seed-form input[type='range'] {
+#sector-seed-form input[type="range"] {
   width: 100%;
 }
 
@@ -633,7 +633,7 @@ button:focus-visible {
   border-bottom: 5px solid transparent;
   border-left: 8px solid currentColor;
   color: inherit;
-  content: '';
+  content: "";
   transform: translate(-50%, -50%) rotate(var(--marker-angle));
 }
 
@@ -718,8 +718,8 @@ button:focus-visible {
   margin: 10px 0 4px;
 }
 
-.solar-system-panel input[type='text'],
-.solar-system-panel input[type='number'],
+.solar-system-panel input[type="text"],
+.solar-system-panel input[type="number"],
 .solar-system-panel select {
   width: 100%;
   min-height: 30px;
@@ -1014,4 +1014,20 @@ button:focus-visible {
     bottom: 48px;
     max-width: 65vw;
   }
+}
+
+.traffic-debug-label {
+  position: absolute;
+  transform: translate(-50%, -180%);
+  padding: 3px 5px;
+  border: 1px solid #347184;
+  background: rgb(5 12 20 / 85%);
+  color: #71f6dc;
+  font: 10px monospace;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.traffic-debug-label[hidden] {
+  display: none;
 }
