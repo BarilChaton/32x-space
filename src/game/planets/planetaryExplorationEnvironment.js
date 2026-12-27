@@ -44,6 +44,7 @@ import {
   PROPULSION_STATES,
   PropulsionStateComponent,
 } from '../travel/propulsionState.js';
+import { TrafficSimulation } from '../simulation/trafficSimulation.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -96,6 +97,29 @@ export class PlanetaryExplorationEnvironment {
     if (!initialSystemId) {
       throw new Error('Generated universe has no solid-surface bodies.');
     }
+
+    // Group the nearest 5.5% of systems around the starting system.
+    const startingSystem = universe.systems.find(
+      (system) => system.id === initialSystemId,
+    );
+
+    const settledSystemCount = Math.max(
+      1,
+      Math.round(universe.systems.length * 0.055),
+    );
+
+    universe.settledSystemIds = universe.systems
+      .map((system) => ({
+        id: system.id,
+        distance: universe.query.calculateInterstellarDistance(
+          startingSystem.positionLy,
+          system.positionLy,
+        ),
+      }))
+      .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id))
+      .slice(0, settledSystemCount)
+      .map((system) => system.id);
+
     this.travel = await SectorNavigationDemo.create(this.engine, {
       ...this.options,
       seed,
@@ -114,6 +138,8 @@ export class PlanetaryExplorationEnvironment {
       },
     });
     this.travel.simulationRate = 1;
+    this.traffic = new TrafficSimulation(universe);
+    console.log('Traffic simulation:', this.traffic);
     if (this.travel.cruise.config.proximityEnabled) {
       const reliefByPresentation = new WeakMap();
       this.travel.cruise.getSafetyBodies = (delta) => {
@@ -312,6 +338,7 @@ export class PlanetaryExplorationEnvironment {
       fixedUpdate: (delta) => {
         this.updateCollisionCover();
         this.updateRockColliders(delta);
+        this.traffic.update(delta);
       },
       update: () => this.updateExploration(),
     });
@@ -670,6 +697,7 @@ export class PlanetaryExplorationEnvironment {
     }
     const gameState = this.travel.saveGameState({
       planetaryExploration,
+      traffic: this.traffic.serialize(),
 
       playerShip: {
         version: 1,
@@ -700,6 +728,7 @@ export class PlanetaryExplorationEnvironment {
     if (!(await this.travel.restoreGameState(gameState))) {
       throw new Error('Saved navigation does not match this universe.');
     }
+    this.traffic.restore(gameState.traffic);
     if (
       this.travel.navigation.currentSystemId !==
       gameState.navigation.currentSystemId
@@ -781,6 +810,7 @@ export class PlanetaryExplorationEnvironment {
     ) {
       throw new Error('Saved navigation does not match this universe.');
     }
+    this.traffic.restore(gameState.traffic);
     this.releasePlanetFrame();
     this.frameBodyId = null;
     this.frameBodyPosition = null;
