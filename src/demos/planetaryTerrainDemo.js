@@ -2194,7 +2194,7 @@ export class PlanetaryTerrainDemo {
         regions: new Map(),
         geometry: new THREE.IcosahedronGeometry(1, 0),
         material: new THREE.MeshStandardMaterial({
-          color: 0x77736c,
+          color: 0xffffff,
           flatShading: true,
           roughness: 1,
         }),
@@ -2426,6 +2426,7 @@ export class PlanetaryTerrainDemo {
 
     rocks.position.copy(anchor);
     rocks.frustumCulled = true;
+    rocks.userData.rockResources = [];
 
     const matrix = new THREE.Matrix4();
     const position = new THREE.Vector3();
@@ -2442,8 +2443,55 @@ export class PlanetaryTerrainDemo {
       );
 
       const height = this.heightSampler(direction.toArray());
-      const width = random.float(0.35, 2.5);
-      const rockHeight = random.float(0.3, 1.8);
+
+      // Use a separate seed so resource selection doesn't change the
+      // random sequence used for the rocks' positions.
+      const resourceRandom = new SeededRandom(
+        deriveSeed(
+          this.descriptor.seed,
+          'surface-rock-resource',
+          `${face}/${level}/${x}/${y}/${index}`,
+        ),
+      );
+
+      const roll = resourceRandom.float();
+
+      let resource;
+      let colour;
+      let sizeMultiplier;
+
+      if (roll < 0.65) {
+        resource = 'stone';
+        colour = 0x88847b;
+        sizeMultiplier = 1;
+      } else if (roll < 0.92) {
+        resource = 'iron';
+        colour = 0x9b5b40;
+        sizeMultiplier = 1.15;
+      } else {
+        resource = 'crystal';
+        colour = 0x4ca99d;
+        sizeMultiplier = 1.3;
+      }
+
+      const width =
+        random.float(0.35, 2.5) * sizeMultiplier;
+
+      const rockHeight =
+        random.float(0.3, 1.8) * sizeMultiplier;
+
+      const shapeVariation = resourceRandom.float(0.75, 1.25);
+      const colourVariation = resourceRandom.float(0.8, 1.15);
+
+      rocks.userData.rockResources[index] = {
+        resource,
+        estimatedUnits: resourceRandom.integer(1, 8),
+      };
+
+      rocks.setColorAt(
+        index,
+        new THREE.Color(colour).multiplyScalar(colourVariation),
+      );
 
       const surfacePosition = direction
         .clone()
@@ -2451,13 +2499,20 @@ export class PlanetaryTerrainDemo {
 
       position.copy(surfacePosition).sub(anchor);
       rotation.setFromUnitVectors(localUp, direction);
-      scale.set(width, rockHeight, width * random.float(0.6, 1.3));
+      scale.set(
+        width,
+        rockHeight,
+        width * random.float(0.6, 1.3) * shapeVariation,
+      );
 
       matrix.compose(position, rotation, scale);
       rocks.setMatrixAt(index, matrix);
     }
 
     rocks.instanceMatrix.needsUpdate = true;
+    if (rocks.instanceColor) {
+      rocks.instanceColor.needsUpdate = true;
+    }
     rocks.computeBoundingSphere();
 
     return rocks;

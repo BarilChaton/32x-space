@@ -38,6 +38,10 @@ export class PlanetaryShipSurface {
     this.ship = this.flight.entity;
     this.physics = demo.physics;
     this.boardingRaycaster = new THREE.Raycaster();
+    this.rockRaycaster = new THREE.Raycaster();
+    this.rockRaycaster.far = 8;
+    this.rockInspectElapsed = 0;
+    this.rockInspection = null;
     this.screenCentre = new THREE.Vector2(0, 0);
     this.controller = this.world.getComponent(
       this.player,
@@ -120,7 +124,10 @@ export class PlanetaryShipSurface {
     );
     this.system = this.world.addSystem({
       fixedUpdate: (_delta, input) => this.fixedUpdate(input),
-      update: () => this.updateHud(),
+      update: (delta) => {
+        this.updateRockInspection(delta);
+        this.updateHud();
+      },
     });
   }
 
@@ -319,6 +326,55 @@ export class PlanetaryShipSurface {
     );
   }
 
+  updateRockInspection(delta) {
+    if (!this.onFoot || this.demo.travel.mapOpen) {
+      this.rockInspection = null;
+      return;
+    }
+
+    this.rockInspectElapsed += Math.max(0, delta);
+
+    // Check four times per second rather than every frame.
+    if (this.rockInspectElapsed < 0.25) return;
+
+    this.rockInspectElapsed = 0;
+    this.rockInspection = null;
+
+    const regions = this.demo.terrain?.rockStream?.regions;
+    if (!regions) return;
+
+    const camera = this.demo.engine.camera;
+    camera.updateMatrixWorld(true);
+
+    this.rockRaycaster.setFromCamera(this.screenCentre, camera);
+
+    const cameraPosition = this.rockRaycaster.ray.origin;
+    const regionPosition = new THREE.Vector3();
+    const candidates = [];
+
+    for (const rocks of regions.values()) {
+      rocks.updateWorldMatrix(true, false);
+      rocks.getWorldPosition(regionPosition);
+
+      // Regions can be wider than one rock.
+      if (regionPosition.distanceTo(cameraPosition) <= 140) {
+        candidates.push(rocks);
+      }
+    }
+
+    const hits = this.rockRaycaster.intersectObjects(
+      candidates,
+      false,
+    );
+
+    const hit = hits[0];
+
+    if (hit && Number.isInteger(hit.instanceId)) {
+      this.rockInspection =
+        hit.object.userData.rockResources?.[hit.instanceId] ?? null;
+    }
+  }
+
   updateHud() {
     if (this.onFoot) {
       const ship = this.world.getComponent(this.ship, TransformComponent);
@@ -336,6 +392,11 @@ export class PlanetaryShipSurface {
               ? 'RIGHT'
               : 'AHEAD';
       this.hud.textContent = `SHIP ${Math.round(relative.length())} M / ${bearing}${this.prompt ? '  [E / WEST] ENTER SHIP' : ''}`;
+      if (this.rockInspection) {
+        this.hud.textContent +=
+          ` / ROCK: ${this.rockInspection.resource.toUpperCase()}` +
+          ` / EST. ${this.rockInspection.estimatedUnits} UNITS`;
+      }
     } else {
       this.hud.textContent =
         this.shipState() === SpaceshipStateComponent.LANDED
