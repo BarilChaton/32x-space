@@ -36,6 +36,7 @@ import {
   StarTargetingSystem,
 } from '../game/navigation/starTargetingSystem.js';
 import { SectorMap } from '../game/navigation/sectorMap.js';
+import { LocalSystemMap } from '../game/navigation/localSystemMap.js';
 import {
   apparentAngularDiameterRadians,
   METRES_PER_AU,
@@ -649,7 +650,26 @@ export class SectorNavigationDemo {
       this.openMap();
       return;
     }
-    if (actions('clearTarget').pressed) this.navigation.clearDestination();
+    if (actions('clearTarget').pressed) {
+      this.navigation.clearDestination();
+
+      const drive = this.world.getComponent(
+        this.flight.entity,
+        PropulsionStateComponent,
+      );
+
+      if (
+        this.localMapDestinationId &&
+        drive &&
+        !isCruiseState(drive.state) &&
+        drive.destinationId === this.localMapDestinationId
+      ) {
+        drive.destinationId = null;
+        drive.destinationName = null;
+      }
+
+      this.localMapDestinationId = null;
+    }
     if (actions('confirmTarget').pressed) this.navigation.confirmCandidate();
     if (actions('debugNextSystem').pressed) this.debugNextSystem();
 
@@ -662,8 +682,21 @@ export class SectorNavigationDemo {
       this.flight.entity,
       PropulsionStateComponent,
     );
+    // Release the map selection if the drive has cleared or changed it.
+    if (
+      this.localMapDestinationId &&
+      propulsion.destinationId !== this.localMapDestinationId
+    ) {
+      this.localMapDestinationId = null;
+    }
+
     const localCandidate = this.updateLocalTargeting();
-    if (propulsion.state === PROPULSION_STATES.CONVENTIONAL && localCandidate) {
+
+    if (
+      propulsion.state === PROPULSION_STATES.CONVENTIONAL &&
+      localCandidate &&
+      !this.localMapDestinationId
+    ) {
       this.cruise.setDestination(this.flight.entity, localCandidate.id);
     } else if (
       isCruiseState(propulsion.state) &&
@@ -714,11 +747,62 @@ export class SectorNavigationDemo {
       universe: this.universe,
       navigation: this.navigation,
       onClose: () => this.closeMap(),
+      onLocalMap: () => this.openLocalMap(),
     });
     this.engine.input.activateContext('demo.sector-map');
     if (document.pointerLockElement === this.engine.input.canvas) {
       document.exitPointerLock();
     }
+  }
+
+  openLocalMap() {
+    if (!this.mapOpen || !this.currentPresentation) return;
+
+    this.map.dispose();
+
+    this.map = new LocalSystemMap({
+      universe: this.universe,
+      navigation: this.navigation,
+
+      getRecord: () => this.currentPresentation,
+
+      getShipPositionAu: () => {
+        const position = this.world.getComponent(
+          this.flight.entity,
+          AstronomicalPositionComponent,
+        );
+
+        // Only display the marker when the position uses the stellar frame.
+        if (!position || position.frameId !== 'stellar') return null;
+
+        return position.position
+          .toVector3()
+          .divideScalar(METRES_PER_AU)
+          .toArray();
+      },
+
+      setLocalDestination: (bodyId) => {
+        const selected = this.cruise.setDestination(
+          this.flight.entity,
+          bodyId,
+        );
+
+        if (selected) {
+          this.localMapDestinationId = bodyId;
+        }
+
+        return selected;
+      },
+
+      onSectorMap: () => {
+        this.map.dispose();
+        this.map = null;
+        this.mapOpen = false;
+        this.openMap();
+      },
+
+      onClose: () => this.closeMap(),
+    });
   }
 
   closeMap() {

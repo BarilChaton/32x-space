@@ -98,6 +98,8 @@ export class NavigationHud {
 
   updateLocalMarkers(camera) {
     const targets = this.getLocalTargets(camera);
+    const destinationId =
+      this.getTravelStatus()?.localDestination?.id ?? null;
     const ids = new Set(targets.map((target) => target.id));
     for (const [id, marker] of this.localMarkers) {
       if (ids.has(id)) continue;
@@ -113,18 +115,25 @@ export class NavigationHud {
         this.root.querySelector('.navigation-hud__markers').append(marker);
         this.localMarkers.set(target.id, marker);
       }
-      marker.textContent = `${target.kind} ${target.name} / ${formatDistance(target.distanceMetres)}`;
+      const isDestination = target.id === destinationId;
+
+      marker.textContent =
+        `${isDestination ? 'TARGET / ' : ''}` +
+        `${target.kind} ${target.name} / ` +
+        formatDistance(target.distanceMetres);
       const projection = projectNavigationMarker(
         target.direction,
         camera,
         this.root.clientWidth,
         this.root.clientHeight,
       );
-      marker.hidden = !projection.onScreen && !target.primary;
+      marker.hidden =
+        !projection.onScreen && !target.primary && !isDestination;
       marker.style.left = `${projection.x}px`;
       marker.style.top = `${projection.y}px`;
       marker.classList.toggle('is-offscreen', !projection.onScreen);
       marker.classList.toggle('is-primary', target.primary);
+      marker.classList.toggle('is-cruise-destination', isDestination);
     }
   }
 

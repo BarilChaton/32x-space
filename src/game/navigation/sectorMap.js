@@ -1,10 +1,11 @@
 /** Interactive 3D-projected map view over the generated sector and shared navigation state. */
 export class SectorMap {
-  constructor({ universe, navigation, onClose }) {
+  constructor({ universe, navigation, onClose, onLocalMap = null }) {
     this.universe = universe;
     this.settledSystemIds = new Set(universe.settledSystemIds ?? []);
     this.navigation = navigation;
     this.onClose = onClose;
+    this.onLocalMap = onLocalMap;
     this.yaw = 0.55;
     this.pitch = 0.45;
     this.zoom = 1;
@@ -21,6 +22,7 @@ export class SectorMap {
     this.root.innerHTML = `
       <header class="navigation-map__header">
         <div><h2>SECTOR CARTOGRAPHY</h2><p>${universe.systems.length} SYSTEMS / FLIGHT SIMULATION CONTINUES</p></div>
+        <button type="button" data-action="local-map">LOCAL SYSTEM</button>
         <button type="button" data-action="close">CLOSE MAP [ESC]</button>
       </header>
       <canvas class="navigation-map__canvas" aria-label="Rotatable star system map"></canvas>
@@ -324,6 +326,9 @@ export class SectorMap {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     switch (button.dataset.action) {
+      case 'local-map':
+        this.onLocalMap?.();
+        break;
       case 'close':
         this.onClose();
         break;
