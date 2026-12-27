@@ -37,6 +37,7 @@ export class TrafficSimulation {
         destinationId: null,
         remainingSeconds: 0,
         leg: 0,
+        phase: 'in-system',
       };
 
       this.chooseDestination(ship);
@@ -71,10 +72,24 @@ export class TrafficSimulation {
 
       while (ship.destinationId && remainingDelta >= ship.remainingSeconds) {
         remainingDelta -= ship.remainingSeconds;
-        ship.systemId = ship.destinationId;
-        ship.leg += 1;
 
-        this.chooseDestination(ship);
+        if (ship.phase === 'in-system') {
+          // The ship leaves its current system.
+          ship.phase = 'in-transit';
+
+          const random = new SeededRandom(
+            `${this.universe.seed}:${ship.id}:${ship.leg}:transit`,
+          );
+
+          ship.remainingSeconds = random.float(20, 45);
+        } else {
+          // The ship arrives and spends time in its new system.
+          ship.systemId = ship.destinationId;
+          ship.leg += 1;
+          ship.phase = 'in-system';
+
+          this.chooseDestination(ship);
+        }
       }
 
       if (ship.destinationId) {
@@ -101,6 +116,8 @@ export class TrafficSimulation {
       snapshot.ships.some((ship) => {
         if (
           typeof ship.id !== 'string' ||
+          (ship.phase !== undefined &&
+            !['in-system', 'in-transit'].includes(ship.phase)) ||
           !settled.has(ship.systemId) ||
           !Number.isInteger(ship.leg) ||
           ship.leg < 0 ||
@@ -125,6 +142,11 @@ export class TrafficSimulation {
       throw new Error('Saved traffic state is invalid.');
     }
 
-    this.ships = snapshot.ships.map((ship) => ({ ...ship }));
+    this.ships = snapshot.ships.map((ship) => ({
+      ...ship,
+
+      // Existing traffic saves were already travelling.
+      phase: ship.phase ?? 'in-transit',
+    }));
   }
 }

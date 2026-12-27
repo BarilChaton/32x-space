@@ -139,7 +139,6 @@ export class PlanetaryExplorationEnvironment {
     });
     this.travel.simulationRate = 1;
     this.traffic = new TrafficSimulation(universe);
-    console.log('Traffic simulation:', this.traffic);
     if (this.travel.cruise.config.proximityEnabled) {
       const reliefByPresentation = new WeakMap();
       this.travel.cruise.getSafetyBodies = (delta) => {
