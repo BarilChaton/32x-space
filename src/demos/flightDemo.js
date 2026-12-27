@@ -18,6 +18,10 @@ import {
   VehicleCollisionComponent,
 } from '../engine/controllers/flightSystem.js';
 import { SeededRandom } from '../engine/procedural/index.js';
+import {
+  createShipMesh,
+  generateShipDesign,
+} from '../game/ships/shipGenerator.js';
 import { CharacterComponent } from '../engine/controllers/characterSystem.js';
 
 const key = (code) => ({ type: 'key', code });
@@ -143,33 +147,10 @@ export class FlightDemo {
     );
     this.ownership.claimCharacter(this.player);
     this.ownership.enterVehicle(this.player, this.entity);
-    const ship = new THREE.Group();
-    const hullMaterial = new THREE.MeshStandardMaterial({
-      color: 0x7ab5c2,
-      flatShading: true,
-      roughness: 1,
-    });
-    const wingMaterial = new THREE.MeshStandardMaterial({
-      color: 0x256279,
-      flatShading: true,
-      roughness: 1,
-    });
-    const hull = new THREE.Mesh(
-      new THREE.ConeGeometry(
-        FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.height / 2,
-        FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.length,
-        6,
-      ),
-      hullMaterial,
-    );
-    hull.rotation.x = -Math.PI / 2;
-    ship.add(hull);
-    const wings = new THREE.Mesh(
-      new THREE.BoxGeometry(FLIGHT_DEMO_SHIP_DIMENSIONS_METRES.width, 0.35, 6),
-      wingMaterial,
-    );
-    wings.position.z = 1.5;
-    ship.add(wings);
+
+    const design = generateShipDesign('ship-666');
+    const ship = createShipMesh(design);
+
     this.ship = ship;
     this.world.addComponent(this.entity, new MeshRendererComponent(ship));
 
