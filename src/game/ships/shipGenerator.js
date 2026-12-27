@@ -6,6 +6,9 @@ const SHIP_FAMILIES = [
   'delta',
   'twin-hull',
   'hauler',
+  'swept-fighter',
+  'forked-interceptor',
+  'articulated-striker',
 ];
 
 const HULL_COLORS = [
@@ -30,14 +33,23 @@ const ACCENT_COLORS = [
  * The current families remain within the temporary player ship's
  * approximate collision envelope.
  */
-export function generateShipDesign(seed) {
+export function generateShipDesign(seed, options = {}) {
   const random = new SeededRandom(seed);
+
+  // Always make the seeded choice, even when a family is forced,
+  // so the remaining seeded choices stay consistent.
+  const seededFamily = random.pick(SHIP_FAMILIES);
+  const family = options.family ?? seededFamily;
+
+  if (!SHIP_FAMILIES.includes(family)) {
+    throw new RangeError(`Unknown ship family: ${family}`);
+  }
 
   return {
     version: 1,
     seed,
 
-    family: random.pick(SHIP_FAMILIES),
+    family,
 
     hullColor: random.pick(HULL_COLORS),
     accentColor: random.pick(ACCENT_COLORS),
@@ -55,6 +67,9 @@ export function generateShipDesign(seed) {
     engineCount: random.pick([1, 2]),
     engineSize: random.float(0.55, 0.8),
 
+    wingStyle: random.pick(['forward', 'swept']),
+    wingThickness: random.float(0.2, 0.45),
+    wingPosture: random.pick(['open', 'folded']),
     hasFin: random.boolean(0.6),
   };
 }
@@ -143,6 +158,78 @@ export function createShipMesh(design) {
       1.25,
       z,
     );
+  }
+
+  function addSweptWing(side) {
+    const halfSpan = design.wingSpan / 2;
+
+    // The wing's outer leading edge changes with the selected style.
+    const tipFrontZ =
+      design.wingStyle === 'forward' ? -1.5 : 2.5;
+
+    const shape = new THREE.Shape();
+
+    // Shape coordinates use -Z as their vertical axis.
+    shape.moveTo(side * 0.8, 3);
+    shape.lineTo(side * halfSpan, -tipFrontZ);
+    shape.lineTo(side * halfSpan, -6);
+    shape.lineTo(side * 0.8, -4);
+    shape.closePath();
+
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: design.wingThickness,
+      bevelEnabled: false,
+    });
+
+    geometry.rotateX(-Math.PI / 2);
+    geometry.translate(0, -0.3, 0);
+
+    const wing = new THREE.Mesh(geometry, accentMaterial);
+    ship.add(wing);
+  }
+
+  function addStrikerPanel(side) {
+    // Each panel has its own pivot so it can later be animated.
+    const pivot = new THREE.Group();
+
+    pivot.position.set(side * 1.6, 0.1, 0);
+
+    const angle =
+      design.wingPosture === 'folded' ? 0.5 : 0.1;
+
+    pivot.rotation.z = side * angle;
+
+    const shape = new THREE.Shape();
+
+    // Shape coordinates use -Z as their vertical axis.
+    // The leading outer point creates a long, pointed silhouette.
+    shape.moveTo(0, 5);
+    shape.lineTo(side * 2.6, 8);
+    shape.lineTo(side * 2.9, -4.5);
+    shape.lineTo(0, -5);
+    shape.closePath();
+
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.22,
+      bevelEnabled: false,
+    });
+
+    geometry.rotateX(-Math.PI / 2);
+    geometry.translate(0, -0.1, 0);
+
+    const panel = new THREE.Mesh(geometry, accentMaterial);
+    pivot.add(panel);
+
+    // A long spar gives each side a more mechanical appearance.
+    const spar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.22, 11),
+      hullMaterial,
+    );
+
+    spar.position.set(side * 2.1, 0.18, -0.5);
+    pivot.add(spar);
+
+    ship.add(pivot);
   }
 
   function addEngines(offsets) {
@@ -310,6 +397,121 @@ export function createShipMesh(design) {
     }
 
     addEngines([-2.2, 2.2]);
+  } else if (design.family === 'swept-fighter') {
+    // Narrow central hull with broad, individually generated wings.
+    addBox(
+      2.6,
+      design.hullHeight,
+      11,
+      hullMaterial,
+      0,
+      0,
+      0,
+    );
+
+    addNose(
+      1.1,
+      4,
+      0,
+      -7.5,
+    );
+
+    addSweptWing(-1);
+    addSweptWing(1);
+
+    addCanopy(0, -2.4);
+
+    if (design.hasFin) {
+      addFin(0, 2.4);
+    }
+
+    addEngines(design.engineCount === 1 ? [0] : [-1, 1]);
+  } else if (design.family === 'forked-interceptor') {
+    // Two forward hulls create a visible gap in the silhouette.
+    const podOffset = 2.1;
+
+    for (const x of [-podOffset, podOffset]) {
+      addBox(
+        1.8,
+        design.hullHeight * 0.8,
+        11,
+        hullMaterial,
+        x,
+        0,
+        0,
+      );
+
+      addNose(
+        0.85,
+        4,
+        x,
+        -7.5,
+      );
+    }
+
+    // Central bridge leaves the forward portions of the pods separate.
+    addBox(
+      5.8,
+      1,
+      4.5,
+      accentMaterial,
+      0,
+      0,
+      1.5,
+    );
+
+    addSweptWing(-1);
+    addSweptWing(1);
+
+    addCanopy(0, 0.5);
+
+    if (design.hasFin) {
+      addFin(-podOffset, 2.4);
+      addFin(podOffset, 2.4);
+    }
+
+    addEngines([-podOffset, podOffset]);
+  } else if (design.family === 'articulated-striker') {
+    // Narrow central body.
+    addBox(
+      2.6,
+      design.hullHeight,
+      11,
+      hullMaterial,
+      0,
+      0,
+      -0.5,
+    );
+
+    // Pointed nose.
+    addNose(
+      1.1,
+      4,
+      0,
+      -8,
+    );
+
+    // Broader rear section connects the hull to the engines.
+    addBox(
+      4,
+      1.2,
+      3,
+      hullMaterial,
+      0,
+      0,
+      5.5,
+    );
+
+    addStrikerPanel(-1);
+    addStrikerPanel(1);
+
+    addCanopy(0, -2.4);
+
+    if (design.hasFin) {
+      addFin(0, 2.5);
+    }
+
+    addEngines([-1.1, 1.1]);
   } else {
     throw new RangeError(`Unknown ship family: ${design.family}`);
   }

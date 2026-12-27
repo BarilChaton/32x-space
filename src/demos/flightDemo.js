@@ -148,7 +148,9 @@ export class FlightDemo {
     this.ownership.claimCharacter(this.player);
     this.ownership.enterVehicle(this.player, this.entity);
 
-    const design = generateShipDesign('ship-666');
+    const design = generateShipDesign('ship-666', {
+      family: 'articulated-striker',
+    });
     const ship = createShipMesh(design);
 
     this.ship = ship;
