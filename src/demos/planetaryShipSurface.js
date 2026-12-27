@@ -24,6 +24,7 @@ import {
   toPlanetWorld,
 } from '../game/planets/planetaryReferenceFrame.js';
 import { isSurfaceReplacementSafe } from './planetarySurfaceSession.js';
+import { SuitToolHud } from './suitToolHud.js';
 
 const CONTEXT = 'demo.planetary-walk';
 
@@ -108,6 +109,7 @@ export class PlanetaryShipSurface {
     this.hud.setAttribute('aria-live', 'polite');
     document.querySelector('.navigation-hud__rail').prepend(this.hud);
     this.hud.hidden = true;
+    this.suitToolHud = new SuitToolHud();
 
     const shipCollision = this.world.getComponent(
       this.ship,
@@ -147,6 +149,17 @@ export class PlanetaryShipSurface {
       update: (delta) => {
         this.updateRockInspection(delta);
         this.updateHud();
+
+        this.suitToolHud.update({
+          visible:
+            this.onFoot &&
+            !this.demo.travel.mapOpen,
+
+          mining: Boolean(this.miningRockId),
+
+          inventoryVisible: this.inventoryVisible,
+          inventory: this.demo.suitInventory,
+        });
       },
     });
   }
@@ -549,23 +562,6 @@ export class PlanetaryShipSurface {
       }
 
       this.hud.textContent += ' / [I / Y] INVENTORY';
-
-      if (this.inventoryVisible) {
-        const entries = this.demo.suitInventory.slots
-          .map((slot, index) =>
-            slot
-              ? `${index + 1}: ${slot.resource.toUpperCase()} ${slot.quantity}`
-              : null,
-          )
-          .filter(Boolean);
-
-        const used = entries.length;
-        const total = this.demo.suitInventory.slotCount;
-
-        this.hud.textContent +=
-          ` / SUIT ${used}/${total}: ` +
-          (entries.length ? entries.join(' | ') : 'EMPTY');
-      }
     } else {
       this.hud.textContent =
         this.shipState() === SpaceshipStateComponent.LANDED
@@ -587,6 +583,7 @@ export class PlanetaryShipSurface {
     this.world.removeComponent(this.player, CharacterComponent);
     this.controller.characterContext = this.previousContext;
     this.input.unregisterContext(CONTEXT);
+    this.suitToolHud.dispose();
     this.hud.remove();
   }
 }
