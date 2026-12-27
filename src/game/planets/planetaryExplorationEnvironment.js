@@ -46,6 +46,7 @@ import {
 } from '../travel/propulsionState.js';
 import { TrafficSimulation } from '../simulation/trafficSimulation.js';
 import { TrafficVisuals } from '../simulation/trafficVisuals.js';
+import { SuitInventory } from '../resources/suitInventory.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -64,6 +65,7 @@ export class PlanetaryExplorationEnvironment {
     this.engine = engine;
     this.elements = elements;
     this.options = options;
+    this.suitInventory = new SuitInventory();
     this.travel = null;
     this.terrain = null;
     this.physics = null;
@@ -214,6 +216,7 @@ export class PlanetaryExplorationEnvironment {
       seed,
       universe,
       exploration: {
+        suitInventory: this.suitInventory,
         getSystemId: () => this.travel.navigation.currentSystemId,
         getBodyPosition: (bodyId, alpha) =>
           this.getRenderBodyPosition(bodyId, alpha),
@@ -711,6 +714,7 @@ export class PlanetaryExplorationEnvironment {
         design: { ...this.travel.flight.shipDesign },
       },
     });
+    gameState.suitInventory = this.suitInventory.serialize();
     if (
       this.shipFrame.parent !== null &&
       Number.isFinite(this.frameBodyElapsed)
@@ -736,6 +740,8 @@ export class PlanetaryExplorationEnvironment {
       throw new Error('Saved navigation does not match this universe.');
     }
     this.traffic.restore(gameState.traffic);
+    this.suitInventory.restore(gameState.suitInventory ?? null);
+    this.terrain.clearRockStream();
     if (
       this.travel.navigation.currentSystemId !==
       gameState.navigation.currentSystemId
@@ -818,6 +824,8 @@ export class PlanetaryExplorationEnvironment {
       throw new Error('Saved navigation does not match this universe.');
     }
     this.traffic.restore(gameState.traffic);
+    this.suitInventory.restore(gameState.suitInventory ?? null);
+    this.terrain.clearRockStream();
     this.releasePlanetFrame();
     this.frameBodyId = null;
     this.frameBodyPosition = null;

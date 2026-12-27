@@ -2483,7 +2483,17 @@ export class PlanetaryTerrainDemo {
       const shapeVariation = resourceRandom.float(0.75, 1.25);
       const colourVariation = resourceRandom.float(0.8, 1.15);
 
+      const rockId = JSON.stringify([
+        this.selectedBody.id,
+        face,
+        level,
+        x,
+        y,
+        index,
+      ]);
+
       rocks.userData.rockResources[index] = {
+        id: rockId,
         resource,
         estimatedUnits: resourceRandom.integer(1, 8),
       };
@@ -2504,6 +2514,13 @@ export class PlanetaryTerrainDemo {
         rockHeight,
         width * random.float(0.6, 1.3) * shapeVariation,
       );
+
+      const depleted =
+        this.exploration?.suitInventory?.isRockDepleted(rockId) ?? false;
+
+      if (depleted) {
+        scale.set(0, 0, 0);
+      }
 
       matrix.compose(position, rotation, scale);
       rocks.setMatrixAt(index, matrix);
