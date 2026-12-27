@@ -2232,7 +2232,7 @@ export class PlanetaryTerrainDemo {
     const desired = new Map();
 
     // Approximate surface distance in metres.
-    const rockViewDistance = 2_000;
+    const rockViewDistance = 1_000;
 
     const offsets = [];
 

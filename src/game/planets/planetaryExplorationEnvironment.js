@@ -23,6 +23,7 @@ import {
   surfaceVelocity,
 } from './planetaryFlightDynamics.js';
 import { PlanetaryLandingSystem } from './planetaryLandingSystem.js';
+import { ReferenceFrameComponent } from '../../engine/coordinates/referenceFrameSystem.js';
 import {
   PlanetaryReferenceFrame,
   planetaryRotation,
@@ -237,7 +238,7 @@ export class PlanetaryExplorationEnvironment {
     const controlledForTravel = () =>
       (this.engine.world.getComponent(flight.entity, SpaceshipStateComponent)
         ?.state ?? SpaceshipStateComponent.IN_FLIGHT) ===
-      SpaceshipStateComponent.IN_FLIGHT
+        SpaceshipStateComponent.IN_FLIGHT
         ? flight.entity
         : null;
     this.travel.cruise.getControlledEntity = controlledForTravel;
@@ -302,7 +303,10 @@ export class PlanetaryExplorationEnvironment {
       };
     };
     this.system = this.engine.world.addSystem({
-      fixedUpdate: () => this.updateCollisionCover(),
+      fixedUpdate: (delta) => {
+        this.updateCollisionCover();
+        this.updateRockColliders(delta);
+      },
       update: () => this.updateExploration(),
     });
     this.surface = new PlanetaryShipSurface(this);
@@ -350,7 +354,7 @@ export class PlanetaryExplorationEnvironment {
       body &&
       (attached ||
         transform.position.distanceTo(body.position) <
-          body.descriptor.radiusMetres * this.shipFrame.enterRadius);
+        body.descriptor.radiusMetres * this.shipFrame.enterRadius);
     return {
       systemVelocity,
       orbitalVelocity,
@@ -414,7 +418,7 @@ export class PlanetaryExplorationEnvironment {
         (body) =>
           body.id === destination.id ||
           astronomicalPosition.distanceTo(body.position) >
-            body.radiusMetres + 10_000,
+          body.radiusMetres + 10_000,
       );
       if (!clear) continue;
       const rotation = new THREE.Quaternion().setFromUnitVectors(
@@ -525,7 +529,7 @@ export class PlanetaryExplorationEnvironment {
       this.planetEntity === null
         ? previousPosition
         : this.engine.world.getComponent(this.planetEntity, TransformComponent)
-            .position,
+          .position,
     );
     const frameDistance =
       body.radiusMetres *
@@ -611,7 +615,7 @@ export class PlanetaryExplorationEnvironment {
     const position =
       this.planetEntity !== null
         ? this.engine.world.getComponent(this.planetEntity, TransformComponent)
-            .position
+          .position
         : this.getBodyPosition(this.terrain.selectedBody.id);
     if (!position) return null;
     if (this.gravityBodyId !== this.terrain.selectedBody.id) {
@@ -628,13 +632,13 @@ export class PlanetaryExplorationEnvironment {
       rotation:
         this.planetEntity !== null
           ? this.engine.world.getComponent(
-              this.planetEntity,
-              TransformComponent,
-            ).rotation
+            this.planetEntity,
+            TransformComponent,
+          ).rotation
           : planetaryRotation(
-              this.terrain.selectedBody,
-              this.travel.currentPresentation.elapsed,
-            ).rotation,
+            this.terrain.selectedBody,
+            this.travel.currentPresentation.elapsed,
+          ).rotation,
       descriptor: this.terrain.descriptor,
       gravity: this.gravity,
       heightSampler: this.terrain.heightSampler,
@@ -791,9 +795,9 @@ export class PlanetaryExplorationEnvironment {
     const world = this.engine.world;
     if (
       world.getComponent(ship, PersistentEntityComponent)?.id !==
-        saved.shipId ||
+      saved.shipId ||
       world.getComponent(player, PersistentEntityComponent)?.id !==
-        saved.playerId
+      saved.playerId
     ) {
       throw new Error('Saved pilot or ship does not match this universe.');
     }
@@ -952,7 +956,7 @@ export class PlanetaryExplorationEnvironment {
 
   async waitForRestoredSurface() {
     const deadline = performance.now() + 90_000;
-    for (;;) {
+    for (; ;) {
       if (this.disposed) throw new Error('Surface loading was cancelled.');
       const diagnostics = this.terrain.getDiagnostics();
       if (
@@ -960,7 +964,7 @@ export class PlanetaryExplorationEnvironment {
         this.terrain.targetKey === this.terrain.pendingTargetKey &&
         diagnostics.maximumVertexSpacingMetres !== null &&
         diagnostics.maximumVertexSpacingMetres <=
-          this.terrain.config.targetVertexSpacingMetres * 1.5
+        this.terrain.config.targetVertexSpacingMetres * 1.5
       ) {
         this.updateCollisionCover();
         if (this.error) throw new Error(this.error);
@@ -977,13 +981,13 @@ export class PlanetaryExplorationEnvironment {
         );
         const margin = this.surface.onFoot
           ? this.surface.character.config.radius +
-            this.surface.character.config.stepWidth
+          this.surface.character.config.stepWidth
           : this.engine.world
-              .getComponent(
-                this.travel.flight.entity,
-                VehicleCollisionComponent,
-              )
-              .halfExtents.length();
+            .getComponent(
+              this.travel.flight.entity,
+              VehicleCollisionComponent,
+            )
+            .halfExtents.length();
         if (this.colliders?.covers(local, margin)) {
           this.physics.fixedUpdate(1 / 60);
           if (this.surface.onFoot) {
@@ -1201,7 +1205,198 @@ export class PlanetaryExplorationEnvironment {
     this.colliders = null;
   }
 
+  updateRockColliders(delta) {
+    const world = this.engine.world;
+    const regions = this.terrain?.rockStream?.regions;
+
+    if (
+      !this.physics ||
+      this.planetEntity === null ||
+      !regions ||
+      this.terrain?.selectedBody?.id !== this.planetFrameBodyId
+    ) {
+      this.clearRockColliders();
+      return;
+    }
+
+    this.rockColliderElapsed =
+      (this.rockColliderElapsed ?? 0) + Math.max(0, delta);
+
+    // Updating five times per second avoids rebuilding the list every frame.
+    if (this.rockColliderElapsed < 0.2) return;
+    this.rockColliderElapsed = 0;
+
+    const planet = world.getComponent(
+      this.planetEntity,
+      TransformComponent,
+    );
+
+    const ship = world.getComponent(
+      this.travel.flight.entity,
+      TransformComponent,
+    );
+
+    if (!planet || !ship) {
+      this.clearRockColliders();
+      return;
+    }
+
+    const player = this.surface?.onFoot
+      ? world.getComponent(
+        this.travel.flight.player,
+        TransformComponent,
+      )
+      : null;
+
+    const inversePlanetRotation = planet.rotation.clone().invert();
+
+    const toLocal = (position) =>
+      position
+        .clone()
+        .sub(planet.position)
+        .applyQuaternion(inversePlanetRotation);
+
+    const shipLocal = toLocal(ship.position);
+    const playerLocal = player ? toLocal(player.position) : null;
+
+    const observerLocal = playerLocal ?? shipLocal;
+    const activeDistance = 100;
+    const activeDistanceSquared = activeDistance * activeDistance;
+
+    const matrix = new THREE.Matrix4();
+    const localOffset = new THREE.Vector3();
+    const localRotation = new THREE.Quaternion();
+    const rockScale = new THREE.Vector3();
+
+    const candidates = [];
+
+    for (const [regionKey, rocks] of regions) {
+      // Regions are wider than a single rock, so use a larger
+      // preliminary distance before checking individual instances.
+      if (
+        rocks.position.distanceToSquared(observerLocal) >
+        200 * 200
+      ) {
+        continue;
+      }
+
+      for (let index = 0; index < rocks.count; index += 1) {
+        rocks.getMatrixAt(index, matrix);
+        matrix.decompose(localOffset, localRotation, rockScale);
+
+        // Only create collision for larger rocks.
+        if (rockScale.x < 0.8) continue;
+
+        const localPosition = rocks.position.clone().add(localOffset);
+        const distanceSquared =
+          localPosition.distanceToSquared(observerLocal);
+
+        if (distanceSquared > activeDistanceSquared) continue;
+
+        candidates.push({
+          key: `${regionKey}/${index}`,
+          localPosition,
+          localRotation: localRotation.clone(),
+          halfExtents: rockScale.clone().multiplyScalar(0.7),
+          distanceSquared,
+        });
+      }
+    }
+
+    candidates.sort((a, b) => a.distanceSquared - b.distanceSquared);
+
+    // Keep the number of active colliders bounded.
+    const nearby = candidates.slice(0, 256);
+    const desired = new Set(nearby.map((rock) => rock.key));
+
+    if (!this.rockColliders) {
+      this.rockColliders = new Map();
+    }
+
+    for (const [key, entity] of this.rockColliders) {
+      if (desired.has(key)) continue;
+
+      this.physics.removeCollider(entity);
+      world.destroyEntity(entity);
+      this.rockColliders.delete(key);
+    }
+
+    for (const rock of nearby) {
+      if (this.rockColliders.has(rock.key)) continue;
+
+      const rockRadius = rock.halfExtents.length();
+
+      // Do not create a solid collider around an actor that is
+      // already overlapping the visible rock.
+      if (
+        rock.localPosition.distanceTo(shipLocal) <
+        rockRadius + 12
+      ) {
+        continue;
+      }
+
+      if (
+        playerLocal &&
+        rock.localPosition.distanceTo(playerLocal) <
+        rockRadius + 1
+      ) {
+        continue;
+      }
+
+      const entity = world.createEntity(`Rock collider ${rock.key}`);
+
+      const worldPosition = rock.localPosition
+        .clone()
+        .applyQuaternion(planet.rotation)
+        .add(planet.position);
+
+      const worldRotation = planet.rotation
+        .clone()
+        .multiply(rock.localRotation);
+
+      const transform = world.addComponent(
+        entity,
+        new TransformComponent({
+          position: worldPosition,
+          rotation: worldRotation,
+        }),
+      );
+
+      world.addComponent(
+        entity,
+        new ReferenceFrameComponent(
+          this.planetEntity,
+          rock.localPosition,
+          rock.localRotation,
+        ),
+      );
+
+      try {
+        this.physics.createBox(entity, rock.halfExtents, transform);
+        this.rockColliders.set(rock.key, entity);
+      } catch (error) {
+        world.destroyEntity(entity);
+        throw error;
+      }
+    }
+  }
+
+  clearRockColliders() {
+    if (!this.rockColliders) return;
+
+    const world = this.engine.world;
+
+    for (const entity of this.rockColliders.values()) {
+      this.physics?.removeCollider(entity);
+      world.destroyEntity(entity);
+    }
+
+    this.rockColliders.clear();
+    this.rockColliderElapsed = 0;
+  }
+
   releasePlanetFrame() {
+    this.clearRockColliders();
     this.releaseCollisionCover();
     if (this.planetEntity !== null) {
       this.shipFrame?.setParent(
