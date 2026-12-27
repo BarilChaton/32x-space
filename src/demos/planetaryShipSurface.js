@@ -625,6 +625,11 @@ export class PlanetaryShipSurface {
     hit.mesh.setMatrixAt(hit.instanceId, matrix);
     hit.mesh.instanceMatrix.needsUpdate = true;
 
+    this.demo.removeMinedRockCollider(
+      hit.mesh,
+      hit.instanceId,
+    );
+
     this.miningMessage =
       `COLLECTED ${result.quantity} ${result.resource.toUpperCase()}`;
     this.miningMessageSeconds = 3;

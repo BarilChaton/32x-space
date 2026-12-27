@@ -1335,6 +1335,15 @@ export class PlanetaryExplorationEnvironment {
       }
 
       for (let index = 0; index < rocks.count; index += 1) {
+        const rock = rocks.userData.rockResources?.[index];
+
+        if (
+          rock?.id &&
+          this.suitInventory.isRockDepleted(rock.id)
+        ) {
+          continue;
+        }
+
         rocks.getMatrixAt(index, matrix);
         matrix.decompose(localOffset, localRotation, rockScale);
 
@@ -1427,6 +1436,27 @@ export class PlanetaryExplorationEnvironment {
         world.destroyEntity(entity);
         throw error;
       }
+    }
+  }
+
+  removeMinedRockCollider(mesh, instanceId) {
+    const regions = this.terrain?.rockStream?.regions;
+
+    if (!regions || !this.rockColliders) return;
+
+    for (const [regionKey, rocks] of regions) {
+      if (rocks !== mesh) continue;
+
+      const key = `${regionKey}/${instanceId}`;
+      const entity = this.rockColliders.get(key);
+
+      if (entity !== undefined) {
+        this.physics.removeCollider(entity);
+        this.engine.world.destroyEntity(entity);
+        this.rockColliders.delete(key);
+      }
+
+      return;
     }
   }
 
