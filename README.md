@@ -27,34 +27,22 @@ are intended to provide accessible ways to explore it.
 opens **GAME**, connecting generated systems, flight, direct star jumps,
 planetary terrain, assisted landing and the existing character/ship ownership
 systems. Development demos remain under **DEMOS**.
-See [GAME controls and verified limitations](./docs/game/GAME.md).
-This is not a finished game; the full conventional descent from cruise to
-touchdown and physical-controller/visual quality still need manual validation.
+See [GAME controls and documented limitations](./docs/game/GAME.md).
+The exploration loop is playable and remains under development.
 
 ## Implemented features
 
-- Fixed-timestep ECS simulation, interpolated rendering and a configurable
-  retro-resolution pipeline with nearest-neighbor upscaling.
-- Arcade flight with chase/cockpit cameras, first-person character movement,
-  device-independent actions and standard gamepad mappings.
-- Rapier character and vehicle collision demonstrations, pilot-seat ownership
-  and scoped environment transitions.
-- Deterministic, default 250-system sector generation, stellar properties,
-  on-demand solar systems, planets, moons, rings, belts and simplified orbits.
-- Star and local-body targeting, an optional sector map, interplanetary cruise
-  and interstellar jump demonstrations with procedural transit effects.
-- Segmented astronomical positions, hierarchical reference frames and a
-  floating origin; normal travel retains physical celestial radii and AU
-  distances.
-- Worker-backed streaming, chunk lifecycle and LOD, resource ownership,
-  instanced rendering, versioned saves and stable-ID world deltas.
-- **WIP:** deterministic cube-sphere terrain sampling, worker-generated
-  spherical chunks, quadtree selection and an orbital inspection demo.
-- **WIP:** deterministic atmosphere data, analytical dominant-star direction
-  and atmospheric scattering in the terrain demo. A cloud-layer prototype
-  is enabled on the reference planet but remains visually unaccepted and
-  incomplete.
-  See [atmosphere documentation](./docs/game/ATMOSPHERES.md).
+- Fixed-timestep ECS, interpolated rendering, low-resolution rendering and input contexts for keyboard, mouse and standard gamepads.
+- Independent character and ship entities, pilot-seat ownership, first-person character and cockpit cameras, and a chase camera.
+- A deterministic 250-system sector, generated stars, planets, moons and simplified orbits; direct star targeting and an optional sector map.
+- Interstellar jumps, safe system arrivals and proximity-based cruise with celestial safety checks.
+- Physical-scale celestial bodies, astronomical coordinates, floating origin and moving planetary reference frames.
+- Worker-backed cube-sphere terrain streaming, LOD and collision coverage, assisted landing and takeoff, and on-foot exploration.
+- Versioned terrain with hills, mountains, valleys and canyons, plus initial deterministic climate and biome colours.
+- Atmosphere and experimental cloud rendering.
+- Versioned saves for supported flight, landed and on-foot states; generated terrain meshes and colliders are rebuilt on load.
+
+See [GAME controls and limitations](./docs/game/GAME.md), [terrain](./docs/game/PLANETARY_TERRAIN.md), [atmospheres](./docs/game/ATMOSPHERES.md) and [travel](./docs/game/TRAVEL.md).
 
 ## Demonstration gallery
 
@@ -202,7 +190,7 @@ flowchart TD
     SS --> ST["Stars"]
     SS --> P["Planets"]
     P --> M["Moons"]
-    P --> T["Terrain descriptors — WIP"]
+    P --> T["Terrain and climate descriptors"]
     M --> T
     P -.-> E["Future ecosystems — planned"]
 ```
@@ -235,14 +223,11 @@ single-player; development dependency installation is not an offline step.
 
 ## Running the application
 
-```sh
-npm start
-```
+Run `npm start` from the repository checkout.
 
-Electron Forge starts the application with Vite. The flight demonstration
-opens initially; use the buttons in the top HUD to select the other technical
-demonstrations. Exit an active demo before selecting another. The sector and
-procedural labs open from their own HUD buttons.
+**GAME** starts by default. Use **GAME MENU** for save slots and a new universe,
+and **DEMOS** for development scenes. See [GAME.md](./docs/game/GAME.md) for
+controls and the integrated exploration loop.
 
 ## Building the desktop application
 
@@ -263,52 +248,47 @@ cross-platform release build.
 
 ## Controls
 
-Click the game view to capture the mouse; `Esc` releases it. `F` toggles
-fullscreen where available. Bindings depend on the active demonstration:
+Click the game view to capture the mouse; `Esc` releases it. `F` toggles fullscreen.
 
-| Context                      | Keyboard and mouse                                                                                                 |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Flight                       | `W` thrust, `S` brake, `A`/`D` roll, mouse steer, `Shift` boost, `Alt` free-look, `V` cockpit/chase                |
-| Character / streaming        | `WASD` move, mouse look, `Space` jump, `Shift` sprint, `Ctrl` crouch                                               |
-| Integrated / environment     | `E` board or exit; `L` request landing in the technical scene                                                      |
-| Interstellar travel          | Aim at a target; `Enter` confirm star, `C` cruise, `J` jump, `Q` cancel/decelerate, `M` map                        |
-| Sector map                   | Drag rotate, Shift-drag or middle-drag pan, wheel zoom; arrows rotate, Shift-arrows pan, `+`/`-` zoom, `Esc` close |
-| Planetary terrain inspection | `W`/`S` approach/retreat, arrows or mouse orbit                                                                    |
+| Action | Keyboard / mouse |
+| --- | --- |
+| Flight | W thrust, S brake, mouse steer, A/D roll, Shift boost, V cockpit/chase |
+| Cruise / jump | Aim at a local body and press C; aim at a star, Enter to confirm and J to jump; Q cancels or decelerates |
+| Sector map | M opens the optional map |
+| Land / take off | L requests assisted landing; T takes off |
+| Exit / board | E exits a landed ship or boards it |
+| On foot | WASD move, mouse look, Space jump, Shift sprint, Ctrl crouch |
 
-Standard Xbox/PlayStation-style mappings use sticks, triggers and buttons
-through the action system; the map has its own input context. For exact
-per-demo gamepad mappings and constraints, see
-[flight controls](./docs/engine/FLIGHT.md),
-[navigation controls](./docs/game/NAVIGATION.md) and
-[travel controls](./docs/game/TRAVEL.md). Physical gamepad behavior still
-requires manual verification.
+Standard gamepad mappings and exact controls are documented in
+[GAME.md](./docs/game/GAME.md).
 
 ## Testing and validation
 
-```sh
-npm test
-npm run lint
-```
-
-`npm test` runs Node's automated tests; `npm run lint` runs oxlint and the
-oxfmt formatting check. The latest local run passed **173/173** tests.
-Packaging was also verified locally on Windows in the preceding implementation
-work. The screenshots were captured from the renderer in a VS Code browser tab;
-the packaged app window could not be captured. The screenshots are not a
-comprehensive rendering, movement or physical controller verification.
+Run `npm test` for the automated suite and `npm run lint` for lint and
+format checks. Focused test reports and remaining manual checks are documented
+in the relevant subsystem guides. Test results are specific to the commit and
+environment on which they were run; manual visual and physical-controller
+checks complement automated coverage.
 
 ## Development roadmap
 
-| Milestone                                                                         | Status                                                          |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Engine foundation, ECS, rendering, input, physics and technical demos             | Implemented; iterative development continues                    |
-| Astronomical coordinates and floating origin (Phase 10)                           | Implemented infrastructure and demo                             |
-| Save infrastructure and architecture organization (Phases 11–11.5)                | Implemented infrastructure; game-specific integration continues |
-| 250-system sector and navigation (Phases 12–13)                                   | Implemented generators and demonstrations                       |
-| Solar systems (Phase 14)                                                          | Implemented procedural data and inspection demo                 |
-| Cruise, jumps and astronomical scale correction (Phases 15–15.1)                  | Implemented technical travel demo                               |
-| Spherical planetary terrain and geometry correction (Phases 16–16.1)              | **Work in progress**; seam and rendering verification remain    |
-| Planetary walking and landing, interiors, ecosystems and living-universe gameplay | Planned                                                         |
+The following preserves the original planned phase order. Implemented means a
+working foundation exists; development and tuning continue.
+
+| Phase | Milestone | Status |
+| --- | --- | --- |
+| 1–11 | Engine foundation, ECS, controls, streaming, coordinates and saves | Implemented foundation |
+| 12–15 | Sector, navigation, solar systems, cruise and jumps | Implemented |
+| 16 | Spherical planetary terrain | Implemented; initial terrain refinement continues |
+| 17 | Atmospheres and clouds | Atmospheres implemented; cloud prototype accepted for now with limitations |
+| 18 | Planetary landing, exploration and persistence | Integrated gameplay foundation implemented |
+| 19 | Terrain variety, climates and biomes | Initial implementation |
+| — | Integrated GAME environment | Initial playable environment implemented |
+| 20 | Rocks and minerals | Planned |
+| 21–22 | Flora and fauna | Planned |
+| 23–24 | Ship exteriors and walkable interiors | Planned |
+| 25–26 | Space stations and settlements | Planned |
+| 27–29 | Factions, universe history and economy | Planned |
 
 ## Technical documentation
 
@@ -329,18 +309,11 @@ comprehensive rendering, movement or physical controller verification.
 
 ## Known limitations
 
-- Planetary terrain has no local terrain colliders, safe surface spawn or
-  first-person walking. Mixed-LOD seams and complete visual coverage still
-  require verification; the terrain demo does not yet compose live orbital
-  movement, rotation or floating-origin rebases.
-- The flat terrain and landing in the environment demonstration are technical
-  examples, not seamless planetary landing.
-- Planetary atmospheres, oceans, weather, flora, fauna, stations, generated
-  spacecraft, factions, economy and missions are not implemented as finished
-  gameplay systems.
-- Solar-system properties and orbits are simplified. The solar-system lab
-  deliberately exaggerates body sizes; the normal travel renderer does not.
-- Save and world-delta APIs exist, but broad player-driven universe simulation,
-  terrain editing and travel save-slot UI are not complete.
-- Physical controller testing, comprehensive packaged-app visual checks and a
-  useful near-surface terrain capture remain outstanding.
+- This is an early playable environment; full gameplay systems and content remain in development.
+- Cloud rendering remains experimental. Terrain intersections, transitions and save/load continuity are documented in [ATMOSPHERES.md](./docs/game/ATMOSPHERES.md).
+- Climate and biome generation are static approximations. The distant planet placeholder does not yet show the streamed terrain's biome colours.
+- Saving is supported in conventional flight and stable landed/on-foot states; cruise, jumps, landing, takeoff, boarding and the sector map must finish or close before saving.
+- The documented destination-landing integration fixture does not verify uninterrupted conventional descent from cruise clearance to touchdown; physical controls and visuals need continued manual testing.
+- Landing and terrain collision use approximations and depend on streamed collision coverage.
+- Generated rocks, flora, fauna, ship interiors, stations, factions, economy and missions are not yet finished gameplay systems.
+
