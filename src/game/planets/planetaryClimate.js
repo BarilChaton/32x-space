@@ -8,6 +8,26 @@ const COLORS = {
   icy: [0.7, 0.77, 0.79],
 };
 
+const BARREN_PALETTES = [
+  ['#777675', '#a39e94'], // grey rock
+  ['#6b5144', '#a57a5a'], // brown rock
+  ['#765044', '#b46f4d'], // rusty surface
+  ['#555b62', '#89959a'], // blue-grey rock
+  ['#393d43', '#6b7176'], // dark rock
+  ['#a7b6ba', '#e0e6df'], // pale icy surface
+];
+
+const MOON_COMPOSITION_PALETTES = {
+  icy: ['#a7b6ba', '#e0e6df'],
+  'metal-rich': ['#393d43', '#777c80'],
+};
+
+function hexToRgb(hex) {
+  return [1, 3, 5].map(
+    (index) => parseInt(hex.slice(index, index + 2), 16) / 255,
+  );
+}
+
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const smooth = (min, max, value) => {
   const t = clamp((value - min) / (max - min), 0, 1);
@@ -28,7 +48,16 @@ export function createPlanetaryClimateDescriptor(body) {
     body.atmosphere?.physical?.surfacePressureAtm ??
     body.atmosphericPressureAtm ??
     0;
-  const palette = body.baseColorPalette?.[0] ?? '#817b76';
+
+  const barrenRandom = new SeededRandom(
+    deriveSeed(seed, 'barren-palette'),
+  );
+
+  const barrenPalette =
+    MOON_COMPOSITION_PALETTES[body.composition] ??
+    BARREN_PALETTES[
+    barrenRandom.integer(0, BARREN_PALETTES.length - 1)
+    ];
   return {
     seed,
     atmospheric,
@@ -42,11 +71,9 @@ export function createPlanetaryClimateDescriptor(body) {
       ? random.float(0.48, 0.7)
       : random.float(0.18, 0.48),
     regionalFrequency: random.float(2.5, 5),
-    barrenColor: /^#[0-9a-f]{6}$/i.test(palette)
-      ? [1, 3, 5].map(
-          (index) => parseInt(palette.slice(index, index + 2), 16) / 255,
-        )
-      : [0.5, 0.48, 0.46],
+    barrenColor: hexToRgb(barrenPalette[0]),
+    barrenSecondaryColor: hexToRgb(barrenPalette[1]),
+    barrenRegionSeed: deriveSeed(seed, 'barren-regions'),
   };
 }
 
@@ -57,6 +84,7 @@ export function createPlanetaryClimateDescriptor(body) {
 export function createPlanetaryClimateSampler(profile) {
   const temperatureNoise = createNoise(profile.temperatureSeed).value3D;
   const moistureNoise = createNoise(profile.moistureSeed).value3D;
+  const barrenNoise = createNoise(profile.barrenRegionSeed).value3D;
   return (direction, elevationMetres) => {
     const length = Math.hypot(...direction);
     if (
@@ -74,29 +102,46 @@ export function createPlanetaryClimateSampler(profile) {
     const temperatureK = Math.max(
       0,
       profile.meanTemperatureK +
-        18 -
-        58 * latitude ** 1.5 -
-        clamp(elevationMetres, -5000, 12000) * 0.0065 +
-        temperatureNoise(x * frequency, y * frequency, z * frequency) * 14,
+      18 -
+      58 * latitude ** 1.5 -
+      clamp(elevationMetres, -5000, 12000) * 0.0065 +
+      temperatureNoise(x * frequency, y * frequency, z * frequency) * 14,
     );
     const moisture = profile.atmospheric
       ? clamp(
-          profile.moistureBaseline +
-            moistureNoise(x * frequency, y * frequency, z * frequency) * 0.35 -
-            latitude * 0.12 -
-            Math.max(0, elevationMetres) * 0.000008,
-          0,
-          1,
-        )
+        profile.moistureBaseline +
+        moistureNoise(x * frequency, y * frequency, z * frequency) * 0.35 -
+        latitude * 0.12 -
+        Math.max(0, elevationMetres) * 0.000008,
+        0,
+        1,
+      )
       : 0;
+
     if (!profile.atmospheric) {
+      const region = barrenNoise(
+        x * frequency,
+        y * frequency,
+        z * frequency,
+      );
+
+      // Keep the patches subtle and continuous across the planet.
+      const blend = clamp(0.35 + region * 0.35, 0, 0.7);
+
+      const color = profile.barrenColor.map(
+        (base, index) =>
+          base * (1 - blend) +
+          profile.barrenSecondaryColor[index] * blend,
+      );
+
       return {
         biome: 'barren',
         temperatureK,
         moisture,
-        color: profile.barrenColor,
+        color,
       };
     }
+
     const ice = 1 - smooth(263, 277, temperatureK);
     const vegetation =
       smooth(0.25, 0.5, moisture) *
