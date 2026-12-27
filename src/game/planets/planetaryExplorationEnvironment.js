@@ -45,6 +45,7 @@ import {
   PropulsionStateComponent,
 } from '../travel/propulsionState.js';
 import { TrafficSimulation } from '../simulation/trafficSimulation.js';
+import { TrafficVisuals } from '../simulation/trafficVisuals.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -139,6 +140,7 @@ export class PlanetaryExplorationEnvironment {
     });
     this.travel.simulationRate = 1;
     this.traffic = new TrafficSimulation(universe);
+    this.trafficVisuals = new TrafficVisuals(this);
     if (this.travel.cruise.config.proximityEnabled) {
       const reliefByPresentation = new WeakMap();
       this.travel.cruise.getSafetyBodies = (delta) => {
@@ -339,7 +341,10 @@ export class PlanetaryExplorationEnvironment {
         this.updateRockColliders(delta);
         this.traffic.update(delta);
       },
-      update: () => this.updateExploration(),
+      update: () => {
+        this.updateExploration();
+        this.trafficVisuals.update();
+      },
     });
     this.surface = new PlanetaryShipSurface(this);
     this.previousObserver = this.travel.floatingOrigin.getObserverPosition;
@@ -1472,6 +1477,7 @@ export class PlanetaryExplorationEnvironment {
       this.engine.world.removeSystem(this.physics);
       this.physics.dispose();
     }
+    this.trafficVisuals?.dispose();
     this.travel?.dispose();
   }
 }

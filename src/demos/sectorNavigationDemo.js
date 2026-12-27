@@ -596,6 +596,7 @@ export class SectorNavigationDemo {
     const resources = environmentStats.resources;
     return {
       state: propulsion.state,
+      throttle: this.flight.throttle,
       velocity:
         propulsion.state === PROPULSION_STATES.CONVENTIONAL
           ? flight.speed * this.metresPerLocalUnit

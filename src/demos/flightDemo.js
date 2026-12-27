@@ -93,6 +93,7 @@ export class FlightDemo {
       invertMouseY,
     };
     this.joystick = { x: 0, y: 0 };
+    this.throttle = 0;
     this.camera = new FlightCamera(engine.camera);
     this.characterCamera = new FirstPersonCamera(engine.camera);
     this.enabled = true;
@@ -392,8 +393,31 @@ export class FlightDemo {
         ? 0
         : -this.joystick.y * steeringScale;
     controls.roll = action('rollLeft').value - action('rollRight').value;
-    controls.thrust = action('thrust').value;
-    controls.brake = action('brake').value;
+    const increaseThrottle = action('thrust').value;
+    const decreaseThrottle = action('brake').value;
+
+    if (flight.motionLocked || flight.externalMovement) {
+      // Assisted landing, takeoff and travel retain their existing inputs.
+      this.throttle = 0;
+      controls.thrust = increaseThrottle;
+      controls.brake = decreaseThrottle;
+    } else {
+      // A full keyboard press takes four seconds to go from 0% to 100%.
+      const throttleRate = 0.25;
+
+      this.throttle = THREE.MathUtils.clamp(
+        this.throttle +
+        (increaseThrottle - decreaseThrottle) * throttleRate * delta,
+        0,
+        1,
+      );
+
+      controls.thrust = this.throttle;
+
+      // Continue braking after the selected throttle reaches zero.
+      controls.brake = this.throttle === 0 ? decreaseThrottle : 0;
+    }
+
     controls.boost = action('boost').held;
   }
 

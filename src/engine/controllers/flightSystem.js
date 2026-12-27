@@ -49,7 +49,7 @@ export class VehicleCollisionComponent {
 export class SpaceshipFlightComponent {
   constructor(options = {}) {
     this.config = {
-      maxSpeed: 45,
+      maxSpeed: 20,
       boostSpeed: 90,
       acceleration: 18,
       deceleration: 5,

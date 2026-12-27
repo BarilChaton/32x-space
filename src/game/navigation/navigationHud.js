@@ -62,12 +62,12 @@ export class NavigationHud {
     const stars = target?.stars ?? [];
     const classification = stars.length
       ? [
-          ...new Set(
-            stars.map(
-              (star) => star.spectralClassification ?? star.evolutionaryState,
-            ),
+        ...new Set(
+          stars.map(
+            (star) => star.spectralClassification ?? star.evolutionaryState,
           ),
-        ].join('/')
+        ),
+      ].join('/')
       : '--';
     const discovered =
       target && this.navigation.isDiscovered(target.id)
@@ -79,8 +79,8 @@ export class NavigationHud {
         : 'OUTSIDE JUMP RANGE';
     const candidateAngle = candidate
       ? `${THREE.MathUtils.radToDeg(
-          targeting.getAngle(candidate.id, shipRotation),
-        ).toFixed(1)} DEG`
+        targeting.getAngle(candidate.id, shipRotation),
+      ).toFixed(1)} DEG`
       : 'ALIGN RETICLE TO NAVIGABLE STAR';
     const destinationReadout =
       destination && destination.id !== candidate?.id
@@ -150,6 +150,7 @@ export class NavigationHud {
     const lines = [
       `SYSTEM ${travel.currentSystemName ?? this.navigation.currentSystem.name}`,
       `PROPULSION ${travel.state?.toUpperCase() ?? 'UNKNOWN'}`,
+      `THROTTLE ${Math.round((travel.throttle ?? 0) * 100)}%`,
       `VELOCITY ${speed}${travel.velocityReference ? ` / ${travel.velocityReference}` : ''}`,
       `DESTINATION ${destination} / ${distance}`,
       `ARRIVAL ${eta} / PROGRESS ${Math.round((travel.progress ?? 0) * 100)}%`,
@@ -182,13 +183,13 @@ export class NavigationHud {
     const scale = travel.scaleDiagnostic;
     this.scaleReadout.textContent = scale
       ? [
-          `SHIP ${scale.shipLengthMetres}M L / ${scale.shipWidthMetres}M W / ${scale.shipHeightMetres}M H`,
-          `BODY RADIUS ${Number.isFinite(scale.bodyRadiusKm) ? `${formatNumber(scale.bodyRadiusKm)} KM` : '--'}`,
-          `CENTER DISTANCE ${Number.isFinite(scale.distanceToCenterMetres) ? formatDistance(scale.distanceToCenterMetres) : '--'}`,
-          `SURFACE ALTITUDE ${Number.isFinite(scale.altitudeMetres) ? formatDistance(scale.altitudeMetres) : '--'}`,
-          `ANGULAR DIAMETER ${Number.isFinite(scale.angularDiameterDegrees) ? formatAngularDiameter(scale.angularDiameterDegrees) : '--'}`,
-          `RENDER FRAME ${scale.referenceFrame ?? '--'}`,
-        ].join('\n')
+        `SHIP ${scale.shipLengthMetres}M L / ${scale.shipWidthMetres}M W / ${scale.shipHeightMetres}M H`,
+        `BODY RADIUS ${Number.isFinite(scale.bodyRadiusKm) ? `${formatNumber(scale.bodyRadiusKm)} KM` : '--'}`,
+        `CENTER DISTANCE ${Number.isFinite(scale.distanceToCenterMetres) ? formatDistance(scale.distanceToCenterMetres) : '--'}`,
+        `SURFACE ALTITUDE ${Number.isFinite(scale.altitudeMetres) ? formatDistance(scale.altitudeMetres) : '--'}`,
+        `ANGULAR DIAMETER ${Number.isFinite(scale.angularDiameterDegrees) ? formatAngularDiameter(scale.angularDiameterDegrees) : '--'}`,
+        `RENDER FRAME ${scale.referenceFrame ?? '--'}`,
+      ].join('\n')
       : '';
   }
 
@@ -314,9 +315,9 @@ export function projectNavigationMarker(
     if (Math.hypot(directionX, directionY) < 0.001) directionY = -1;
     const edgeScale = Math.min(
       Math.max(1, halfWidth - horizontalPadding) /
-        Math.max(Math.abs(directionX), 0.001),
+      Math.max(Math.abs(directionX), 0.001),
       Math.max(1, halfHeight - verticalPadding) /
-        Math.max(Math.abs(directionY), 0.001),
+      Math.max(Math.abs(directionY), 0.001),
     );
     x = halfWidth + directionX * edgeScale;
     y = halfHeight + directionY * edgeScale;
