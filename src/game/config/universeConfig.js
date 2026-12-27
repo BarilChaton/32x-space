@@ -13,8 +13,8 @@ export class UniverseConfig {
       throw new TypeError('Solar-system configuration must be a plain object.');
     }
     const defaults = {
-      starSystemCount: 250,
-      sectorDiameterLy: 100,
+      starSystemCount: 2500,
+      sectorDiameterLy: 300,
       minimumSystemSeparationLy: 2,
       baselineJumpRangeLy: 12,
       clusterDensity: 0.35,

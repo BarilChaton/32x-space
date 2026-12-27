@@ -66,6 +66,7 @@ export class StarTargetingSystem {
     this.directions.clear();
     for (const system of this.universe.systems) {
       if (system.id === this.navigation.currentSystemId) continue;
+      if (!this.navigation.isWithinJumpRange(system.id)) continue;
       this.directions.set(
         system.id,
         calculateStarDirection(

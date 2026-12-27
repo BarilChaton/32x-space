@@ -40,6 +40,22 @@ export class NavigableStarfield {
     this.points = new THREE.Points(this.geometry, this.material);
     this.points.frustumCulled = false;
     this.group.add(this.points);
+    this.distantGeometry = new THREE.BufferGeometry();
+    this.distantMaterial = new THREE.PointsMaterial({
+      size: 1.2,
+      sizeAttenuation: false,
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+    });
+
+    this.distantPoints = new THREE.Points(
+      this.distantGeometry,
+      this.distantMaterial,
+    );
+
+    this.distantPoints.frustumCulled = false;
+    this.group.add(this.distantPoints);
     this.decoration = createDecorativeStars(decorativeStarCount, seed, radius);
     this.group.add(this.decoration);
     this.scene.add(this.group);
@@ -53,9 +69,27 @@ export class NavigableStarfield {
     if (!current) throw new RangeError(`Unknown star system: ${systemId}`);
     if (systemId === this.currentSystemId) return;
     this.currentSystemId = systemId;
-    const systems = this.universe.systems.filter(
+    const otherSystems = this.universe.systems.filter(
       (system) => system.id !== systemId,
     );
+
+    const jumpRange = this.universe.config.baselineJumpRangeLy;
+
+    const systems = [];
+    const distantSystems = [];
+
+    for (const system of otherSystems) {
+      const distance = this.universe.query.calculateInterstellarDistance(
+        current.positionLy,
+        system.positionLy,
+      );
+
+      if (distance <= jumpRange) {
+        systems.push(system);
+      } else {
+        distantSystems.push(system);
+      }
+    }
     const positions = new Float32Array(systems.length * 3);
     const colors = new Float32Array(systems.length * 3);
     this.systemIds = systems.map((system) => system.id);
@@ -77,6 +111,33 @@ export class NavigableStarfield {
     );
     this.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     this.geometry.computeBoundingSphere();
+
+    const distantPositions = new Float32Array(distantSystems.length * 3);
+    const distantColors = new Float32Array(distantSystems.length * 3);
+
+    distantSystems.forEach((system, index) => {
+      const direction = this.directionForSystem(systemId, system.id);
+
+      distantPositions.set(
+        direction.multiplyScalar(this.radius).toArray(),
+        index * 3,
+      );
+
+      // Match the subdued blue-grey decorative background stars.
+      distantColors.set([0.19, 0.23, 0.26], index * 3);
+    });
+
+    this.distantGeometry.setAttribute(
+      'position',
+      new THREE.BufferAttribute(distantPositions, 3),
+    );
+
+    this.distantGeometry.setAttribute(
+      'color',
+      new THREE.BufferAttribute(distantColors, 3),
+    );
+
+    this.distantGeometry.computeBoundingSphere();
   }
 
   setRadius(radius) {
@@ -108,6 +169,8 @@ export class NavigableStarfield {
     this.scene.remove(this.group);
     this.geometry.dispose();
     this.material.dispose();
+    this.distantGeometry.dispose();
+    this.distantMaterial.dispose();
     this.decoration.geometry.dispose();
     this.decoration.material.dispose();
   }
