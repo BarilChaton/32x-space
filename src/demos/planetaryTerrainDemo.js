@@ -2298,6 +2298,51 @@ export class PlanetaryTerrainDemo {
 
       const key = `${mapped.face}/${level}/${cellX}/${cellY}`;
 
+      // Group rock regions into deterministic patches.
+      const patchSize = 6;
+      const patchX = Math.floor(cellX / patchSize);
+      const patchY = Math.floor(cellY / patchSize);
+
+      let insideRockPatch = false;
+
+      // Check neighboring patches too, so patches can cross their grid boundaries.
+      for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
+        for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
+          const candidateX = patchX + offsetX;
+          const candidateY = patchY + offsetY;
+
+          const patchRandom = new SeededRandom(
+            deriveSeed(
+              this.descriptor.seed,
+              'surface-rock-patch',
+              `${mapped.face}/${level}/${candidateX}/${candidateY}`,
+            ),
+          );
+
+          // Some areas have no patch at all.
+          if (patchRandom.float() > 0.55) continue;
+
+          const centreX = candidateX + patchRandom.float();
+          const centreY = candidateY + patchRandom.float();
+          const patchRadius = 0.3 + patchRandom.float() * 0.3;
+
+          const regionX = (cellX + 0.5) / patchSize;
+          const regionY = (cellY + 0.5) / patchSize;
+
+          if (
+            Math.hypot(regionX - centreX, regionY - centreY) <
+            patchRadius
+          ) {
+            insideRockPatch = true;
+            break;
+          }
+        }
+
+        if (insideRockPatch) break;
+      }
+
+      if (!insideRockPatch) continue;
+
       if (!desired.has(key)) {
         desired.set(key, {
           face: mapped.face,
@@ -2380,7 +2425,7 @@ export class PlanetaryTerrainDemo {
     );
 
     rocks.position.copy(anchor);
-    rocks.frustumCulled = false;
+    rocks.frustumCulled = true;
 
     const matrix = new THREE.Matrix4();
     const position = new THREE.Vector3();
@@ -2413,6 +2458,7 @@ export class PlanetaryTerrainDemo {
     }
 
     rocks.instanceMatrix.needsUpdate = true;
+    rocks.computeBoundingSphere();
 
     return rocks;
   }
