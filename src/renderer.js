@@ -1231,7 +1231,7 @@ const handlePlanetaryLoad = () =>
     if (
       typeof terrainVersion !== 'string' ||
       save.gameState.navigation.generatorVersions?.planetaryTerrain !==
-        terrainVersion
+      terrainVersion
     ) {
       throw new Error('Saved terrain generator version is inconsistent.');
     }
@@ -1252,6 +1252,14 @@ const handlePlanetaryLoad = () =>
         {
           seed: save.manifest.masterSeed,
           planetaryTerrainVersion: terrainVersion,
+
+          // New saves restore their exact design.
+          shipDesign: save.gameState?.playerShip?.design ?? null,
+
+          // Older saves did not record a ship design. Use the
+          // last fixed preview ship as their fallback.
+          shipSeed: 'ship-666',
+          shipFamily: 'articulated-striker',
         },
       );
       await planetaryExplorationDemo.restorePlanetaryExplorationGameState(

@@ -102,6 +102,9 @@ export class SectorNavigationDemo {
       initialSystemId = null,
       cruiseConfig = {},
       arrivalConfig = {},
+      shipSeed = 'ship-666',
+      shipFamily = 'articulated-striker',
+      shipDesign = null,
     } = {},
   ) {
     for (const [name, value] of Object.entries(arrivalConfig)) {
@@ -129,6 +132,9 @@ export class SectorNavigationDemo {
       },
       {
         includeTemporaryStarfield: false,
+        shipSeed,
+        shipFamily,
+        shipDesign,
         flightConfig: {
           maxSpeed: 20_000,
           boostSpeed: 50_000,
@@ -578,8 +584,8 @@ export class SectorNavigationDemo {
         distanceMetres === null
           ? null
           : THREE.MathUtils.radToDeg(
-              apparentAngularDiameterRadians(radiusMetres, distanceMetres),
-            ),
+            apparentAngularDiameterRadians(radiusMetres, distanceMetres),
+          ),
       referenceFrame: astronomicalPosition.frameId,
     };
     const environmentStats = this.engine.environments.getStats();

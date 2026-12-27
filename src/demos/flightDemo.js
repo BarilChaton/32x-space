@@ -76,6 +76,9 @@ export class FlightDemo {
       includeTemporaryStarfield = true,
       flightConfig = {},
       player = null,
+      shipSeed = 'ship-1',
+      shipFamily = 'articulated-striker',
+      shipDesign = null,
     } = {},
   ) {
     if (!['virtual', 'direct'].includes(mouseMode))
@@ -148,10 +151,16 @@ export class FlightDemo {
     this.ownership.claimCharacter(this.player);
     this.ownership.enterVehicle(this.player, this.entity);
 
-    const design = generateShipDesign('ship-666', {
-      family: 'articulated-striker',
-    });
-    const ship = createShipMesh(design);
+    const design =
+      shipDesign ??
+      generateShipDesign(shipSeed, {
+        family: shipFamily,
+      });
+
+    // Keep the data-only design so it can be saved.
+    this.shipDesign = { ...design };
+
+    const ship = createShipMesh(this.shipDesign);
 
     this.ship = ship;
     this.world.addComponent(this.entity, new MeshRendererComponent(ship));

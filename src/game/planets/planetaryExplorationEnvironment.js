@@ -101,6 +101,12 @@ export class PlanetaryExplorationEnvironment {
       seed,
       universe,
       initialSystemId,
+
+      // New universes generate their player ship from their own seed.
+      shipSeed: this.options.shipSeed ?? `${seed}:player-ship`,
+      shipFamily: this.options.shipFamily ?? null,
+      shipDesign: this.options.shipDesign ?? null,
+
       cruiseConfig: {
         arrivalSafetyDistance: 50_000,
         terrainClearanceMetres: 10_000,
@@ -664,6 +670,11 @@ export class PlanetaryExplorationEnvironment {
     }
     const gameState = this.travel.saveGameState({
       planetaryExploration,
+
+      playerShip: {
+        version: 1,
+        design: { ...this.travel.flight.shipDesign },
+      },
     });
     if (
       this.shipFrame.parent !== null &&
