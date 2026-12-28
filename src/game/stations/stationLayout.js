@@ -161,7 +161,7 @@ export function generateStationLayout({
   seed,
   stationId,
   primaryPadY,
-  version = 2,
+  version = 3,
 }) {
   if (version === 1) {
     return generateStationLayoutV1({
@@ -171,7 +171,7 @@ export function generateStationLayout({
     });
   }
 
-  if (version !== 2) {
+  if (version !== 2 && version !== 3) {
     throw new RangeError(
       'Unsupported station layout version.',
     );
@@ -236,6 +236,31 @@ export function generateStationLayout({
       ],
     },
   ];
+
+  // Use a separate random stream for roles. This means assigning
+  // roles does not change the existing version 2 topology.
+  const roleRandom = new SeededRandom(
+    `${seed}:${stationId}:roles-v1`,
+  );
+
+  const roleTypes = [
+    'habitation',
+    'cargo',
+    'industry',
+  ];
+
+  // Shuffle the roles so the first district is not always
+  // the same type.
+  for (let i = roleTypes.length - 1; i > 0; i--) {
+    const j = Math.floor(
+      roleRandom.float() * (i + 1),
+    );
+
+    [roleTypes[i], roleTypes[j]] = [
+      roleTypes[j],
+      roleTypes[i],
+    ];
+  }
 
   // Between four and eight districts.
   const count =
@@ -346,6 +371,11 @@ export function generateStationLayout({
           : [24, 24, spacing],
     });
 
+    if (version === 3) {
+      districts[districts.length - 1].role =
+        roleTypes[index % roleTypes.length];
+    }
+
     nodes.push({
       gx,
       gz,
@@ -374,7 +404,7 @@ export function generateStationLayout({
   }
 
   return {
-    version: 2,
+    version,
     stationId,
     districts,
     ports,

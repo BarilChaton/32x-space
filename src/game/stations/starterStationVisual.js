@@ -20,7 +20,7 @@ export class StarterStationVisual {
       systemId,
       bodyId,
       seed,
-      layoutVersion = 2,
+      layoutVersion = 3,
     },
   ) {
     this.demo = demo;
@@ -199,20 +199,94 @@ export class StarterStationVisual {
       const [x, y, z] = district.position;
       const [width, height, length] = district.size;
 
-      // A raised structure gives each district a less flat silhouette.
-      addBox(
-        [
-          width * 0.3,
-          height * 0.3,
-          length * 0.4,
-        ],
-        [
-          x + width * 0.3,
-          y + height * 0.65,
-          z,
-        ],
-        dark,
-      );
+      if (this.layout.version < 3) {
+        // Preserve the exact appearance of older saves.
+        addBox(
+          [
+            width * 0.3,
+            height * 0.3,
+            length * 0.4,
+          ],
+          [
+            x + width * 0.3,
+            y + height * 0.65,
+            z,
+          ],
+          dark,
+        );
+      } else if (district.role === 'habitation') {
+        // Two residential towers.
+        for (const side of [-1, 1]) {
+          addBox(
+            [
+              width * 0.22,
+              height * 0.9,
+              length * 0.25,
+            ],
+            [
+              x + side * width * 0.3,
+              y + height * 0.95,
+              z + length * 0.3,
+            ],
+          );
+        }
+      } else if (district.role === 'cargo') {
+        // Four large storage modules.
+        for (const sideX of [-1, 1]) {
+          for (const sideZ of [-1, 1]) {
+            addBox(
+              [
+                width * 0.24,
+                height * 0.3,
+                length * 0.24,
+              ],
+              [
+                x + sideX * width * 0.3,
+                y + height * 0.65,
+                z + sideZ * length * 0.3,
+              ],
+              dark,
+            );
+          }
+        }
+      } else if (district.role === 'industry') {
+        // Two industrial stacks with illuminated tips.
+        for (const side of [-1, 1]) {
+          const stackX =
+            x + side * width * 0.3;
+
+          const stackZ =
+            z - length * 0.3;
+
+          addBox(
+            [
+              width * 0.14,
+              height * 1.1,
+              length * 0.14,
+            ],
+            [
+              stackX,
+              y + height * 1.05,
+              stackZ,
+            ],
+            dark,
+          );
+
+          addBox(
+            [
+              width * 0.12,
+              2,
+              length * 0.12,
+            ],
+            [
+              stackX,
+              y + height * 1.6 + 1.1,
+              stackZ,
+            ],
+            lights,
+          );
+        }
+      }
     }
 
     // Glowing markers show the locations reserved in the blueprint
