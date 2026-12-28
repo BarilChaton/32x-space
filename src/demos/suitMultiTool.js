@@ -1,99 +1,280 @@
 import * as THREE from 'three';
 
 export class SuitMultiTool {
-  constructor(scene, camera) {
+  constructor(scene, camera, seed, renderer) {
     this.scene = scene;
     this.camera = camera;
+    this.renderer = renderer;
+
+    this.toolScene = new THREE.Scene();
+    this.renderer.toolScene = this.toolScene;
 
     this.tool = new THREE.Group();
     this.tool.visible = false;
 
-    const bodyMaterial = new THREE.MeshBasicMaterial({
-      color: 0x42666c,
-      depthTest: false,
-      depthWrite: false,
-    });
+    // Turn the saved universe seed into a repeatable sequence for this tool.
+    const seedText = `${seed ?? 'default'}:player-multitool-v1`;
 
-    const darkMaterial = new THREE.MeshBasicMaterial({
-      color: 0x203b43,
-      depthTest: false,
-      depthWrite: false,
-    });
+    let seedValue = 2166136261;
 
-    const barrelMaterial = new THREE.MeshBasicMaterial({
-      color: 0x748e8e,
-      depthTest: false,
-      depthWrite: false,
-    });
+    for (let index = 0; index < seedText.length; index += 1) {
+      seedValue ^= seedText.charCodeAt(index);
+      seedValue = Math.imul(seedValue, 16777619);
+    }
 
-    const displayMaterial = new THREE.MeshBasicMaterial({
-      color: 0x66f5db,
-      depthTest: false,
-      depthWrite: false,
-    });
+    let randomState = seedValue >>> 0;
+
+    const random = () => {
+      randomState = (randomState + 0x6d2b79f5) >>> 0;
+
+      let value = randomState;
+      value = Math.imul(value ^ (value >>> 15), value | 1);
+      value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+
+      return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+    };
+
+    const range = (minimum, maximum) =>
+      minimum + random() * (maximum - minimum);
+
+    const choose = (items) =>
+      items[Math.floor(random() * items.length)];
+
+    const palettes = [
+      {
+        body: 0x42666c,
+        dark: 0x203b43,
+        barrel: 0x748e8e,
+        display: 0x66f5db,
+      },
+      {
+        body: 0x795044,
+        dark: 0x382d30,
+        barrel: 0xa5846a,
+        display: 0xffc36b,
+      },
+      {
+        body: 0x4c566f,
+        dark: 0x252b40,
+        barrel: 0x8c9aae,
+        display: 0x8ee4ff,
+      },
+      {
+        body: 0x747767,
+        dark: 0x363e38,
+        barrel: 0xa8ad94,
+        display: 0xbaff8c,
+      },
+      {
+        body: 0x66506b,
+        dark: 0x352c40,
+        barrel: 0xa58da5,
+        display: 0xf2a4ff,
+      },
+    ];
+
+    const palette = choose(palettes);
+    const style = Math.floor(random() * 4);
+
+    const makeMaterial = (color) =>
+      new THREE.MeshBasicMaterial({
+        color,
+        depthTest: true,
+        depthWrite: true,
+      });
+
+    const bodyMaterial = makeMaterial(palette.body);
+    const darkMaterial = makeMaterial(palette.dark);
+    const barrelMaterial = makeMaterial(palette.barrel);
+    const displayMaterial = makeMaterial(palette.display);
 
     const addPart = (geometry, material, position) => {
-      // Draw the tool after the transparent starfield.
-      // Full opacity keeps the material visually solid.
-      material.transparent = true;
-      material.opacity = 1;
-
       const part = new THREE.Mesh(geometry, material);
       part.position.set(...position);
-      part.renderOrder = 1000;
       this.tool.add(part);
       return part;
     };
 
-    // Main tool body.
+    // Four body styles: compact, long, heavy, and wide.
+    const shapes = [
+      { width: 0.21, height: 0.14, length: 0.25 },
+      { width: 0.18, height: 0.12, length: 0.38 },
+      { width: 0.25, height: 0.18, length: 0.3 },
+      { width: 0.29, height: 0.11, length: 0.27 },
+    ];
+
+    const shape = shapes[style];
+
+    const bodyWidth = shape.width * range(0.9, 1.1);
+    const bodyHeight = shape.height * range(0.9, 1.1);
+    const bodyLength = shape.length * range(0.9, 1.1);
+
+    // Every attachment overlaps the body or barrel slightly.
+    const overlap = 0.012;
+
     addPart(
-      new THREE.BoxGeometry(0.23, 0.13, 0.32),
+      new THREE.BoxGeometry(bodyWidth, bodyHeight, bodyLength),
       bodyMaterial,
       [0, 0, 0],
     );
 
     // Upper housing.
+    const topHeight = range(0.035, 0.075);
+
     addPart(
-      new THREE.BoxGeometry(0.16, 0.05, 0.2),
+      new THREE.BoxGeometry(
+        bodyWidth * range(0.55, 0.8),
+        topHeight,
+        bodyLength * range(0.5, 0.8),
+      ),
       darkMaterial,
-      [0, 0.085, -0.015],
+      [0, bodyHeight / 2 + topHeight / 2 - overlap, 0],
     );
 
-    // Grip.
+    // Grip, attached underneath the rear portion of the body.
+    const gripHeight = range(0.16, 0.23);
+
     const grip = addPart(
-      new THREE.BoxGeometry(0.075, 0.2, 0.085),
+      new THREE.BoxGeometry(
+        bodyWidth * range(0.25, 0.38),
+        gripHeight,
+        bodyLength * 0.25,
+      ),
       darkMaterial,
-      [0, -0.15, 0.09],
+      [
+        0,
+        -bodyHeight / 2 - gripHeight / 2 + overlap,
+        bodyLength * 0.25,
+      ],
     );
-    grip.rotation.x = -0.2;
 
-    // Barrel points forward, along the camera's negative Z axis.
+    grip.rotation.x = -0.12;
+
+    // Barrel, attached at the front of the body.
+    const barrelLength = range(0.16, 0.31);
+    const barrelWidth = bodyWidth * range(0.3, 0.5);
+    const barrelHeight = bodyHeight * range(0.4, 0.65);
+
+    const barrelCentreZ =
+      -bodyLength / 2 - barrelLength / 2 + overlap;
+
     addPart(
-      new THREE.BoxGeometry(0.09, 0.075, 0.25),
+      new THREE.BoxGeometry(
+        barrelWidth,
+        barrelHeight,
+        barrelLength,
+      ),
       barrelMaterial,
-      [0, 0.015, -0.25],
+      [0, 0, barrelCentreZ],
     );
 
-    // Dark muzzle.
+    const barrelFrontZ = barrelCentreZ - barrelLength / 2;
+
+    // Muzzle overlaps the front of the barrel.
+    const muzzleLength = 0.045;
+    const muzzleCentreZ =
+      barrelFrontZ - muzzleLength / 2 + overlap;
+
     addPart(
-      new THREE.BoxGeometry(0.1, 0.085, 0.035),
+      new THREE.BoxGeometry(
+        barrelWidth * 1.12,
+        barrelHeight * 1.12,
+        muzzleLength,
+      ),
       darkMaterial,
-      [0, 0.015, -0.39],
+      [0, 0, muzzleCentreZ],
     );
 
-    // Small illuminated display on the side.
+    // A display on the side facing the centre of the screen.
     addPart(
-      new THREE.BoxGeometry(0.006, 0.035, 0.1),
+      new THREE.BoxGeometry(
+        0.008,
+        bodyHeight * 0.28,
+        bodyLength * 0.3,
+      ),
       displayMaterial,
-      [-0.119, 0.025, 0.02],
+      [
+        -bodyWidth / 2 - 0.002,
+        bodyHeight * 0.12,
+        bodyLength * 0.08,
+      ],
     );
 
-    // A point at the end of the barrel for the beam to start from.
-    this.muzzle = new THREE.Object3D();
-    this.muzzle.position.set(0, 0.015, -0.415);
-    this.tool.add(this.muzzle);
+    // Different attachments make the silhouettes more distinct.
+    if (style === 0) {
+      // Compact scanner block.
+      addPart(
+        new THREE.BoxGeometry(
+          bodyWidth * 0.55,
+          0.055,
+          bodyLength * 0.35,
+        ),
+        barrelMaterial,
+        [0, bodyHeight / 2 + 0.02, bodyLength * 0.2],
+      );
+    } else if (style === 1) {
+      // Long side rails.
+      for (const side of [-1, 1]) {
+        addPart(
+          new THREE.BoxGeometry(
+            0.035,
+            bodyHeight * 0.45,
+            bodyLength * 0.75,
+          ),
+          darkMaterial,
+          [
+            side * (bodyWidth / 2 + 0.01),
+            0,
+            -bodyLength * 0.05,
+          ],
+        );
+      }
+    } else if (style === 2) {
+      // Heavy side housings.
+      for (const side of [-1, 1]) {
+        addPart(
+          new THREE.BoxGeometry(
+            0.065,
+            bodyHeight * 0.7,
+            bodyLength * 0.55,
+          ),
+          barrelMaterial,
+          [
+            side * (bodyWidth / 2 + 0.025),
+            -bodyHeight * 0.05,
+            0,
+          ],
+        );
+      }
+    } else {
+      // Wide sensor fins.
+      for (const side of [-1, 1]) {
+        addPart(
+          new THREE.BoxGeometry(
+            0.075,
+            0.025,
+            bodyLength * 0.65,
+          ),
+          darkMaterial,
+          [
+            side * (bodyWidth / 2 + 0.03),
+            bodyHeight * 0.2,
+            0,
+          ],
+        );
+      }
+    }
 
-    this.scene.add(this.tool);
+    // Beam starts at the front of the generated muzzle.
+    this.muzzle = new THREE.Object3D();
+    this.muzzle.position.set(
+      0,
+      0,
+      muzzleCentreZ - muzzleLength / 2,
+    );
+
+    this.tool.add(this.muzzle);
+    this.toolScene.add(this.tool);
 
     const beamGeometry = new THREE.BufferGeometry();
     beamGeometry.setAttribute(
@@ -171,7 +352,11 @@ export class SuitMultiTool {
   }
 
   dispose() {
-    this.scene.remove(this.tool);
+    this.toolScene.remove(this.tool);
+
+    if (this.renderer.toolScene === this.toolScene) {
+      this.renderer.toolScene = null;
+    }
     this.scene.remove(this.beam);
 
     const geometries = new Set();

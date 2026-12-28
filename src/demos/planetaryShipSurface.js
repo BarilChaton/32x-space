@@ -120,10 +120,13 @@ export class PlanetaryShipSurface {
     this.hud.setAttribute('aria-live', 'polite');
     document.querySelector('.navigation-hud__rail').prepend(this.hud);
     this.hud.hidden = true;
+
     this.suitToolHud = new SuitToolHud();
     this.suitMultiTool = new SuitMultiTool(
       demo.engine.scene,
       demo.engine.camera,
+      demo.travel.universe.manifest.masterSeed,
+      demo.engine.renderer,
     );
 
     const shipCollision = this.world.getComponent(

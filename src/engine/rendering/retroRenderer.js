@@ -30,6 +30,18 @@ export class RetroRenderer {
 
   render(scene) {
     this.renderer.render(scene, this.camera);
+
+    if (this.toolScene) {
+      const previousAutoClear = this.renderer.autoClear;
+
+      try {
+        this.renderer.autoClear = false;
+        this.renderer.clearDepth();
+        this.renderer.render(this.toolScene, this.camera);
+      } finally {
+        this.renderer.autoClear = previousAutoClear;
+      }
+    }
   }
 
   dispose() {
