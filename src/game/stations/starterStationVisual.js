@@ -208,6 +208,38 @@ export class StarterStationVisual {
       );
     }
 
+    // Hangar walls. The docking opening remains in the roof.
+    for (const x of [-62, 62]) {
+      addBox(
+        [4, 75, 120],
+        [x, padY + 37.5, 0],
+      );
+    }
+
+    for (const z of [-62, 62]) {
+      addBox(
+        [120, 75, 4],
+        [0, padY + 37.5, z],
+      );
+    }
+
+    // Roof sections leave a 64 x 64 metre opening in the centre.
+    for (const x of [-46, 46]) {
+      addBox(
+        [28, 4, 120],
+        [x, gateY, 0],
+        dark,
+      );
+    }
+
+    for (const z of [-46, 46]) {
+      addBox(
+        [64, 4, 28],
+        [0, gateY, z],
+        dark,
+      );
+    }
+
     this.demo.engine.scene.add(this.group);
 
     // A simple on-screen marker to make the first station easier to find.

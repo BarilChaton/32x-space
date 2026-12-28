@@ -52,6 +52,9 @@ export class PlanetaryShipSurface {
     this.miningRockId = null;
     this.miningProgress = 0;
 
+    this.stationOnFoot = false;
+    this.stationBoardingDelay = 0;
+
     this.inventoryVisible = false;
     this.miningMessage = '';
     this.miningMessageSeconds = 0;
@@ -94,6 +97,9 @@ export class PlanetaryShipSurface {
     this.characterSystem = this.world.addSystem(
       new CharacterSystem(this.physics, {
         filterMovement: (context) => {
+          if (this.stationOnFoot) {
+            return context.movement;
+          }
           if (!this.demo.planetEntity || !this.demo.colliders) {
             context.character.velocity.set(0, 0, 0);
             return new THREE.Vector3();
@@ -150,9 +156,18 @@ export class PlanetaryShipSurface {
         available: (_world, _ship, actor) =>
           actor === this.player &&
           this.onFoot &&
-          this.shipState() === SpaceshipStateComponent.LANDED &&
+          (
+            this.shipState() === SpaceshipStateComponent.LANDED ||
+            (
+              this.stationOnFoot &&
+              this.demo.stationDocking?.mode === 'docked'
+            )
+          ) &&
           !this.pending &&
-          this.isLookingAtShip(),
+          (
+            this.stationOnFoot ||
+            this.isLookingAtShip()
+          ),
         interact: () => this.enter(),
       }),
     );
@@ -260,6 +275,22 @@ export class PlanetaryShipSurface {
   }
 
   fixedUpdate(input, delta) {
+    this.stationBoardingDelay = Math.max(
+      0,
+      this.stationBoardingDelay - delta,
+    );
+
+    if (
+      input?.getAction('interact').pressed &&
+      this.controller.seat === this.ship &&
+      this.demo.stationDocking?.mode === 'docked' &&
+      this.stationBoardingDelay === 0 &&
+      !this.pending
+    ) {
+      this.requestStationExit();
+      return;
+    }
+
     this.updateMining(input, delta);
     this.updateCargoTransfer(input);
 
@@ -279,6 +310,112 @@ export class PlanetaryShipSurface {
         .finally(() => {
           this.pending = false;
         });
+    }
+  }
+
+  requestStationExit() {
+    const station = this.demo.starterStation;
+    const record = this.demo.travel.currentPresentation;
+
+    const body = station
+      ? this.demo.getBodyPosition(station.bodyId)
+      : null;
+
+    const offset =
+      station && record
+        ? station.getOffsetAt(record.elapsed ?? 0)
+        : null;
+
+    if (
+      !station ||
+      !body ||
+      !offset ||
+      station.colliderEntities.size !== station.solidParts.length
+    ) {
+      this.demo.landing.notify(
+        'WAIT FOR STATION COLLIDERS',
+      );
+      return;
+    }
+
+    const characterHeight =
+      this.character.config.standingHalfHeight +
+      this.character.config.radius;
+
+    // Spawn beside the docked ship, just above the landing pad.
+    const position = body
+      .clone()
+      .add(offset)
+      .add(station.dockingOffset)
+      .add(
+        new THREE.Vector3(
+          18,
+          characterHeight + 0.1,
+          0,
+        ),
+      );
+
+    const rotation = new THREE.Quaternion();
+
+    if (
+      !this.physics.capsuleClear(
+        this.player,
+        position,
+        rotation,
+        this.character.config.standingHalfHeight,
+        this.character.config.radius,
+      )
+    ) {
+      this.demo.landing.notify(
+        'STATION EXIT BLOCKED',
+      );
+      return;
+    }
+
+    const attached = [];
+
+    try {
+      // The docked ship and hangar move together. Sharing its frame
+      // prevents the station floor from carrying the player twice.
+      for (const entity of station.colliderEntities.values()) {
+        this.flight.frames.attach(
+          entity,
+          this.ship,
+        );
+
+        attached.push(entity);
+      }
+
+      this.flight.ownership.exitVehicle(
+        this.player,
+        {
+          position,
+          frame: this.ship,
+          isSafePosition: () => true,
+        },
+      );
+
+      this.stationOnFoot = true;
+
+      this.character.velocity.set(0, 0, 0);
+      this.character.pitch = 0;
+
+      this.demo.landing.notify(
+        'STATION HANGAR',
+      );
+    } catch (error) {
+      for (const entity of attached) {
+        this.flight.frames.detach(entity);
+      }
+
+      console.error(
+        'Station exit failed:',
+        error,
+      );
+
+      this.demo.landing.notify(
+        'STATION EXIT FAILED',
+      );
     }
   }
 
@@ -407,7 +544,27 @@ export class PlanetaryShipSurface {
   }
 
   enter() {
-    this.flight.ownership.enterVehicle(this.player, this.ship);
+    const stationBoarding = this.stationOnFoot;
+
+    this.flight.ownership.enterVehicle(
+      this.player,
+      this.ship,
+    );
+
+    if (stationBoarding) {
+      for (
+        const entity of
+        this.demo.starterStation.colliderEntities.values()
+      ) {
+        this.flight.frames.detach(entity);
+      }
+
+      this.stationOnFoot = false;
+
+      // Prevent the same E press from immediately exiting again.
+      this.stationBoardingDelay = 0.5;
+    }
+
     this.characterSystem.remove(this.player);
     this.flight.camera.initialized = false;
     this.demo.landing.notify('PILOT SEAT');
@@ -416,6 +573,7 @@ export class PlanetaryShipSurface {
   canReplace(replacement) {
     return (
       !this.onFoot ||
+      this.stationOnFoot ||
       isSurfaceReplacementSafe({
         world: this.world,
         player: this.player,
@@ -713,7 +871,8 @@ export class PlanetaryShipSurface {
       }
     } else {
       this.hud.textContent =
-        this.shipState() === SpaceshipStateComponent.LANDED
+        this.shipState() === SpaceshipStateComponent.LANDED ||
+          this.demo.stationDocking?.mode === 'docked'
           ? this.pending
             ? 'PREPARING SAFE EXIT...'
             : '[E / WEST] EXIT SHIP'

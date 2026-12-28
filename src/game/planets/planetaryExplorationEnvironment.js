@@ -1546,7 +1546,10 @@ export class PlanetaryExplorationEnvironment {
 
   prepareSurfaceRenderCover(leaves) {
     if (this.restoringSurface) return true;
-    if (!this.surface?.onFoot) return true;
+
+    if (!this.surface?.onFoot || this.surface.stationOnFoot) {
+      return true;
+    }
     if (!this.colliders || !this.planetEntity) return false;
     const body = this.getDynamicsBody();
     const player = this.engine.world.getComponent(
