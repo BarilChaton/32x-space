@@ -1,0 +1,321 @@
+import * as THREE from 'three';
+import { SeededRandom } from '../../engine/procedural/index.js';
+
+/**
+ * First procedural station exterior.
+ *
+ * The station is generated from a stable seed and exists in the
+ * starting system near the initially selected planet or moon.
+ */
+export class StarterStationVisual {
+  constructor(demo, { systemId, bodyId, seed }) {
+    this.demo = demo;
+    this.systemId = systemId;
+    this.bodyId = bodyId;
+
+    this.id = `starter-station:${systemId}:${bodyId}`;
+    this.name = 'STARTER STATION';
+
+    const random = new SeededRandom(
+      `${seed}:${this.id}:station-v1`,
+    );
+
+    this.group = new THREE.Group();
+    this.group.name = this.id;
+    this.group.visible = false;
+
+    const hullColours = [
+      0x71858c,
+      0x8a8275,
+      0x687d79,
+      0x777589,
+    ];
+
+    const hullColour =
+      hullColours[Math.floor(random.float() * hullColours.length)];
+
+    this.materials = [
+      new THREE.MeshBasicMaterial({ color: hullColour }),
+      new THREE.MeshBasicMaterial({ color: 0x293d49 }),
+      new THREE.MeshBasicMaterial({ color: 0x79d9cc }),
+    ];
+
+    const [hull, dark, lights] = this.materials;
+
+    this.geometries = [];
+
+    const addBox = (size, position, material = hull) => {
+      const geometry = new THREE.BoxGeometry(...size);
+      this.geometries.push(geometry);
+
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(...position);
+      this.group.add(mesh);
+
+      return mesh;
+    };
+
+    // Central station body.
+    const coreWidth = random.float(70, 95);
+    const coreHeight = random.float(35, 50);
+    const coreLength = random.float(75, 110);
+
+    addBox(
+      [coreWidth, coreHeight, coreLength],
+      [0, 0, 0],
+    );
+
+    // Upper operations section overlaps the core.
+    addBox(
+      [coreWidth * 0.55, 25, coreLength * 0.5],
+      [0, coreHeight / 2 + 10, 0],
+      dark,
+    );
+
+    // Four connected arms and end modules.
+    const armLength = random.float(45, 70);
+    const armWidth = 14;
+    const overlap = 3;
+
+    for (const side of [-1, 1]) {
+      const armCentreX =
+        side * (coreWidth / 2 + armLength / 2 - overlap);
+
+      addBox(
+        [armLength, 12, armWidth],
+        [armCentreX, 0, 0],
+        dark,
+      );
+
+      const moduleX =
+        side * (coreWidth / 2 + armLength - overlap);
+
+      addBox(
+        [32, 24, 40],
+        [moduleX, 0, 0],
+      );
+
+      // Small illuminated panel on each module.
+      addBox(
+        [20, 3, 10],
+        [moduleX, 12, -8],
+        lights,
+      );
+    }
+
+    // Front and rear structures overlap the core.
+    for (const side of [-1, 1]) {
+      const armCentreZ =
+        side * (coreLength / 2 + armLength / 2 - overlap);
+
+      addBox(
+        [armWidth, 12, armLength],
+        [0, 0, armCentreZ],
+        dark,
+      );
+
+      const moduleZ =
+        side * (coreLength / 2 + armLength - overlap);
+
+      addBox(
+        [42, 22, 32],
+        [0, 0, moduleZ],
+      );
+
+      addBox(
+        [14, 3, 18],
+        [0, 11, moduleZ],
+        lights,
+      );
+    }
+
+    this.demo.engine.scene.add(this.group);
+
+    // A simple on-screen marker to make the first station easier to find.
+    this.label = document.createElement('div');
+    this.label.textContent = this.name;
+
+    Object.assign(this.label.style, {
+      position: 'fixed',
+      zIndex: '10',
+      padding: '4px 7px',
+      color: '#bdf8e8',
+      background: 'rgba(3, 12, 21, 0.85)',
+      borderLeft: '2px solid #78e2c9',
+      font: '11px monospace',
+      pointerEvents: 'none',
+      whiteSpace: 'nowrap',
+    });
+
+    this.label.hidden = true;
+    document.body.append(this.label);
+
+    this.projected = new THREE.Vector3();
+  }
+
+  update(alpha = 1) {
+    const travel = this.demo.travel;
+    const record = travel.currentPresentation;
+
+    if (
+      !record ||
+      travel.navigation.currentSystemId !== this.systemId
+    ) {
+      this.group.visible = false;
+      this.label.hidden = true;
+      return;
+    }
+
+    const time = record.elapsed ?? 0;
+    const presentation = record.presentation;
+
+    const body = presentation.destination(this.bodyId, time);
+    const starId = record.solarSystem.stars[0]?.id;
+    const star = starId
+      ? presentation.destination(starId, time)
+      : null;
+
+    if (!body || !star || !Number.isFinite(body.radiusMetres)) {
+      this.group.visible = false;
+      this.label.hidden = true;
+      return;
+    }
+
+    // Use the same interpolated position as the rendered planet.
+    const bodyPosition = this.demo.getRenderBodyPosition(
+      this.bodyId,
+      alpha,
+    );
+
+    if (!bodyPosition) {
+      this.group.visible = false;
+      this.label.hidden = true;
+      return;
+    }
+
+    // Calculate direction from astronomical positions without first
+    // converting both large positions to ordinary world coordinates.
+    const towardStar = star.position
+      .relativeTo(body.position)
+      .normalize();
+
+    if (towardStar.lengthSq() < 0.5) {
+      this.group.visible = false;
+      this.label.hidden = true;
+      return;
+    }
+
+    // A tangent places the station beside the initial approach line.
+    const reference =
+      Math.abs(towardStar.y) < 0.9
+        ? new THREE.Vector3(0, 1, 0)
+        : new THREE.Vector3(1, 0, 0);
+
+    const tangent = new THREE.Vector3()
+      .crossVectors(towardStar, reference)
+      .normalize();
+
+    // Positions from the presentation are system-local astronomical
+    // positions. Convert to the current floating-origin coordinates.
+    this.group.position
+      .copy(bodyPosition)
+      .addScaledVector(towardStar, body.radiusMetres + 100_000)
+      .addScaledVector(tangent, 2_000);
+
+    const camera = this.demo.engine.camera;
+    camera.updateWorldMatrix(true, false);
+
+    const cameraPosition = new THREE.Vector3();
+    const cameraRotation = new THREE.Quaternion();
+
+    camera.getWorldPosition(cameraPosition);
+    camera.getWorldQuaternion(cameraRotation);
+
+    const distance = this.group.position.distanceTo(cameraPosition);
+
+    // Keep the 3D model hidden at very large distances, but keep
+    // the navigation marker visible.
+    this.group.visible = distance < 150_000;
+
+    const localDirection = this.group.position
+      .clone()
+      .sub(cameraPosition)
+      .applyQuaternion(cameraRotation.clone().invert());
+
+    const inFront = localDirection.z < 0;
+
+    this.projected.copy(this.group.position).project(camera);
+
+    const onScreen =
+      inFront &&
+      this.projected.z >= -1 &&
+      this.projected.z <= 1 &&
+      Math.abs(this.projected.x) <= 0.9 &&
+      Math.abs(this.projected.y) <= 0.85;
+
+    let screenX;
+    let screenY;
+
+    if (onScreen) {
+      screenX = this.projected.x;
+      screenY = this.projected.y;
+    } else {
+      // Work out which screen edge points toward the station.
+      let directionX = localDirection.x;
+      let directionY = localDirection.y;
+
+      // If it is almost directly behind us, use the bottom edge.
+      if (
+        Math.abs(directionX) < 0.001 &&
+        Math.abs(directionY) < 0.001
+      ) {
+        directionY = -1;
+      }
+
+      const scale = Math.min(
+        directionX === 0
+          ? Infinity
+          : 0.9 / Math.abs(directionX),
+
+        directionY === 0
+          ? Infinity
+          : 0.8 / Math.abs(directionY),
+      );
+
+      screenX = directionX * scale;
+      screenY = directionY * scale;
+    }
+
+    const x = (screenX * 0.5 + 0.5) * window.innerWidth;
+    const y = (-screenY * 0.5 + 0.5) * window.innerHeight;
+
+    const distanceText =
+      distance >= 149_597_870_700
+        ? `${(distance / 149_597_870_700).toFixed(2)} AU`
+        : distance >= 1_000
+          ? `${(distance / 1_000).toFixed(1)} KM`
+          : `${Math.round(distance)} M`;
+
+    this.label.hidden = false;
+    this.label.style.left =
+      `${Math.round(Math.max(8, Math.min(x, window.innerWidth - 220)))}px`;
+    this.label.style.top =
+      `${Math.round(Math.max(8, Math.min(y, window.innerHeight - 24)))}px`;
+
+    this.label.textContent =
+      `${this.name} / ${distanceText}${onScreen ? '' : ' / OFF-SCREEN'}`;
+  }
+
+  dispose() {
+    this.demo.engine.scene.remove(this.group);
+    this.label.remove();
+
+    for (const geometry of this.geometries) {
+      geometry.dispose();
+    }
+
+    for (const material of this.materials) {
+      material.dispose();
+    }
+  }
+}

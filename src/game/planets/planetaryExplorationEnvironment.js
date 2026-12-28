@@ -47,6 +47,7 @@ import {
 import { TrafficSimulation } from '../simulation/trafficSimulation.js';
 import { TrafficVisuals } from '../simulation/trafficVisuals.js';
 import { SuitInventory } from '../resources/suitInventory.js';
+import { StarterStationVisual } from '../stations/starterStationVisual.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -245,6 +246,11 @@ export class PlanetaryExplorationEnvironment {
     });
     this.activeSystemId = this.travel.navigation.currentSystemId;
     this.activeBodyId = this.terrain.selectedBody?.id ?? null;
+    this.starterStation = new StarterStationVisual(this, {
+      systemId: initialSystemId,
+      bodyId: this.terrain.selectedBody.id,
+      seed,
+    });
     if (!this.options.startAtSystemArrival) this.placeShipNearBody();
     this.engine.world.addComponent(
       flight.entity,
@@ -364,9 +370,10 @@ export class PlanetaryExplorationEnvironment {
         this.updateRockColliders(delta);
         this.traffic.update(delta);
       },
-      update: (delta) => {
+      update: (delta, _input, alpha) => {
         this.updateExploration();
         this.trafficVisuals.update(delta);
+        this.starterStation.update(alpha);
       },
     });
     this.surface = new PlanetaryShipSurface(this);
@@ -1583,6 +1590,7 @@ export class PlanetaryExplorationEnvironment {
       this.engine.world.removeSystem(this.physics);
       this.physics.dispose();
     }
+    this.starterStation?.dispose();
     this.trafficVisuals?.dispose();
     this.travel?.dispose();
   }
