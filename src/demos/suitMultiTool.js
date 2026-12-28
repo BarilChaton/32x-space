@@ -95,177 +95,241 @@ export class SuitMultiTool {
       return part;
     };
 
-    // Four body styles: compact, long, heavy, and wide.
-    const shapes = [
-      { width: 0.21, height: 0.14, length: 0.25 },
-      { width: 0.18, height: 0.12, length: 0.38 },
-      { width: 0.25, height: 0.18, length: 0.3 },
-      { width: 0.29, height: 0.11, length: 0.27 },
+    // Dimensions vary slightly within each recognizable profile.
+    const variation = range(0.92, 1.08);
+
+    const profiles = [
+      { width: 0.19, height: 0.13, length: 0.22 }, // Compact pistol
+      { width: 0.15, height: 0.11, length: 0.36 }, // Long drill
+      { width: 0.24, height: 0.18, length: 0.28 }, // Heavy extractor
+      { width: 0.29, height: 0.10, length: 0.24 }, // Wide scanner
     ];
 
-    const shape = shapes[style];
+    const profile = profiles[style];
 
-    const bodyWidth = shape.width * range(0.9, 1.1);
-    const bodyHeight = shape.height * range(0.9, 1.1);
-    const bodyLength = shape.length * range(0.9, 1.1);
+    const width = profile.width * variation;
+    const height = profile.height * variation;
+    const length = profile.length * variation;
 
-    // Every attachment overlaps the body or barrel slightly.
+    // Parts overlap slightly so they remain visibly connected.
     const overlap = 0.012;
 
-    addPart(
-      new THREE.BoxGeometry(bodyWidth, bodyHeight, bodyLength),
+    const box = (size, material, position) =>
+      addPart(
+        new THREE.BoxGeometry(...size),
+        material,
+        position,
+      );
+
+    // A low-sided cylinder whose length runs along the tool's Z axis.
+    const cylinder = (
+      radiusFront,
+      radiusBack,
+      cylinderLength,
+      material,
+      position,
+    ) => {
+      const part = addPart(
+        new THREE.CylinderGeometry(
+          radiusFront,
+          radiusBack,
+          cylinderLength,
+          6,
+        ),
+        material,
+        position,
+      );
+
+      part.rotation.x = Math.PI / 2;
+      return part;
+    };
+
+    // Main housing, shared by every profile.
+    box(
+      [width, height, length],
       bodyMaterial,
       [0, 0, 0],
     );
 
-    // Upper housing.
-    const topHeight = range(0.035, 0.075);
+    // Grip: its top overlaps the underside of the housing.
+    const gripHeight = style === 0 ? 0.21 : 0.18;
 
-    addPart(
-      new THREE.BoxGeometry(
-        bodyWidth * range(0.55, 0.8),
-        topHeight,
-        bodyLength * range(0.5, 0.8),
-      ),
-      darkMaterial,
-      [0, bodyHeight / 2 + topHeight / 2 - overlap, 0],
-    );
-
-    // Grip, attached underneath the rear portion of the body.
-    const gripHeight = range(0.16, 0.23);
-
-    const grip = addPart(
-      new THREE.BoxGeometry(
-        bodyWidth * range(0.25, 0.38),
-        gripHeight,
-        bodyLength * 0.25,
-      ),
+    const grip = box(
+      [width * 0.34, gripHeight, length * 0.28],
       darkMaterial,
       [
         0,
-        -bodyHeight / 2 - gripHeight / 2 + overlap,
-        bodyLength * 0.25,
+        -height / 2 - gripHeight / 2 + overlap,
+        length * 0.22,
       ],
     );
 
-    grip.rotation.x = -0.12;
+    grip.rotation.x = -0.1;
 
-    // Barrel, attached at the front of the body.
-    const barrelLength = range(0.16, 0.31);
-    const barrelWidth = bodyWidth * range(0.3, 0.5);
-    const barrelHeight = bodyHeight * range(0.4, 0.65);
+    // The barrel starts inside the front of the housing.
+    const barrelLength = [
+      0.14, // Compact pistol
+      0.30, // Long drill
+      0.18, // Heavy extractor
+      0.16, // Wide scanner
+    ][style] * variation;
 
     const barrelCentreZ =
-      -bodyLength / 2 - barrelLength / 2 + overlap;
-
-    addPart(
-      new THREE.BoxGeometry(
-        barrelWidth,
-        barrelHeight,
-        barrelLength,
-      ),
-      barrelMaterial,
-      [0, 0, barrelCentreZ],
-    );
+      -length / 2 - barrelLength / 2 + overlap;
 
     const barrelFrontZ = barrelCentreZ - barrelLength / 2;
 
-    // Muzzle overlaps the front of the barrel.
-    const muzzleLength = 0.045;
-    const muzzleCentreZ =
-      barrelFrontZ - muzzleLength / 2 + overlap;
-
-    addPart(
-      new THREE.BoxGeometry(
-        barrelWidth * 1.12,
-        barrelHeight * 1.12,
-        muzzleLength,
-      ),
-      darkMaterial,
-      [0, 0, muzzleCentreZ],
-    );
-
-    // A display on the side facing the centre of the screen.
-    addPart(
-      new THREE.BoxGeometry(
-        0.008,
-        bodyHeight * 0.28,
-        bodyLength * 0.3,
-      ),
-      displayMaterial,
-      [
-        -bodyWidth / 2 - 0.002,
-        bodyHeight * 0.12,
-        bodyLength * 0.08,
-      ],
-    );
-
-    // Different attachments make the silhouettes more distinct.
     if (style === 0) {
-      // Compact scanner block.
-      addPart(
-        new THREE.BoxGeometry(
-          bodyWidth * 0.55,
-          0.055,
-          bodyLength * 0.35,
-        ),
+      // COMPACT PISTOL
+      // Short round barrel, raised rear sight, and an underslung cell.
+
+      cylinder(
+        0.045,
+        0.05,
+        barrelLength,
         barrelMaterial,
-        [0, bodyHeight / 2 + 0.02, bodyLength * 0.2],
+        [0, 0, barrelCentreZ],
+      );
+
+      box(
+        [width * 0.55, 0.055, length * 0.45],
+        darkMaterial,
+        [0, height / 2 + 0.015, length * 0.12],
+      );
+
+      box(
+        [width * 0.7, 0.055, length * 0.38],
+        barrelMaterial,
+        [0, -height / 2 - 0.015, -length * 0.16],
       );
     } else if (style === 1) {
-      // Long side rails.
+      // LONG INDUSTRIAL DRILL
+      // A narrow body, extended hexagonal barrel, and bracing rails.
+
+      cylinder(
+        0.038,
+        0.055,
+        barrelLength,
+        barrelMaterial,
+        [0, 0, barrelCentreZ],
+      );
+
+      // Raised spine overlaps the top of the body.
+      box(
+        [width * 0.65, 0.055, length * 0.8],
+        darkMaterial,
+        [0, height / 2 + 0.015, 0],
+      );
+
+      // Rails extend from the body over the rear of the barrel.
       for (const side of [-1, 1]) {
-        addPart(
-          new THREE.BoxGeometry(
-            0.035,
-            bodyHeight * 0.45,
-            bodyLength * 0.75,
-          ),
+        box(
+          [0.035, 0.045, length * 0.75],
           darkMaterial,
           [
-            side * (bodyWidth / 2 + 0.01),
+            side * (width / 2 + 0.008),
             0,
-            -bodyLength * 0.05,
+            -length * 0.12,
           ],
         );
       }
     } else if (style === 2) {
-      // Heavy side housings.
+      // HEAVY EXTRACTOR
+      // Broad barrel and substantial side housings.
+
+      cylinder(
+        0.072,
+        0.075,
+        barrelLength,
+        barrelMaterial,
+        [0, 0, barrelCentreZ],
+      );
+
+      box(
+        [width * 0.65, 0.075, length * 0.65],
+        darkMaterial,
+        [0, height / 2 + 0.025, 0],
+      );
+
       for (const side of [-1, 1]) {
-        addPart(
-          new THREE.BoxGeometry(
-            0.065,
-            bodyHeight * 0.7,
-            bodyLength * 0.55,
-          ),
+        box(
+          [0.075, height * 0.75, length * 0.75],
           barrelMaterial,
           [
-            side * (bodyWidth / 2 + 0.025),
-            -bodyHeight * 0.05,
+            side * (width / 2 + 0.027),
+            0,
             0,
           ],
         );
       }
     } else {
-      // Wide sensor fins.
+      // WIDE SCANNER
+      // A flat body with broad sensor wings and a central emitter.
+
+      cylinder(
+        0.047,
+        0.055,
+        barrelLength,
+        barrelMaterial,
+        [0, 0, barrelCentreZ],
+      );
+
+      box(
+        [width * 0.6, 0.06, length * 0.55],
+        darkMaterial,
+        [0, height / 2 + 0.018, length * 0.05],
+      );
+
       for (const side of [-1, 1]) {
-        addPart(
-          new THREE.BoxGeometry(
-            0.075,
-            0.025,
-            bodyLength * 0.65,
-          ),
+        // Each wing overlaps the side of the main housing.
+        box(
+          [0.12, 0.035, length * 0.8],
+          barrelMaterial,
+          [
+            side * (width / 2 + 0.05),
+            0,
+            -length * 0.03,
+          ],
+        );
+
+        // Raised sensor pod overlaps its wing.
+        box(
+          [0.07, 0.05, length * 0.42],
           darkMaterial,
           [
-            side * (bodyWidth / 2 + 0.03),
-            bodyHeight * 0.2,
+            side * (width / 2 + 0.055),
+            0.035,
             0,
           ],
         );
       }
     }
 
-    // Beam starts at the front of the generated muzzle.
+    // Muzzle ring overlaps the barrel on every profile.
+    const muzzleLength = 0.045;
+    const muzzleCentreZ =
+      barrelFrontZ - muzzleLength / 2 + overlap;
+
+    cylinder(
+      0.045,
+      0.045,
+      muzzleLength,
+      darkMaterial,
+      [0, 0, muzzleCentreZ],
+    );
+
+    // Display overlaps the side of the main housing.
+    box(
+      [0.008, height * 0.28, length * 0.3],
+      displayMaterial,
+      [
+        -width / 2 - 0.002,
+        height * 0.12,
+        length * 0.08,
+      ],
+    );
+
+    // The beam begins at the front of the generated muzzle.
     this.muzzle = new THREE.Object3D();
     this.muzzle.position.set(
       0,
