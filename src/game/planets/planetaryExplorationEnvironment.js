@@ -53,6 +53,7 @@ import { StarterStationVisual } from '../stations/starterStationVisual.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
 import { StationStorage } from '../stations/stationStorage.js';
 import { StationMarket } from '../economy/stationMarket.js';
+import { MarketProduction } from '../economy/marketProduction.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -426,6 +427,10 @@ export class PlanetaryExplorationEnvironment {
 
   /** Keeps station production in the world, independent of loaded system environments. */
   initializeStarterStationProduction() {
+    this.marketProduction = new MarketProduction(
+      this.stationMarket,
+      this.starterStation.id,
+    );
     this.productionFacility = new ProductionFacility({
       id: `${this.starterStation.id}:refinery`,
       type: FACILITY_TYPES.REFINERY,
@@ -445,6 +450,8 @@ export class PlanetaryExplorationEnvironment {
         for (const facility of this.productionFacilities) {
           facility.fixedUpdate(delta);
         }
+
+        this.marketProduction.fixedUpdate(delta);
       },
     });
   }
@@ -979,6 +986,7 @@ export class PlanetaryExplorationEnvironment {
     gameState.shipCargo = this.shipCargo.serialize();
     gameState.stationStorage = this.stationStorage.serialize();
     gameState.stationMarket = this.stationMarket.serialize();
+    gameState.marketProduction = this.marketProduction.serialize();
     gameState.starterStationFacilities = {
       version: 1,
       facilities: this.productionFacilities.map((facility) => ({
@@ -1009,6 +1017,17 @@ export class PlanetaryExplorationEnvironment {
   restoreStationState(gameState) {
     const restoredMarket = new StationMarket();
     restoredMarket.restore(gameState.stationMarket ?? null);
+
+    const restoredMarketProduction = new MarketProduction(
+      restoredMarket,
+      this.starterStation.id,
+    );
+
+    restoredMarketProduction.restore(
+      gameState.stationMarket == null
+        ? null
+        : gameState.marketProduction ?? null,
+    );
 
     let jobs;
     const saved = gameState.starterStationFacilities;
@@ -1047,6 +1066,7 @@ export class PlanetaryExplorationEnvironment {
     });
     this.stationStorage.restore(gameState.stationStorage ?? null);
     this.stationMarket = restoredMarket;
+    this.marketProduction = restoredMarketProduction;
     const inventory = this.stationStorage.forStation(this.starterStation.id);
     this.productionFacilities.forEach((facility, index) => {
       facility.setInventory(inventory);
