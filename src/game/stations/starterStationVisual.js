@@ -713,6 +713,88 @@ export class StarterStationVisual {
         floorMarking,
       );
 
+      // Use a separate seed so corridor details do not change
+      // the station layout or hangar cargo.
+      const corridorRandom = new SeededRandom(
+        `${seed}:${this.id}:corridor-details-v1`,
+      );
+
+      // Add a visual-only detail that is cleaned up with the station.
+      const addCorridorDetail = (
+        size,
+        position,
+        material,
+      ) => {
+        const detail = addDetail(
+          size,
+          position,
+          material,
+        );
+
+        detail.name = 'corridor-detail';
+
+        return detail;
+      };
+
+      for (const side of [-1, 1]) {
+        // Overhead pipe along this side of the corridor.
+        addCorridorDetail(
+          [0.3, 0.3, 70],
+          [side * 5.85, padY + 7.5, 106],
+          dark,
+        );
+
+        // Three maintenance panels on each wall.
+        for (const z of [77, 105, 133]) {
+          const panelWidth =
+            corridorRandom.float(3, 5);
+
+          const panelHeight =
+            corridorRandom.float(2, 3.5);
+
+          const panelY = padY + 3.5;
+
+          const panelMaterial =
+            corridorRandom.float() < 0.5
+              ? dark
+              : wallPanel;
+
+          // The back of the panel meets the wall at |x| = 6.
+          // Its visible face sits inside the corridor.
+          addCorridorDetail(
+            [0.6, panelHeight, panelWidth],
+            [side * 5.7, panelY, z],
+            panelMaterial,
+          );
+
+          // Illuminated status strip on the panel.
+          addCorridorDetail(
+            [
+              0.1,
+              0.3,
+              Math.min(2.4, panelWidth - 0.8),
+            ],
+            [
+              side * 5.35,
+              panelY + 0.5,
+              z,
+            ],
+            lights,
+          );
+
+          // Small warning marker below the strip.
+          addCorridorDetail(
+            [0.1, 0.35, 0.4],
+            [
+              side * 5.35,
+              panelY - 0.55,
+              z - panelWidth * 0.35,
+            ],
+            floorMarking,
+          );
+        }
+      }
+
       // ── Prototype consoles ────────────────────────────
       // The bases are solid. Services will be added later.
 
