@@ -1,4 +1,5 @@
 import { getGood } from '../game/resources/goodsCatalogue.js';
+import { MARKET_GOODS } from '../game/economy/stationMarketPrices.js';
 import { getRecipe, RECIPES } from '../game/resources/productionRecipes.js';
 
 export function facilityRecipes(facility) {
@@ -53,6 +54,7 @@ export class StationStorageHud {
     `;
 
     const title = document.createElement('strong');
+    this.title = title;
 
     title.textContent = 'STATION STORAGE / DOCKED SHIP';
 
@@ -102,6 +104,7 @@ export class StationStorageHud {
     `;
 
     const hint = document.createElement('div');
+    this.hint = hint;
 
     hint.style.cssText = `
       color: #9ab5bd;
@@ -115,7 +118,9 @@ export class StationStorageHud {
       '[Q / D-PAD LEFT] NEXT FACILITY   ' +
       '[T / D-PAD RIGHT] NEXT RECIPE\n' +
       '[R / D-PAD UP] START   ' +
-      '[C / D-PAD DOWN] CANCEL';
+      '[C / D-PAD DOWN] CANCEL\n' +
+      '[V / SELECT] MARKET';
+    this.storageHint = hint.textContent;
     hint.style.whiteSpace = 'pre-wrap';
 
     this.root.append(title, columns, this.refinery, this.status, hint);
@@ -127,10 +132,70 @@ export class StationStorageHud {
     this.lastState = '';
   }
 
-  update(open, station, ship, status, facility, recipe) {
+  update(
+    open,
+    station,
+    ship,
+    status,
+    facility,
+    recipe,
+    marketView = null,
+  ) {
     this.root.hidden = !open;
 
     if (!open) return;
+
+    if (marketView) {
+      const {
+        market,
+        stationId,
+        goodId,
+        quantity,
+      } = marketView;
+
+      const marketStation = market.forStation(stationId);
+      const quote = market.quote(stationId, goodId);
+      const name = getGood(goodId)?.name ?? goodId;
+
+      const held = ship.slots.reduce(
+        (sum, slot) =>
+          sum + (slot?.resource === goodId ? slot.quantity : 0),
+        0,
+      );
+
+      this.title.textContent = 'STATION MARKET / DOCKED SHIP';
+
+      this.station.textContent =
+        `STATION CREDITS: ${marketStation.credits}\n` +
+        `STOCK: ${quote.stock} / TARGET ${quote.targetStock}\n` +
+        `STATION SELLS: ${quote.stationSellsFor} CREDITS / UNIT\n` +
+        `STATION BUYS: ${quote.stationBuysFor} CREDITS / UNIT`;
+
+      this.ship.textContent =
+        `PLAYER CREDITS: ${market.playerCredits}\n` +
+        `SHIP HOLDS: ${held}\n` +
+        `TRADE QUANTITY: ${quantity}`;
+
+      this.refinery.textContent =
+        `SELECTED: ${name.toUpperCase()}\n` +
+        `${Object.keys(MARKET_GOODS).indexOf(goodId) + 1} / ` +
+        `${Object.keys(MARKET_GOODS).length}\n` +
+        'PRICES CHANGE WITH STOCK; BATCH TOTAL MAY DIFFER.';
+
+      this.status.textContent = status;
+
+      this.hint.textContent =
+        '[B / LB] SELL   [N / RB] BUY   [I / Y] CLOSE\n' +
+        '[Q / LEFT] PREVIOUS GOOD   [T / RIGHT] NEXT GOOD\n' +
+        '[R / UP] MORE   [C / DOWN] LESS   [V / SELECT] STORAGE';
+
+      // Force the storage columns to refresh when returning.
+      this.lastState = '';
+      return;
+    }
+
+    this.title.textContent = 'STATION STORAGE / DOCKED SHIP';
+    this.hint.textContent = this.storageHint;
 
     const state = JSON.stringify([station.slots, ship.slots]);
 
@@ -197,7 +262,7 @@ export class StationStorageHud {
       `${quantities(recipe.inputs)} -> ${quantities(recipe.outputs)}\n` +
       (running && activeRecipe.id !== recipe.id
         ? `ACTIVE JOB: ${activeRecipe.name.toUpperCase()}\n` +
-          `${quantities(activeRecipe.inputs)} -> ${quantities(activeRecipe.outputs)}\n`
+        `${quantities(activeRecipe.inputs)} -> ${quantities(activeRecipe.outputs)}\n`
         : '') +
       `STATE: ${productionState}   REMAINING: ${remaining}` +
       (productionState === 'BLOCKED'

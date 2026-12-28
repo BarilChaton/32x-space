@@ -27,6 +27,7 @@ import { isSurfaceReplacementSafe } from './planetarySurfaceSession.js';
 import { SuitToolHud } from './suitToolHud.js';
 import { SuitMultiTool } from './suitMultiTool.js';
 import { getGood } from '../game/resources/goodsCatalogue.js';
+import { MARKET_GOODS } from '../game/economy/stationMarketPrices.js';
 import {
   facilityName,
   facilityRecipes,
@@ -67,6 +68,10 @@ export const PLANETARY_WALK_BINDINGS = {
     { type: 'key', code: 'KeyQ' },
     { type: 'button', index: 14 },
   ],
+  toggleMarket: [
+    { type: 'key', code: 'KeyV' },
+    { type: 'button', index: 8 },
+  ],
   nextRecipe: [
     { type: 'key', code: 'KeyT' },
     { type: 'button', index: 15 },
@@ -99,6 +104,9 @@ export class PlanetaryShipSurface {
     this.stationBoardingDelay = 0;
     this.stationStorageOpen = false;
     this.stationStorageMessage = '';
+    this.marketOpen = false;
+    this.marketGoodIndex = 0;
+    this.marketQuantityIndex = 0;
     this.stationFacilityIndex = 0;
     this.stationRecipeIndex = 0;
 
@@ -218,6 +226,14 @@ export class PlanetaryShipSurface {
           facilityRecipes(
             this.demo.productionFacilities[this.stationFacilityIndex],
           )[this.stationRecipeIndex],
+          this.marketOpen
+            ? {
+              market: this.demo.stationMarket,
+              stationId: this.demo.starterStation.id,
+              goodId: Object.keys(MARKET_GOODS)[this.marketGoodIndex],
+              quantity: [1, 10, 25][this.marketQuantityIndex],
+            }
+            : null,
         );
 
         this.suitToolHud.update({
@@ -393,7 +409,67 @@ export class PlanetaryShipSurface {
     if (this.stationStorageOpen) {
       if (!input || !available || input.getAction('inventory').pressed) {
         this.stationStorageOpen = false;
+        this.marketOpen = false;
         this.stationStorageMessage = '';
+        return true;
+      }
+
+      if (input.getAction('toggleMarket').pressed) {
+        this.marketOpen = !this.marketOpen;
+        this.stationStorageMessage = '';
+        return true;
+      }
+
+      if (this.marketOpen) {
+        const goodIds = Object.keys(MARKET_GOODS);
+        const quantities = [1, 10, 25];
+
+        if (input.getAction('nextFacility').pressed) {
+          this.marketGoodIndex =
+            (this.marketGoodIndex + goodIds.length - 1) %
+            goodIds.length;
+
+          this.stationStorageMessage = '';
+        } else if (input.getAction('nextRecipe').pressed) {
+          this.marketGoodIndex =
+            (this.marketGoodIndex + 1) % goodIds.length;
+
+          this.stationStorageMessage = '';
+        } else if (input.getAction('startRefinery').pressed) {
+          this.marketQuantityIndex =
+            (this.marketQuantityIndex + 1) % quantities.length;
+
+          this.stationStorageMessage = '';
+        } else if (input.getAction('cancelRefinery').pressed) {
+          this.marketQuantityIndex =
+            (this.marketQuantityIndex + quantities.length - 1) %
+            quantities.length;
+
+          this.stationStorageMessage = '';
+        } else if (
+          input.getAction('transferToShip').pressed ||
+          input.getAction('transferToSuit').pressed
+        ) {
+          const direction = input.getAction('transferToShip').pressed
+            ? 'sell'
+            : 'buy';
+
+          const result = this.demo.stationMarket.trade(
+            this.demo.starterStation.id,
+            this.demo.shipCargo,
+            goodIds[this.marketGoodIndex],
+            quantities[this.marketQuantityIndex],
+            direction,
+          );
+
+          this.stationStorageMessage = result.success
+            ? `${direction === 'buy' ? 'BOUGHT' : 'SOLD'} ` +
+            `${result.quantity} FOR ${result.total} CREDITS`
+            : `TRADE FAILED: ${result.reason
+              .replaceAll('-', ' ')
+              .toUpperCase()}`;
+        }
+
         return true;
       }
 
@@ -961,7 +1037,7 @@ export class PlanetaryShipSurface {
     } else {
       this.hud.textContent =
         this.shipState() === SpaceshipStateComponent.LANDED ||
-        this.demo.stationDocking?.mode === 'docked'
+          this.demo.stationDocking?.mode === 'docked'
           ? this.pending
             ? 'PREPARING SAFE EXIT...'
             : '[E / WEST] EXIT SHIP'

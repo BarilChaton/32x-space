@@ -52,6 +52,7 @@ import { FACILITY_TYPES } from '../resources/productionRecipes.js';
 import { StarterStationVisual } from '../stations/starterStationVisual.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
 import { StationStorage } from '../stations/stationStorage.js';
+import { StationMarket } from '../economy/stationMarket.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -72,6 +73,7 @@ export class PlanetaryExplorationEnvironment {
     this.options = options;
     this.suitInventory = new SuitInventory();
     this.stationStorage = new StationStorage();
+    this.stationMarket = new StationMarket();
     this.shipCargo = new SuitInventory({
       slots: 32,
       stackSize: 25,
@@ -976,6 +978,7 @@ export class PlanetaryExplorationEnvironment {
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();
     gameState.stationStorage = this.stationStorage.serialize();
+    gameState.stationMarket = this.stationMarket.serialize();
     gameState.starterStationFacilities = {
       version: 1,
       facilities: this.productionFacilities.map((facility) => ({
@@ -1004,6 +1007,9 @@ export class PlanetaryExplorationEnvironment {
 
   /** Restores station inventory before reconnecting its production jobs. */
   restoreStationState(gameState) {
+    const restoredMarket = new StationMarket();
+    restoredMarket.restore(gameState.stationMarket ?? null);
+
     let jobs;
     const saved = gameState.starterStationFacilities;
     if (saved == null) {
@@ -1040,6 +1046,7 @@ export class PlanetaryExplorationEnvironment {
       }).restoreJob(jobs[index]);
     });
     this.stationStorage.restore(gameState.stationStorage ?? null);
+    this.stationMarket = restoredMarket;
     const inventory = this.stationStorage.forStation(this.starterStation.id);
     this.productionFacilities.forEach((facility, index) => {
       facility.setInventory(inventory);
