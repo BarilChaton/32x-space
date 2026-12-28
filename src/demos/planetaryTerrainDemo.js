@@ -2434,6 +2434,18 @@ export class PlanetaryTerrainDemo {
     const scale = new THREE.Vector3();
     const localUp = new THREE.Vector3(0, 1, 0);
 
+    // Every region on the same body gets the same abundance values.
+    const abundanceRandom = new SeededRandom(
+      deriveSeed(
+        this.descriptor.seed,
+        'surface-mineral-abundance',
+        this.selectedBody.id,
+      ),
+    );
+
+    const copperChance = abundanceRandom.float(0.08, 0.2);
+    const siliconChance = abundanceRandom.float(0.08, 0.2);
+
     for (let index = 0; index < rockCount; index += 1) {
       const u = minimumU + random.float() * cellWidth;
       const v = minimumV + random.float() * cellWidth;
@@ -2461,8 +2473,30 @@ export class PlanetaryTerrainDemo {
       let sizeMultiplier;
 
       if (roll < 0.65) {
-        resource = 'stone';
-        colour = 0x88847b;
+        // Use a separate random sequence so existing rock positions,
+        // shapes, and estimated yields do not change.
+        const mineralRandom = new SeededRandom(
+          deriveSeed(
+            this.descriptor.seed,
+            'surface-extra-mineral',
+            `${face}/${level}/${x}/${y}/${index}`,
+          ),
+        );
+
+        const mineralRoll = mineralRandom.float();
+
+        if (mineralRoll < copperChance) {
+          resource = 'copper_ore';
+          colour = 0xc28b46;
+        } else if (mineralRoll < copperChance + siliconChance) {
+          resource = 'silicon';
+          colour = 0x686ca8;
+        } else {
+          resource = 'stone';
+          colour = 0x88847b;
+        }
+
+        // Match the old stone size to preserve placement.
         sizeMultiplier = 1;
       } else if (roll < 0.92) {
         resource = 'iron';

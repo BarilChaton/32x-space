@@ -26,6 +26,7 @@ import {
 import { isSurfaceReplacementSafe } from './planetarySurfaceSession.js';
 import { SuitToolHud } from './suitToolHud.js';
 import { SuitMultiTool } from './suitMultiTool.js';
+import { getGood } from '../game/resources/goodsCatalogue.js';
 
 const CONTEXT = 'demo.planetary-walk';
 
@@ -674,7 +675,7 @@ export class PlanetaryShipSurface {
       this.hud.textContent = `SHIP ${Math.round(relative.length())} M / ${bearing}${this.prompt ? '  [E / WEST] ENTER SHIP' : ''}`;
       if (this.rockInspection) {
         this.hud.textContent +=
-          ` / ROCK: ${this.rockInspection.resource.toUpperCase()}` +
+          ` / ROCK: ${getGood(this.rockInspection.resource).name.toUpperCase()}` +
           ` / EST. ${this.rockInspection.estimatedUnits} UNITS` +
           ' / HOLD LMB OR RT TO MINE';
       }

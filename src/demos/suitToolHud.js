@@ -235,6 +235,14 @@ export class SuitToolHud {
         border-color: #4ca99d;
       }
 
+      .suit-tool-ui__slot--copper_ore {
+        border-color: #c28b46;
+      }
+
+      .suit-tool-ui__slot--silicon {
+        border-color: #686ca8;
+      }
+
       .suit-tool-ui__hint {
         margin-top: 14px;
         color: #9ab5bd;
