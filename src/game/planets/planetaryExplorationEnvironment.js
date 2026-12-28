@@ -280,7 +280,25 @@ export class PlanetaryExplorationEnvironment {
     };
     this.initialFrameCapture = true;
     this.flightPreparation = this.engine.world.addSystem({
-      fixedUpdate: () => this.dynamics.prepareFlight(),
+      fixedUpdate: () => {
+        this.dynamics.prepareFlight();
+
+        // The station contains relatively thin beams. Use smaller
+        // movement samples while its proximity assist is active.
+        if (this.stationAssistActive) {
+          const collision = this.engine.world.getComponent(
+            flight.entity,
+            VehicleCollisionComponent,
+          );
+
+          if (collision) {
+            collision.maxSweepStep = Math.min(
+              collision.maxSweepStep,
+              2,
+            );
+          }
+        }
+      },
     });
     this.landing = this.engine.world.addSystem(
       new PlanetaryLandingSystem({

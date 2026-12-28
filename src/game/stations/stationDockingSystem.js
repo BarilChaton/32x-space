@@ -151,10 +151,17 @@ export class StationDockingSystem {
         ),
       );
 
-    // First align above the gate, then descend vertically through it.
-    const entry = dock
+    // Align 80 metres above the gate before descending through it.
+    // Keep this independent of the ship's height above the pad.
+    const entry = station.dockingOffset
       .clone()
-      .add(new THREE.Vector3(0, 115, 0));
+      .add(
+        new THREE.Vector3(
+          0,
+          station.dockingGateHeight + 80,
+          0,
+        ),
+      );
 
     const entryPoint = centre.clone().add(entry);
 
@@ -169,14 +176,38 @@ export class StationDockingSystem {
 
     // After undocking or cancelling, leave the area before capture can
     // engage again.
-    if (this.mustClear && distance > 80) {
+    if (this.mustClear && distance > 150) {
       this.mustClear = false;
     }
 
     if (!this.busy) {
+      // Check the station's generated solid parts directly. A physics
+      // collider may be absent if the ship is already inside that part.
+      const shipInStationSpace = transform.position
+        .clone()
+        .sub(centre);
+
+      const overlapsStation = station.solidParts.some((part) => {
+        const relative = shipInStationSpace
+          .clone()
+          .sub(part.position);
+
+        // A bounding sphere gives conservative clearance for any ship
+        // orientation during the capture and alignment stages.
+        return (
+          Math.abs(relative.x) <= part.halfExtents.x + radius &&
+          Math.abs(relative.y) <= part.halfExtents.y + radius &&
+          Math.abs(relative.z) <= part.halfExtents.z + radius
+        );
+      });
+
+      if (overlapsStation) {
+        return;
+      }
+
       if (
         this.mustClear ||
-        distance > 55 ||
+        distance > 120 ||
         radius >= 55 ||
         transform.position.y < gateY + radius + 5 ||
         flight.motionLocked ||
@@ -199,7 +230,7 @@ export class StationDockingSystem {
         .sub(stationVelocity);
 
       // Approach slowly relative to the station.
-      if (relativeVelocity.length() > 12) {
+      if (relativeVelocity.length() > 40) {
         return;
       }
 
