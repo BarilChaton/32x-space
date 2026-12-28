@@ -805,34 +805,40 @@ export class StarterStationVisual {
       // These are solid decorative objects. Sitting can be
       // implemented later.
 
-      for (const x of [-19, 19]) {
-        for (const z of [170, 210]) {
-          const material =
-            concourseRandom.float() < 0.5
-              ? dark
-              : wallPanel;
+      // Seat surface: the top is approximately 51 cm above the floor.
+      addBox(
+        [4, 0.12, 0.6],
+        [x, padY + 0.45, z],
+        material,
+      );
 
-          // Seat: 4 m long, 45 cm high and 60 cm deep.
+      // Four legs support the seat.
+      for (const legX of [-1.8, 1.8]) {
+        for (const legZ of [-0.2, 0.2]) {
           addBox(
-            [4, 0.45, 0.6],
-            [x, padY + 0.225, z],
-            material,
-          );
-
-          // Backrest: brings the total height to 1 metre.
-          addBox(
-            [4, 0.55, 0.12],
-            [x, padY + 0.725, z + 0.24],
+            [0.12, 0.39, 0.12],
+            [
+              x + legX,
+              padY + 0.195,
+              z + legZ,
+            ],
             material,
           );
         }
       }
 
+      // Backrest starts at the top of the seat.
+      addBox(
+        [4, 0.55, 0.12],
+        [x, padY + 0.785, z + 0.24],
+        material,
+      );
+
       // ── Storage units ─────────────────────────────────
       // Place them near the far corners, away from the walkway.
 
       for (const x of [-28, 28]) {
-        const height = concourseRandom.float(4, 7);
+        const height = concourseRandom.float(1.8, 2.4);
 
         const materialIndex = Math.floor(
           concourseRandom.float() * cargoColours.length,
@@ -841,15 +847,15 @@ export class StarterStationVisual {
         const material = cargoColours[materialIndex];
 
         addBox(
-          [6, height, 6],
+          [1.8, height, 0.75],
           [x, padY + height / 2, 219],
           material,
         );
 
         // Illuminated label on the front.
         addDetail(
-          [4, 0.3, 0.1],
-          [x, padY + height * 0.7, 215.95],
+          [1.4, 0.12, 0.1],
+          [x, padY + height * 0.7, 218.575],
           lights,
         );
       }
@@ -861,21 +867,21 @@ export class StarterStationVisual {
       for (const x of [-12, 12]) {
         // Board backing against the far wall.
         addDetail(
-          [10, 4, 0.3],
-          [x, padY + 8, 229.85],
+          [3, 1.2, 0.3],
+          [x, padY + 2, 229.85],
           wallPanel,
         );
 
         // Display strips.
         addDetail(
-          [7, 0.4, 0.1],
-          [x, padY + 8.8, 229.65],
+          [2, 0.12, 0.1],
+          [x, padY + 2.25, 229.65],
           lights,
         );
 
         addDetail(
-          [4, 0.3, 0.1],
-          [x - 1.5, padY + 7.4, 229.65],
+          [1.2, 0.1, 0.1],
+          [x - 0.4, padY + 1.7, 229.65],
           floorMarking,
         );
       }
@@ -884,15 +890,17 @@ export class StarterStationVisual {
       // The bases are solid. Services will be added later.
 
       for (const x of [-27, 27]) {
+        // Console body: approximately waist height.
         addBox(
-          [8, 3, 6],
-          [x, padY + 1.5, 190],
+          [2, 1.05, 0.8],
+          [x, padY + 0.525, 190],
           dark,
         );
 
+        // Illuminated top.
         addDetail(
-          [6, 0.1, 4],
-          [x, padY + 3.06, 190],
+          [1.6, 0.1, 0.5],
+          [x, padY + 1.11, 190],
           lights,
         );
       }
