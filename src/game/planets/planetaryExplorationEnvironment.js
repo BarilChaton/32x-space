@@ -247,10 +247,14 @@ export class PlanetaryExplorationEnvironment {
     });
     this.activeSystemId = this.travel.navigation.currentSystemId;
     this.activeBodyId = this.terrain.selectedBody?.id ?? null;
+    this.stationLayoutVersion =
+      this.options.stationLayoutVersion ?? 2;
+
     this.starterStation = new StarterStationVisual(this, {
       systemId: initialSystemId,
       bodyId: this.terrain.selectedBody.id,
       seed,
+      layoutVersion: this.stationLayoutVersion,
     });
     if (!this.options.startAtSystemArrival) this.placeShipNearBody();
     this.engine.world.addComponent(
@@ -939,6 +943,7 @@ export class PlanetaryExplorationEnvironment {
         design: { ...this.travel.flight.shipDesign },
       },
     });
+    gameState.stationLayoutVersion = this.stationLayoutVersion;
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();
     gameState.playerMultiTool = {

@@ -14,7 +14,15 @@ import {
  * starting system near the initially selected planet or moon.
  */
 export class StarterStationVisual {
-  constructor(demo, { systemId, bodyId, seed }) {
+  constructor(
+    demo,
+    {
+      systemId,
+      bodyId,
+      seed,
+      layoutVersion = 2,
+    },
+  ) {
     this.demo = demo;
     this.systemId = systemId;
     this.bodyId = bodyId;
@@ -166,6 +174,7 @@ export class StarterStationVisual {
       seed,
       stationId: this.id,
       primaryPadY: padY,
+      version: layoutVersion,
     });
 
     this.portReservations =

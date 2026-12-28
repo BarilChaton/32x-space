@@ -7,7 +7,7 @@ import {
  *
  * Positions and dimensions are in metres.
  */
-export function generateStationLayout({
+function generateStationLayoutV1({
   seed,
   stationId,
   primaryPadY,
@@ -145,6 +145,236 @@ export function generateStationLayout({
 
   return {
     version: 1,
+    stationId,
+    districts,
+    ports,
+  };
+}
+
+/**
+ * Generate a deterministic station layout.
+ *
+ * Version 1 preserves the original four-way station.
+ * Version 2 creates a connected branching layout.
+ */
+export function generateStationLayout({
+  seed,
+  stationId,
+  primaryPadY,
+  version = 2,
+}) {
+  if (version === 1) {
+    return generateStationLayoutV1({
+      seed,
+      stationId,
+      primaryPadY,
+    });
+  }
+
+  if (version !== 2) {
+    throw new RangeError(
+      'Unsupported station layout version.',
+    );
+  }
+
+  if (
+    typeof stationId !== 'string' ||
+    !stationId ||
+    !Number.isFinite(primaryPadY)
+  ) {
+    throw new TypeError(
+      'Station layout requires an ID and a finite pad height.',
+    );
+  }
+
+  const random = new SeededRandom(
+    `${seed}:${stationId}:layout-v2`,
+  );
+
+  // Districts occupy cells on a grid. The spacing leaves room
+  // between them while their bridges connect adjacent cells.
+  const spacing = 350;
+
+  const directions = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  const nodes = [
+    {
+      gx: 0,
+      gz: 0,
+      id: `${stationId}/core`,
+    },
+  ];
+
+  const occupied = new Set([
+    '0,0',
+  ]);
+
+  const districts = [];
+
+  const ports = [
+    {
+      id: `${stationId}/port/primary`,
+
+      type: 'small',
+      operational: true,
+
+      position: [
+        0,
+        primaryPadY,
+        0,
+      ],
+
+      maxSize: [
+        56,
+        35,
+        56,
+      ],
+    },
+  ];
+
+  // Between four and eight districts.
+  const count =
+    4 + Math.floor(random.float() * 5);
+
+  for (
+    let index = 0;
+    index < count;
+    index += 1
+  ) {
+    const candidates = [];
+
+    // A district can branch from the core or from any
+    // previously generated district.
+    for (const parent of nodes) {
+      for (const [dx, dz] of directions) {
+        const gx = parent.gx + dx;
+        const gz = parent.gz + dz;
+
+        if (
+          Math.abs(gx) > 2 ||
+          Math.abs(gz) > 2 ||
+          occupied.has(`${gx},${gz}`)
+        ) {
+          continue;
+        }
+
+        candidates.push({
+          parent,
+          gx,
+          gz,
+          dx,
+          dz,
+        });
+      }
+    }
+
+    if (!candidates.length) {
+      break;
+    }
+
+    const candidateIndex = Math.floor(
+      random.float() * candidates.length,
+    );
+
+    const {
+      parent,
+      gx,
+      gz,
+      dx,
+    } = candidates[candidateIndex];
+
+    occupied.add(`${gx},${gz}`);
+
+    const x = gx * spacing;
+    const z = gz * spacing;
+
+    const parentX = parent.gx * spacing;
+    const parentZ = parent.gz * spacing;
+
+    const width = Math.round(
+      random.float(130, 211),
+    );
+
+    const height = Math.round(
+      random.float(65, 151),
+    );
+
+    const length = Math.round(
+      random.float(130, 211),
+    );
+
+    const id =
+      `${stationId}/district/${index}`;
+
+    const type =
+      index % 2 === 0
+        ? 'small'
+        : 'corvette';
+
+    districts.push({
+      id,
+
+      // Kept in the blueprint for future interior connectivity.
+      parentId: parent.id,
+
+      position: [
+        x,
+        0,
+        z,
+      ],
+
+      size: [
+        width,
+        height,
+        length,
+      ],
+
+      bridgePosition: [
+        (x + parentX) / 2,
+        -15,
+        (z + parentZ) / 2,
+      ],
+
+      bridgeSize:
+        dx !== 0
+          ? [spacing, 24, 24]
+          : [24, 24, spacing],
+    });
+
+    nodes.push({
+      gx,
+      gz,
+      id,
+    });
+
+    ports.push({
+      id: `${stationId}/port/${index}`,
+
+      type,
+
+      // These ports still need actual docking approaches.
+      operational: false,
+
+      position: [
+        x,
+        height / 2 + 5,
+        z,
+      ],
+
+      maxSize:
+        type === 'small'
+          ? [56, 35, 56]
+          : [120, 80, 160],
+    });
+  }
+
+  return {
+    version: 2,
     stationId,
     districts,
     ports,
