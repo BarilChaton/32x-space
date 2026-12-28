@@ -1056,14 +1056,43 @@ export class PlanetaryExplorationEnvironment {
       const localShipPosition = new THREE.Vector3(
         ...saved.position.planetLocal,
       );
-      if (localShipPosition.length() <= body.descriptor.radiusMetres * 8) {
+      const collision = world.getComponent(
+        ship,
+        VehicleCollisionComponent,
+      );
+
+      const distanceFromCentre = localShipPosition.length();
+
+      const direction = localShipPosition
+        .clone()
+        .normalize();
+
+      const terrainHeight = this.terrain.heightSampler(
+        direction.toArray(),
+      );
+
+      const localClearance =
+        distanceFromCentre -
+        body.descriptor.radiusMetres -
+        terrainHeight;
+
+      const safelyAboveTerrain =
+        collision &&
+        Number.isFinite(terrainHeight) &&
+        Number.isFinite(localClearance) &&
+        localClearance >
+        collision.halfExtents.length() + 20_000;
+
+      if (
+        localShipPosition.length() <= body.descriptor.radiusMetres * 8 &&
+        !safelyAboveTerrain
+      ) {
         this.restoringSurface = true;
         try {
           await this.waitForRestoredSurface();
         } finally {
           this.restoringSurface = false;
         }
-        const collision = world.getComponent(ship, VehicleCollisionComponent);
         if (
           !this.physics.boxClear(
             ship,
@@ -1097,6 +1126,49 @@ export class PlanetaryExplorationEnvironment {
   }
 
   async waitForRestoredSurface() {
+    try {
+      const body = this.getDynamicsBody();
+      const world = this.engine.world;
+
+      const ship = world.getComponent(
+        this.travel.flight.entity,
+        TransformComponent,
+      );
+
+      const player = world.getComponent(
+        this.travel.flight.player,
+        TransformComponent,
+      );
+
+      const onFoot = this.surface.onFoot;
+      const observer = onFoot ? player : ship;
+
+      const distanceFromCentre =
+        body && observer
+          ? observer.position.distanceTo(body.position)
+          : null;
+
+      console.log('Terrain restore diagnostic', {
+        onFoot,
+        shipState: world.getComponent(
+          this.travel.flight.entity,
+          SpaceshipStateComponent,
+        )?.state,
+        bodyId: body?.id ?? null,
+        radiusMetres: body?.descriptor?.radiusMetres ?? null,
+        distanceFromCentre,
+        altitudeAboveRadius:
+          body && distanceFromCentre !== null
+            ? distanceFromCentre - body.descriptor.radiusMetres
+            : null,
+        reliefBound: body
+          ? terrainReliefBound(body.descriptor)
+          : null,
+      });
+    } catch (error) {
+      console.error('Unable to collect restore diagnostic:', error);
+    }
+
     const deadline = performance.now() + 90_000;
     for (; ;) {
       if (this.disposed) throw new Error('Surface loading was cancelled.');
