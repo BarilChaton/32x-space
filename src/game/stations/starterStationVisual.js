@@ -801,38 +801,78 @@ export class StarterStationVisual {
         `${seed}:${this.id}:concourse-details-v1`,
       );
 
-      // ── Benches ───────────────────────────────────────
-      // These are solid decorative objects. Sitting can be
-      // implemented later.
-
-      // Seat surface: the top is approximately 51 cm above the floor.
-      addBox(
-        [4, 0.12, 0.6],
-        [x, padY + 0.45, z],
-        material,
+      // Select a furniture palette independently from the layout
+      // and cargo random streams.
+      const paletteRandom = new SeededRandom(
+        `${seed}:${this.id}:concourse-palette-v1`,
       );
 
-      // Four legs support the seat.
-      for (const legX of [-1.8, 1.8]) {
-        for (const legZ of [-0.2, 0.2]) {
+      const palettes = [
+        [0xc9c4ae, 0xa48d79, 0xd9b876],
+        [0xa8c9cd, 0x8ba2aa, 0xe1ad75],
+        [0xd1b393, 0xaab8a3, 0xe7c56e],
+        [0xabb7d1, 0xa5b2b5, 0xd8a98b],
+      ];
+
+      const selectedPalette = palettes[
+        Math.floor(
+          paletteRandom.float() * palettes.length,
+        )
+      ];
+
+      const concourseFurniture = selectedPalette.map(
+        (color) => new THREE.MeshBasicMaterial({ color }),
+      );
+
+      const concourseFoliage = new THREE.MeshBasicMaterial({
+        color: 0x659d74,
+      });
+
+      // Ensure the materials are disposed with the station.
+      this.materials.push(
+        ...concourseFurniture,
+        concourseFoliage,
+      );
+
+      // ── Benches ───────────────────────────────────────
+      for (const x of [-19, 19]) {
+        for (const z of [170, 210]) {
+          const material =
+            concourseRandom.float() < 0.5
+              ? concourseFurniture[0]
+              : concourseFurniture[1];
+
+          // Seat surface: the top is approximately
+          // 51 cm above the floor.
           addBox(
-            [0.12, 0.39, 0.12],
-            [
-              x + legX,
-              padY + 0.195,
-              z + legZ,
-            ],
+            [4, 0.12, 0.6],
+            [x, padY + 0.45, z],
+            material,
+          );
+
+          // Four legs support the seat.
+          for (const legX of [-1.8, 1.8]) {
+            for (const legZ of [-0.2, 0.2]) {
+              addBox(
+                [0.12, 0.39, 0.12],
+                [
+                  x + legX,
+                  padY + 0.195,
+                  z + legZ,
+                ],
+                material,
+              );
+            }
+          }
+
+          // Backrest starts at the top of the seat.
+          addBox(
+            [4, 0.55, 0.12],
+            [x, padY + 0.785, z + 0.24],
             material,
           );
         }
       }
-
-      // Backrest starts at the top of the seat.
-      addBox(
-        [4, 0.55, 0.12],
-        [x, padY + 0.785, z + 0.24],
-        material,
-      );
 
       // ── Storage units ─────────────────────────────────
       // Place them near the far corners, away from the walkway.
@@ -841,10 +881,10 @@ export class StarterStationVisual {
         const height = concourseRandom.float(1.8, 2.4);
 
         const materialIndex = Math.floor(
-          concourseRandom.float() * cargoColours.length,
+          concourseRandom.float() * concourseFurniture.length,
         );
 
-        const material = cargoColours[materialIndex];
+        const material = concourseFurniture[materialIndex];
 
         addBox(
           [1.8, height, 0.75],
@@ -886,6 +926,69 @@ export class StarterStationVisual {
         );
       }
 
+      // ── Tables ────────────────────────────────────────
+      // These are solid decorative objects.
+
+      for (const x of [-13, 13]) {
+        for (const z of [180, 200]) {
+          // Tabletop.
+          addBox(
+            [2.4, 0.12, 1.3],
+            [x, padY + 0.78, z],
+            concourseFurniture[0],
+          );
+
+          // Four legs.
+          for (const legX of [-1, 1]) {
+            for (const legZ of [-0.45, 0.45]) {
+              addBox(
+                [0.1, 0.72, 0.1],
+                [
+                  x + legX,
+                  padY + 0.36,
+                  z + legZ,
+                ],
+                concourseFurniture[1],
+              );
+            }
+          }
+        }
+      }
+
+      // ── Planters and information kiosks ───────────────
+
+      for (const x of [-28, 28]) {
+        for (const z of [170, 210]) {
+          // Solid planter.
+          addBox(
+            [0.8, 0.65, 0.8],
+            [x, padY + 0.325, z],
+            concourseFurniture[2],
+          );
+
+          // Decorative foliage. This is not a resource node.
+          addDetail(
+            [0.6, 1.2, 0.6],
+            [x, padY + 1.25, z],
+            concourseFoliage,
+          );
+        }
+
+        // Freestanding information kiosk.
+        addBox(
+          [0.9, 1.6, 0.6],
+          [x, padY + 0.8, 180],
+          concourseFurniture[1],
+        );
+
+        // Visual screen; interaction will be added later.
+        addDetail(
+          [0.7, 0.45, 0.08],
+          [x, padY + 1.2, 179.66],
+          lights,
+        );
+      }
+
       // ── Prototype consoles ────────────────────────────
       // The bases are solid. Services will be added later.
 
@@ -894,7 +997,7 @@ export class StarterStationVisual {
         addBox(
           [2, 1.05, 0.8],
           [x, padY + 0.525, 190],
-          dark,
+          concourseFurniture[1],
         );
 
         // Illuminated top.
