@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { SeededRandom } from '../../engine/procedural/index.js';
+import { TransformComponent } from '../../engine/ecs/components.js';
+import { VehicleCollisionComponent } from '../../engine/controllers/flightSystem.js';
 
 /**
  * First procedural station exterior.
@@ -44,6 +46,10 @@ export class StarterStationVisual {
 
     this.geometries = [];
 
+    // Local boxes used to build physics colliders near the player.
+    this.solidParts = [];
+    this.colliderEntities = new Map();
+
     const addBox = (size, position, material = hull) => {
       const geometry = new THREE.BoxGeometry(...size);
       this.geometries.push(geometry);
@@ -51,6 +57,14 @@ export class StarterStationVisual {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(...position);
       this.group.add(mesh);
+
+      // Light panels are visual details, not solid modules.
+      if (material !== lights) {
+        this.solidParts.push({
+          position: new THREE.Vector3(...position),
+          halfExtents: new THREE.Vector3(...size).multiplyScalar(0.5),
+        });
+      }
 
       return mesh;
     };
@@ -129,6 +143,19 @@ export class StarterStationVisual {
       );
     }
 
+    // A visible guide above the core. This is not a functional dock yet.
+    this.dockingOffset = new THREE.Vector3(
+      0,
+      coreHeight / 2 + 60,
+      0,
+    );
+
+    addBox(
+      [18, 3, 18],
+      this.dockingOffset.toArray(),
+      lights,
+    );
+
     this.demo.engine.scene.add(this.group);
 
     // A simple on-screen marker to make the first station easier to find.
@@ -198,6 +225,115 @@ export class StarterStationVisual {
     return towardStar
       .multiplyScalar(body.radiusMetres + 100_000)
       .addScaledVector(tangent, 2_000);
+  }
+
+  updateColliders() {
+    const demo = this.demo;
+    const world = demo.engine.world;
+    const record = demo.travel.currentPresentation;
+
+    if (
+      !demo.physics ||
+      !record ||
+      demo.travel.navigation.currentSystemId !== this.systemId
+    ) {
+      this.clearColliders();
+      return;
+    }
+
+    const bodyPosition = demo.getBodyPosition(this.bodyId);
+    const offset = this.getOffsetAt(record.elapsed ?? 0);
+
+    const ship = world.getComponent(
+      demo.travel.flight.entity,
+      TransformComponent,
+    );
+
+    const shipCollision = world.getComponent(
+      demo.travel.flight.entity,
+      VehicleCollisionComponent,
+    );
+
+    if (!bodyPosition || !offset || !ship || !shipCollision) {
+      this.clearColliders();
+      return;
+    }
+
+    const centre = bodyPosition.clone().add(offset);
+    const distance = ship.position.distanceTo(centre);
+
+    // Keep station colliders active only near the player.
+    if (distance > 3_000) {
+      this.clearColliders();
+      return;
+    }
+
+    const shipRadius = shipCollision.halfExtents.length() + 2;
+    const identity = new THREE.Quaternion();
+
+    for (let index = 0; index < this.solidParts.length; index += 1) {
+      const part = this.solidParts[index];
+      const position = centre.clone().add(part.position);
+
+      let entity = this.colliderEntities.get(index);
+
+      if (entity === undefined) {
+        // Do not create a collider around a ship already inside the
+        // visual station. It can be created once the ship moves clear.
+        const relative = ship.position.clone().sub(position);
+
+        const overlapsShip =
+          Math.abs(relative.x) <= part.halfExtents.x + shipRadius &&
+          Math.abs(relative.y) <= part.halfExtents.y + shipRadius &&
+          Math.abs(relative.z) <= part.halfExtents.z + shipRadius;
+
+        if (overlapsShip) continue;
+
+        entity = world.createEntity(
+          `Station collider ${this.id}/${index}`,
+        );
+
+        const transform = world.addComponent(
+          entity,
+          new TransformComponent({
+            position,
+            rotation: identity,
+          }),
+        );
+
+        try {
+          demo.physics.createBox(
+            entity,
+            part.halfExtents,
+            transform,
+          );
+
+          this.colliderEntities.set(index, entity);
+        } catch (error) {
+          world.destroyEntity(entity);
+          throw error;
+        }
+      } else {
+        const transform = world.getComponent(
+          entity,
+          TransformComponent,
+        );
+
+        transform.position.copy(position);
+        transform.rotation.copy(identity);
+      }
+    }
+  }
+
+  clearColliders() {
+    const world = this.demo.engine.world;
+
+    for (const entity of this.colliderEntities.values()) {
+      this.demo.physics?.removeCollider(entity);
+      world.destroyEntity(entity);
+    }
+
+    this.colliderEntities.clear();
   }
 
   update(alpha = 1) {
@@ -337,6 +473,7 @@ export class StarterStationVisual {
   }
 
   dispose() {
+    this.clearColliders();
     this.demo.engine.scene.remove(this.group);
     this.label.remove();
 

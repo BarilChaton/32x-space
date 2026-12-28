@@ -662,6 +662,7 @@ export class PlanetaryExplorationEnvironment {
     const body =
       bodyId && record?.presentation.destination(bodyId, record.elapsed);
     if (!body) {
+      this.starterStation?.clearColliders();
       this.releasePlanetFrame();
       this.frameBodyId = null;
       this.frameBodyPosition = null;
@@ -774,6 +775,7 @@ export class PlanetaryExplorationEnvironment {
       this.initialFrameCapture = false;
     }
 
+    this.starterStation?.updateColliders();
     this.updateStationVelocityAssist(delta);
   }
 
@@ -1769,6 +1771,7 @@ export class PlanetaryExplorationEnvironment {
       this.engine.world.removeSystem(this.bodyMotionSystem);
     this.releasePlanetFrame();
     this.terrain?.dispose();
+    this.starterStation?.dispose();
     if (this.physics) {
       this.physics.removeCollider(this.travel.flight.entity);
       this.engine.world.removeSystem(this.physics);
