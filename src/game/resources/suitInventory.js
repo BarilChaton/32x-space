@@ -1,4 +1,4 @@
-const RESOURCE_TYPES = new Set(['stone', 'iron', 'crystal']);
+import { getGood, isKnownGood } from './goodsCatalogue.js';
 
 export class SuitInventory {
   constructor({ slots = 12, stackSize = 25 } = {}) {
@@ -19,16 +19,27 @@ export class SuitInventory {
   }
 
   /**
+   * The inventory may impose a lower limit than the good's own stack size.
+   */
+  getStackLimit(resource) {
+    const good = getGood(resource);
+    if (!good) return 0;
+
+    return Math.min(this.stackSize, good.stackSize);
+  }
+
+  /**
    * Returns how many units of this resource can still fit.
    */
   availableSpace(resource) {
-    if (!RESOURCE_TYPES.has(resource)) return 0;
+    const stackLimit = this.getStackLimit(resource);
+    if (stackLimit === 0) return 0;
 
     return this.slots.reduce((total, slot) => {
-      if (slot === null) return total + this.stackSize;
+      if (slot === null) return total + stackLimit;
 
       if (slot.resource === resource) {
-        return total + this.stackSize - slot.quantity;
+        return total + stackLimit - slot.quantity;
       }
 
       return total;
@@ -39,7 +50,7 @@ export class SuitInventory {
    * Adds as much as possible and returns the number of units added.
    */
   add(resource, quantity) {
-    if (!RESOURCE_TYPES.has(resource)) {
+    if (!isKnownGood(resource)) {
       throw new TypeError(`Unknown resource: ${resource}`);
     }
 
@@ -47,6 +58,7 @@ export class SuitInventory {
       throw new TypeError('quantity must be a non-negative integer');
     }
 
+    const stackLimit = this.getStackLimit(resource);
     let remaining = quantity;
 
     // Fill existing stacks first.
@@ -56,7 +68,7 @@ export class SuitInventory {
 
       const amount = Math.min(
         remaining,
-        this.stackSize - slot.quantity,
+        stackLimit - slot.quantity,
       );
 
       slot.quantity += amount;
@@ -68,7 +80,7 @@ export class SuitInventory {
       if (remaining === 0) break;
       if (this.slots[index] !== null) continue;
 
-      const amount = Math.min(remaining, this.stackSize);
+      const amount = Math.min(remaining, stackLimit);
 
       this.slots[index] = {
         resource,
@@ -91,7 +103,7 @@ export class SuitInventory {
       throw new TypeError('rockId must be a non-empty string');
     }
 
-    if (!RESOURCE_TYPES.has(resource)) {
+    if (!isKnownGood(resource)) {
       throw new TypeError(`Unknown resource: ${resource}`);
     }
 
@@ -185,10 +197,10 @@ export class SuitInventory {
 
       if (
         !slot ||
-        !RESOURCE_TYPES.has(slot.resource) ||
+        !isKnownGood(slot.resource) ||
         !Number.isInteger(slot.quantity) ||
         slot.quantity < 1 ||
-        slot.quantity > this.stackSize
+        slot.quantity > this.getStackLimit(slot.resource)
       ) {
         throw new TypeError('Invalid suit inventory slot');
       }

@@ -1,3 +1,5 @@
+import { getGood } from '../game/resources/goodsCatalogue.js';
+
 export class SuitToolHud {
   constructor() {
     this.root = document.createElement('div');
@@ -325,7 +327,7 @@ export class SuitToolHud {
               `suit-tool-ui__slot--${slot.resource}`,
             );
 
-            name.textContent = slot.resource.toUpperCase();
+            name.textContent = getGood(slot.resource).name.toUpperCase();
             quantity.textContent = `${slot.quantity} UNITS`;
           } else {
             element.classList.add('suit-tool-ui__slot--empty');
@@ -366,7 +368,7 @@ export class SuitToolHud {
           `suit-tool-ui__slot--${slot.resource}`,
         );
 
-        name.textContent = slot.resource.toUpperCase();
+        name.textContent = getGood(slot.resource).name.toUpperCase();
         quantity.textContent = `${slot.quantity} UNITS`;
       } else {
         element.classList.add('suit-tool-ui__slot--empty');
