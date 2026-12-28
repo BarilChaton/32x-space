@@ -240,6 +240,110 @@ export class StarterStationVisual {
       );
     }
 
+    // Hangar landmarks. Detail meshes are visual only;
+    // the cargo crates use the station's solid colliders.
+    const floorMarking = new THREE.MeshBasicMaterial({
+      color: 0xe9b864,
+    });
+
+    const wallPanel = new THREE.MeshBasicMaterial({
+      color: 0x425e69,
+    });
+
+    const crateMaterial = new THREE.MeshBasicMaterial({
+      color: 0x947b5c,
+    });
+
+    // Register the materials so they are disposed with the station.
+    this.materials.push(
+      floorMarking,
+      wallPanel,
+      crateMaterial,
+    );
+
+    // Add a visual detail without creating a collider.
+    const addDetail = (size, position, material) => {
+      const geometry = new THREE.BoxGeometry(...size);
+
+      this.geometries.push(geometry);
+
+      const mesh = new THREE.Mesh(
+        geometry,
+        material,
+      );
+
+      mesh.position.set(...position);
+      this.group.add(mesh);
+
+      return mesh;
+    };
+
+    // A square around the central landing area.
+    const markingY = padY + 0.1;
+
+    for (const side of [-1, 1]) {
+      addDetail(
+        [1, 0.1, 50],
+        [side * 25, markingY, 0],
+        floorMarking,
+      );
+
+      addDetail(
+        [50, 0.1, 1],
+        [0, markingY, side * 25],
+        floorMarking,
+      );
+    }
+
+    // Panels and illuminated strips on the inside faces of the walls.
+    for (const side of [-1, 1]) {
+      for (const z of [-35, 0, 35]) {
+        addDetail(
+          [0.3, 14, 14],
+          [side * 59.7, padY + 12, z],
+          wallPanel,
+        );
+
+        addDetail(
+          [0.2, 1, 10],
+          [side * 59.4, padY + 18, z],
+          lights,
+        );
+      }
+
+      for (const x of [-35, 0, 35]) {
+        addDetail(
+          [14, 14, 0.3],
+          [x, padY + 12, side * 59.7],
+          wallPanel,
+        );
+
+        addDetail(
+          [10, 1, 0.2],
+          [x, padY + 18, side * 59.4],
+          lights,
+        );
+      }
+    }
+
+    // Four solid cargo crates near the corners.
+    for (const x of [-46, 46]) {
+      for (const z of [-42, 42]) {
+        addBox(
+          [7, 5, 7],
+          [x, padY + 2.5, z],
+          crateMaterial,
+        );
+
+        // Small illuminated label on the crate.
+        addDetail(
+          [4, 0.4, 0.1],
+          [x, padY + 3.8, z + 3.56],
+          lights,
+        );
+      }
+    }
+
     this.demo.engine.scene.add(this.group);
 
     // A simple on-screen marker to make the first station easier to find.
