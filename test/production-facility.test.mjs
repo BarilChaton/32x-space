@@ -1,8 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 
 import { World } from '../src/engine/ecs/world.js';
+import { ResourceManager } from '../src/engine/assets/resourceManager.js';
+import { EnvironmentManager } from '../src/engine/environments/environmentManager.js';
+import { TransitionManager } from '../src/engine/environments/transitionManager.js';
+import {
+  PersistentEntityComponent,
+  TransformComponent,
+} from '../src/engine/ecs/components.js';
+import { SpaceshipStateComponent } from '../src/engine/controllers/flightSystem.js';
 import { ProductionFacility } from '../src/game/economy/productionFacility.js';
+import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryExplorationEnvironment.js';
 import { StationStorage } from '../src/game/stations/stationStorage.js';
 import { FACILITY_TYPES } from '../src/game/resources/productionRecipes.js';
 
@@ -179,4 +189,393 @@ test('a station refinery with missing inputs leaves station storage unchanged', 
   assert.equal(result.reason, 'missing-input');
   assert.deepEqual(inventory.serialize(), before);
   assert.equal(facility.isRunning, false);
+});
+
+function explorationFixture() {
+  const world = new World();
+  const ship = world.createEntity('ship');
+  const player = world.createEntity('player');
+  for (const [entity, id] of [
+    [ship, 'ship'],
+    [player, 'player'],
+  ]) {
+    world.addComponent(entity, new PersistentEntityComponent(id));
+    world.addComponent(
+      entity,
+      new TransformComponent({
+        position: new THREE.Vector3(0, 10, 0),
+      }),
+    );
+  }
+  world.addComponent(
+    ship,
+    new SpaceshipStateComponent({ state: SpaceshipStateComponent.LANDED }),
+  );
+  const demo = new PlanetaryExplorationEnvironment({ world }, {});
+  demo.starterStation = { id: 'starter-station:test' };
+  demo.initializeStarterStationProduction();
+  demo.travel = {
+    jump: { pending: false },
+    flight: {
+      entity: ship,
+      player,
+      camera: { mode: 'cockpit' },
+      shipDesign: {},
+    },
+    navigation: { currentSystemId: 'system' },
+    universe: { manifest: {} },
+    saveGameState: (state) => ({
+      ...state,
+      travel: { solarTimeSeconds: 0 },
+      navigation: { currentSystemId: demo.travel.navigation.currentSystemId },
+    }),
+    restoreGameState: async () => true,
+  };
+  demo.traffic = { serialize: () => ({}), restore() {} };
+  demo.playerMultiTool = { stats: {} };
+  demo.shipFrame = { parent: null };
+  demo.planetEntity = 1;
+  demo.landing = { anchor: { bodyId: 'planet' } };
+  demo.surface = {
+    pending: false,
+    onFoot: false,
+    character: { pitch: 0, crouched: false },
+  };
+  demo.getDynamicsBody = () => ({
+    id: 'planet',
+    position: new THREE.Vector3(),
+    rotation: new THREE.Quaternion(),
+  });
+  return demo;
+}
+
+test('starter refinery keeps its original storage through system transitions', async () => {
+  const demo = explorationFixture();
+  const world = demo.engine.world;
+  const resources = new ResourceManager();
+  const environments = new EnvironmentManager({
+    world,
+    resourceManager: resources,
+  });
+  const transitions = new TransitionManager(environments);
+  const entities = [demo.travel.flight.entity, demo.travel.flight.player];
+  const inventory = demo.stationStorage.forStation(demo.starterStation.id);
+  const otherInventory = demo.stationStorage.forStation('other-station');
+  let owned = false;
+  let localTicks = 0;
+  environments.register('home', {
+    prepare(scope) {
+      if (!owned) {
+        for (const entity of entities) {
+          scope.ownEntity(entity, { persistent: true });
+        }
+        owned = true;
+      }
+      scope.addSystem({ fixedUpdate: () => localTicks++ });
+    },
+  });
+  environments.register('away');
+  try {
+    await environments.prepare('home');
+    await environments.activate('home');
+    inventory.add('iron', 200);
+    otherInventory.add('iron', 100);
+    otherInventory.add('refined_metal', 7);
+    assert.equal(
+      demo.productionFacility.start('industrial_refined_metal').success,
+      true,
+    );
+
+    world.fixedUpdate(10);
+    world.update(50);
+    assert.equal(demo.productionFacility.remainingSeconds, 50);
+
+    await transitions.transition({
+      source: 'home',
+      destination: 'away',
+      entities,
+    });
+    environments.unload('home');
+    demo.travel.navigation.currentSystemId = 'away';
+    const ticksAtDeparture = localTicks;
+    world.fixedUpdate(20);
+    world.update(100);
+    assert.equal(localTicks, ticksAtDeparture);
+    assert.equal(demo.productionFacility.remainingSeconds, 30);
+    assert.strictEqual(demo.productionFacility.storage, inventory);
+    assert.equal(count(inventory, 'iron'), 200);
+    assert.equal(count(inventory, 'refined_metal'), 0);
+
+    const savedAway = JSON.parse(
+      JSON.stringify(demo.captureSaveState().gameState),
+    );
+    const restoredDemo = explorationFixture();
+    try {
+      await restoreStationThroughExploration(restoredDemo, savedAway);
+      const restored = restoredDemo.stationStorage.forStation(
+        demo.starterStation.id,
+      );
+      restoredDemo.engine.world.update(120);
+      assert.equal(restoredDemo.productionFacility.remainingSeconds, 30);
+      restoredDemo.engine.world.fixedUpdate(30);
+      restoredDemo.engine.world.fixedUpdate(60);
+      assert.equal(count(restored, 'iron'), 100);
+      assert.equal(count(restored, 'refined_metal'), 50);
+      assert.equal(
+        count(restoredDemo.stationStorage.forStation('other-station'), 'iron'),
+        100,
+      );
+    } finally {
+      restoredDemo.engine.world.dispose();
+    }
+
+    await transitions.transition({
+      source: 'away',
+      destination: 'home',
+      entities,
+    });
+    environments.unload('away');
+    demo.travel.navigation.currentSystemId = 'system';
+    world.fixedUpdate(30);
+    world.fixedUpdate(60);
+    world.update(60);
+    assert.equal(demo.productionFacility.isRunning, false);
+    assert.equal(count(inventory, 'iron'), 100);
+    assert.equal(count(inventory, 'refined_metal'), 50);
+    assert.equal(count(otherInventory, 'iron'), 100);
+    assert.equal(count(otherInventory, 'refined_metal'), 7);
+  } finally {
+    environments.dispose();
+    world.dispose();
+    resources.dispose();
+  }
+});
+
+test('refinery completes while away and remains completed when saved and restored', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    const inventory = source.stationStorage.forStation(source.starterStation.id);
+    const other = source.stationStorage.forStation('other-station');
+    inventory.add('iron', 200);
+    other.add('iron', 100);
+    source.productionFacility.start('industrial_refined_metal');
+    source.engine.world.fixedUpdate(20);
+    source.travel.navigation.currentSystemId = 'away';
+    source.engine.world.fixedUpdate(40);
+    source.engine.world.fixedUpdate(60);
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+    await restoreStationThroughExploration(destination, state);
+    destination.engine.world.fixedUpdate(60);
+    const restored = destination.stationStorage.forStation(
+      destination.starterStation.id,
+    );
+    const restoredOther = destination.stationStorage.forStation('other-station');
+    assert.strictEqual(destination.productionFacility.storage, restored);
+    assert.equal(destination.productionFacility.isRunning, false);
+    assert.equal(count(restored, 'iron'), 100);
+    assert.equal(count(restored, 'refined_metal'), 50);
+    assert.equal(count(restoredOther, 'iron'), 100);
+    assert.equal(count(restoredOther, 'refined_metal'), 0);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+function flightSave() {
+  return {
+    version: 2,
+    mode: 'flight',
+    systemId: 'system',
+    bodyId: null,
+    selectedBodyId: null,
+    shipId: 'ship',
+    playerId: 'player',
+    referenceFrame: { type: 'system' },
+    position: {
+      astronomical: { segmentSize: 1000, cells: [0, 0, 0], offset: [0, 0, 0] },
+    },
+    rotation: [0, 0, 0, 1],
+    velocity: {
+      speed: 0,
+      gravity: [0, 0, 0],
+      drift: [0, 0, 0],
+      frame: [0, 0, 0],
+      orbital: [0, 0, 0],
+    },
+    pilot: { context: 'demo.flight', device: 'keyboard/mouse' },
+    camera: { mode: 'cockpit', look: { yaw: 0, pitch: 0 } },
+    inputSettings: {
+      mouseMode: 'direct',
+      mouseSteeringSensitivity: 1,
+      mouseLookSensitivity: 1,
+      invertMouseY: false,
+    },
+  };
+}
+
+async function restoreStationThroughExploration(demo, gameState) {
+  // Stop after station restoration; rebuilding the planet and physics is unrelated.
+  const stop = new Error('station restored');
+  demo.restorePlayerMultiTool = () => {
+    throw stop;
+  };
+  await assert.rejects(
+    demo.restorePlanetaryExplorationGameState(gameState),
+    (error) => error === stop,
+  );
+}
+
+for (const mode of ['surface', 'flight']) {
+  test(`station production resumes against restored inventory from a ${mode} save`, async () => {
+    const source = explorationFixture();
+    const destination = explorationFixture();
+    try {
+      source.productionFacility.storage.add('iron', 100);
+      assert.equal(
+        source.productionFacility.start('industrial_refined_metal').success,
+        true,
+      );
+      source.engine.world.fixedUpdate(20);
+      const state = JSON.parse(
+        JSON.stringify(source.captureSaveState().gameState),
+      );
+      assert.deepEqual(state.starterStationProduction, {
+        version: 1,
+        recipeId: 'industrial_refined_metal',
+        remainingSeconds: 40,
+      });
+      if (mode === 'flight') state.planetaryExploration = flightSave();
+
+      await restoreStationThroughExploration(destination, state);
+      const inventory = destination.stationStorage.forStation(
+        destination.starterStation.id,
+      );
+      assert.strictEqual(destination.productionFacility.storage, inventory);
+      assert.equal(
+        destination.productionFacility.recipeId,
+        'industrial_refined_metal',
+      );
+      assert.equal(destination.productionFacility.remainingSeconds, 40);
+      assert.equal(count(inventory, 'iron'), 100);
+      destination.engine.world.fixedUpdate(39);
+      assert.equal(count(inventory, 'refined_metal'), 0);
+      destination.engine.world.fixedUpdate(1);
+      assert.equal(count(inventory, 'iron'), 0);
+      assert.equal(count(inventory, 'refined_metal'), 50);
+      destination.engine.world.fixedUpdate(60);
+      assert.equal(count(inventory, 'refined_metal'), 50);
+    } finally {
+      source.engine.world.dispose();
+      destination.engine.world.dispose();
+    }
+  });
+}
+
+test('a completed station job is not repeated after loading', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    source.productionFacility.storage.add('iron', 200);
+    source.productionFacility.start('industrial_refined_metal');
+    source.engine.world.fixedUpdate(60);
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+    await restoreStationThroughExploration(destination, state);
+    destination.engine.world.fixedUpdate(60);
+    const inventory = destination.stationStorage.forStation(
+      destination.starterStation.id,
+    );
+    assert.equal(destination.productionFacility.isRunning, false);
+    assert.equal(count(inventory, 'iron'), 100);
+    assert.equal(count(inventory, 'refined_metal'), 50);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('an older save clears a running station job while restoring inventory', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    source.productionFacility.storage.add('iron', 100);
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+    delete state.starterStationProduction;
+    destination.productionFacility.storage.add('iron', 100);
+    destination.productionFacility.start('industrial_refined_metal');
+    await restoreStationThroughExploration(destination, state);
+    destination.engine.world.fixedUpdate(60);
+    const inventory = destination.stationStorage.forStation(
+      destination.starterStation.id,
+    );
+    assert.strictEqual(destination.productionFacility.storage, inventory);
+    assert.equal(destination.productionFacility.isRunning, false);
+    assert.equal(count(inventory, 'iron'), 100);
+    assert.equal(count(inventory, 'refined_metal'), 0);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('a blocked station job remains blocked after loading until inputs return', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    const inventory = source.productionFacility.storage;
+    inventory.add('iron', 100);
+    source.productionFacility.start('industrial_refined_metal');
+    inventory.slots = inventory.slots.map(() => null);
+    source.engine.world.fixedUpdate(60);
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+    await restoreStationThroughExploration(destination, state);
+    const restored = destination.productionFacility.storage;
+    assert.equal(destination.productionFacility.remainingSeconds, 0);
+    destination.engine.world.fixedUpdate(1);
+    assert.equal(destination.productionFacility.isRunning, true);
+    assert.equal(count(restored, 'refined_metal'), 0);
+    restored.add('iron', 100);
+    destination.engine.world.fixedUpdate(1);
+    assert.equal(destination.productionFacility.isRunning, false);
+    assert.equal(count(restored, 'iron'), 0);
+    assert.equal(count(restored, 'refined_metal'), 50);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('invalid saved jobs are rejected without replacing the current job', () => {
+  const facility = createRefinery();
+  facility.storage.add('iron', 100);
+  facility.start('industrial_refined_metal');
+  for (const data of [
+    { version: 1, recipeId: 'personal_refined_metal', remainingSeconds: 1 },
+    { version: 1, recipeId: 'industrial_refined_metal', remainingSeconds: 61 },
+    { version: 1, recipeId: null, remainingSeconds: 0 },
+    { version: 2, recipeId: null, remainingSeconds: null },
+  ]) {
+    assert.throws(() => facility.restoreJob(data), TypeError);
+    assert.equal(facility.recipeId, 'industrial_refined_metal');
+    assert.equal(facility.remainingSeconds, 60);
+  }
+});
+
+test('station docking still prevents saving', () => {
+  const demo = explorationFixture();
+  try {
+    demo.stationDocking = { busy: true };
+    assert.throws(() => demo.captureSaveState(), /Undock before saving/);
+  } finally {
+    demo.engine.world.dispose();
+  }
 });

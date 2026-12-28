@@ -27,9 +27,42 @@ import { isSurfaceReplacementSafe } from './planetarySurfaceSession.js';
 import { SuitToolHud } from './suitToolHud.js';
 import { SuitMultiTool } from './suitMultiTool.js';
 import { getGood } from '../game/resources/goodsCatalogue.js';
-import { StationStorageHud } from './stationStorageHud.js';
+import {
+  formatRefineryFailure,
+  STARTER_REFINERY_RECIPE,
+  StationStorageHud,
+} from './stationStorageHud.js';
 
 const CONTEXT = 'demo.planetary-walk';
+
+export const PLANETARY_WALK_BINDINGS = {
+  ...CHARACTER_BINDINGS,
+  releaseMouse: [{ type: 'key', code: 'Escape' }],
+  mine: [
+    { type: 'mouse', button: 0 },
+    { type: 'button', index: 7 },
+  ],
+  inventory: [
+    { type: 'key', code: 'KeyI' },
+    { type: 'button', index: 3 },
+  ],
+  transferToShip: [
+    { type: 'key', code: 'KeyB' },
+    { type: 'button', index: 4 },
+  ],
+  transferToSuit: [
+    { type: 'key', code: 'KeyN' },
+    { type: 'button', index: 5 },
+  ],
+  startRefinery: [
+    { type: 'key', code: 'KeyR' },
+    { type: 'button', index: 12 },
+  ],
+  cancelRefinery: [
+    { type: 'key', code: 'KeyC' },
+    { type: 'button', index: 13 },
+  ],
+};
 
 /** Connects the existing pilot, ship, and planet-local character controller. */
 export class PlanetaryShipSurface {
@@ -68,30 +101,7 @@ export class PlanetaryShipSurface {
       PlayerControllerComponent,
     );
     this.previousContext = this.controller.characterContext;
-    this.input.registerContext(CONTEXT, {
-      ...CHARACTER_BINDINGS,
-      releaseMouse: [{ type: 'key', code: 'Escape' }],
-
-      mine: [
-        { type: 'mouse', button: 0 },
-        { type: 'button', index: 7 },
-      ],
-
-      inventory: [
-        { type: 'key', code: 'KeyI' },
-        { type: 'button', index: 3 },
-      ],
-
-      transferToShip: [
-        { type: 'key', code: 'KeyB' },
-        { type: 'button', index: 4 },
-      ],
-
-      transferToSuit: [
-        { type: 'key', code: 'KeyN' },
-        { type: 'button', index: 5 },
-      ],
-    });
+    this.input.registerContext(CONTEXT, PLANETARY_WALK_BINDINGS);
     this.controller.characterContext = CONTEXT;
     this.character = this.world.addComponent(
       this.player,
@@ -160,19 +170,12 @@ export class PlanetaryShipSurface {
         available: (_world, _ship, actor) =>
           actor === this.player &&
           this.onFoot &&
-          (
-            this.shipState() === SpaceshipStateComponent.LANDED ||
-            (
-              this.stationOnFoot &&
-              this.demo.stationDocking?.mode === 'docked'
-            )
-          ) &&
+          (this.shipState() === SpaceshipStateComponent.LANDED ||
+            (this.stationOnFoot &&
+              this.demo.stationDocking?.mode === 'docked')) &&
           !this.pending &&
           !this.stationStorageOpen &&
-          (
-            this.stationOnFoot ||
-            this.isLookingAtShip()
-          ),
+          (this.stationOnFoot || this.isLookingAtShip()),
         interact: () => this.enter(),
       }),
     );
@@ -188,15 +191,11 @@ export class PlanetaryShipSurface {
     this.system = this.world.addSystem({
       fixedUpdate: (delta, input) => this.fixedUpdate(input, delta),
       update: (delta) => {
-        this.updateRockInspection(
-          this.miningRockId ? 0.25 : delta,
-        );
+        this.updateRockInspection(this.miningRockId ? 0.25 : delta);
         this.updateHud();
 
         const stationInventory = this.stationStorageOpen
-          ? this.demo.stationStorage.forStation(
-            this.demo.starterStation.id,
-          )
+          ? this.demo.stationStorage.forStation(this.demo.starterStation.id)
           : null;
 
         this.stationStorageHud.update(
@@ -204,6 +203,7 @@ export class PlanetaryShipSurface {
           stationInventory,
           this.demo.shipCargo,
           this.stationStorageMessage,
+          this.demo.productionFacility,
         );
 
         this.suitToolHud.update({
@@ -226,18 +226,16 @@ export class PlanetaryShipSurface {
             this.onFoot &&
             !this.demo.travel.mapOpen &&
             !this.stationStorageOpen,
-          mining: Boolean(this.miningRockId) && this.miningRockId === this.rockInspection?.id,
+          mining:
+            Boolean(this.miningRockId) &&
+            this.miningRockId === this.rockInspection?.id,
           target: this.rockHit?.point ?? null,
           delta,
           walkingSpeed: this.character.speed,
           grounded: this.character.grounded,
         });
 
-        if (
-          this.miningRockId &&
-          this.rockHit &&
-          !this.sameFrameDebugged
-        ) {
+        if (this.miningRockId && this.rockHit && !this.sameFrameDebugged) {
           this.sameFrameDebugged = true;
 
           const camera = this.demo.engine.camera;
@@ -276,10 +274,7 @@ export class PlanetaryShipSurface {
   }
 
   isLookingAtShip() {
-    const renderer = this.world.getComponent(
-      this.ship,
-      MeshRendererComponent,
-    );
+    const renderer = this.world.getComponent(this.ship, MeshRendererComponent);
 
     if (!renderer?.object) return false;
 
@@ -290,17 +285,13 @@ export class PlanetaryShipSurface {
 
     this.boardingRaycaster.setFromCamera(this.screenCentre, camera);
 
-    return this.boardingRaycaster.intersectObject(
-      renderer.object,
-      true,
-    ).length > 0;
+    return (
+      this.boardingRaycaster.intersectObject(renderer.object, true).length > 0
+    );
   }
 
   fixedUpdate(input, delta) {
-    this.stationBoardingDelay = Math.max(
-      0,
-      this.stationBoardingDelay - delta,
-    );
+    this.stationBoardingDelay = Math.max(0, this.stationBoardingDelay - delta);
 
     if (
       input?.getAction('interact').pressed &&
@@ -341,8 +332,7 @@ export class PlanetaryShipSurface {
 
   canUseStationStorage() {
     const station = this.demo.starterStation;
-    const record =
-      this.demo.travel.currentPresentation;
+    const record = this.demo.travel.currentPresentation;
 
     if (
       !this.stationOnFoot ||
@@ -352,8 +342,7 @@ export class PlanetaryShipSurface {
       !station.layout ||
       station.layout.version < 4 ||
       this.demo.stationDocking?.mode !== 'docked' ||
-      this.demo.travel.navigation.currentSystemId !==
-      station.systemId ||
+      this.demo.travel.navigation.currentSystemId !== station.systemId ||
       this.demo.activeBodyId !== station.bodyId ||
       this.demo.travel.mapOpen ||
       this.input.activeContext !== CONTEXT
@@ -361,18 +350,11 @@ export class PlanetaryShipSurface {
       return false;
     }
 
-    const body = this.demo.getBodyPosition(
-      station.bodyId,
-    );
+    const body = this.demo.getBodyPosition(station.bodyId);
 
-    const offset = station.getOffsetAt(
-      record.elapsed ?? 0,
-    );
+    const offset = station.getOffsetAt(record.elapsed ?? 0);
 
-    const player = this.world.getComponent(
-      this.player,
-      TransformComponent,
-    );
+    const player = this.world.getComponent(this.player, TransformComponent);
 
     if (!body || !offset || !player) {
       return false;
@@ -383,71 +365,59 @@ export class PlanetaryShipSurface {
       .clone()
       .add(offset)
       .add(station.dockingOffset)
-      .add(
-        new THREE.Vector3(
-          -27,
-          0.525,
-          190,
-        ),
-      );
+      .add(new THREE.Vector3(-27, 0.525, 190));
 
-    return (
-      player.position.distanceTo(terminal) <= 3
-    );
+    return player.position.distanceTo(terminal) <= 3;
   }
 
   /**
    * Returns true while storage consumes the current input.
    */
   updateStationStorage(input) {
-    const available =
-      this.canUseStationStorage();
+    const available = this.canUseStationStorage();
 
     if (this.stationStorageOpen) {
-      if (
-        !input ||
-        !available ||
-        input.getAction('inventory').pressed
-      ) {
+      if (!input || !available || input.getAction('inventory').pressed) {
         this.stationStorageOpen = false;
         this.stationStorageMessage = '';
         return true;
       }
 
-      const station =
-        this.demo.stationStorage.forStation(
-          this.demo.starterStation.id,
-        );
+      const station = this.demo.stationStorage.forStation(
+        this.demo.starterStation.id,
+      );
 
-      if (
-        input.getAction('transferToShip').pressed
-      ) {
+      if (input.getAction('transferToShip').pressed) {
         // B / LB: ship cargo → station storage.
-        const moved =
-          this.demo.shipCargo.transferAllTo(station);
+        const moved = this.demo.shipCargo.transferAllTo(station);
 
         this.stationStorageMessage = moved
           ? `TRANSFERRED ${moved} UNITS TO STATION`
           : 'NOTHING TRANSFERRED: SHIP EMPTY OR STATION FULL';
-      } else if (
-        input.getAction('transferToSuit').pressed
-      ) {
+      } else if (input.getAction('transferToSuit').pressed) {
         // N / RB: station storage → ship cargo.
-        const moved =
-          station.transferAllTo(this.demo.shipCargo);
+        const moved = station.transferAllTo(this.demo.shipCargo);
 
         this.stationStorageMessage = moved
           ? `TRANSFERRED ${moved} UNITS TO SHIP`
           : 'NOTHING TRANSFERRED: STATION EMPTY OR SHIP FULL';
+      } else if (input.getAction('startRefinery').pressed) {
+        const result = this.demo.productionFacility.start(
+          STARTER_REFINERY_RECIPE,
+        );
+        this.stationStorageMessage = result.success
+          ? 'REFINERY BATCH STARTED'
+          : formatRefineryFailure(result);
+      } else if (input.getAction('cancelRefinery').pressed) {
+        this.stationStorageMessage = this.demo.productionFacility.cancel()
+          ? 'REFINERY BATCH CANCELLED'
+          : 'REFINERY IS IDLE';
       }
 
       return true;
     }
 
-    if (
-      available &&
-      input?.getAction('interact').pressed
-    ) {
+    if (available && input?.getAction('interact').pressed) {
       this.stationStorageOpen = true;
       this.stationStorageMessage = '';
 
@@ -465,14 +435,10 @@ export class PlanetaryShipSurface {
     const station = this.demo.starterStation;
     const record = this.demo.travel.currentPresentation;
 
-    const body = station
-      ? this.demo.getBodyPosition(station.bodyId)
-      : null;
+    const body = station ? this.demo.getBodyPosition(station.bodyId) : null;
 
     const offset =
-      station && record
-        ? station.getOffsetAt(record.elapsed ?? 0)
-        : null;
+      station && record ? station.getOffsetAt(record.elapsed ?? 0) : null;
 
     if (
       !station ||
@@ -480,28 +446,19 @@ export class PlanetaryShipSurface {
       !offset ||
       station.colliderEntities.size !== station.solidParts.length
     ) {
-      this.demo.landing.notify(
-        'WAIT FOR STATION COLLIDERS',
-      );
+      this.demo.landing.notify('WAIT FOR STATION COLLIDERS');
       return;
     }
 
     const characterHeight =
-      this.character.config.standingHalfHeight +
-      this.character.config.radius;
+      this.character.config.standingHalfHeight + this.character.config.radius;
 
     // Spawn beside the docked ship, just above the landing pad.
     const position = body
       .clone()
       .add(offset)
       .add(station.dockingOffset)
-      .add(
-        new THREE.Vector3(
-          18,
-          characterHeight + 0.1,
-          0,
-        ),
-      );
+      .add(new THREE.Vector3(18, characterHeight + 0.1, 0));
 
     const rotation = new THREE.Quaternion();
 
@@ -514,9 +471,7 @@ export class PlanetaryShipSurface {
         this.character.config.radius,
       )
     ) {
-      this.demo.landing.notify(
-        'STATION EXIT BLOCKED',
-      );
+      this.demo.landing.notify('STATION EXIT BLOCKED');
       return;
     }
 
@@ -526,44 +481,31 @@ export class PlanetaryShipSurface {
       // The docked ship and hangar move together. Sharing its frame
       // prevents the station floor from carrying the player twice.
       for (const entity of station.colliderEntities.values()) {
-        this.flight.frames.attach(
-          entity,
-          this.ship,
-        );
+        this.flight.frames.attach(entity, this.ship);
 
         attached.push(entity);
       }
 
-      this.flight.ownership.exitVehicle(
-        this.player,
-        {
-          position,
-          frame: this.ship,
-          isSafePosition: () => true,
-        },
-      );
+      this.flight.ownership.exitVehicle(this.player, {
+        position,
+        frame: this.ship,
+        isSafePosition: () => true,
+      });
 
       this.stationOnFoot = true;
 
       this.character.velocity.set(0, 0, 0);
       this.character.pitch = 0;
 
-      this.demo.landing.notify(
-        'STATION HANGAR',
-      );
+      this.demo.landing.notify('STATION HANGAR');
     } catch (error) {
       for (const entity of attached) {
         this.flight.frames.detach(entity);
       }
 
-      console.error(
-        'Station exit failed:',
-        error,
-      );
+      console.error('Station exit failed:', error);
 
-      this.demo.landing.notify(
-        'STATION EXIT FAILED',
-      );
+      this.demo.landing.notify('STATION EXIT FAILED');
     }
   }
 
@@ -694,16 +636,10 @@ export class PlanetaryShipSurface {
   enter() {
     const stationBoarding = this.stationOnFoot;
 
-    this.flight.ownership.enterVehicle(
-      this.player,
-      this.ship,
-    );
+    this.flight.ownership.enterVehicle(this.player, this.ship);
 
     if (stationBoarding) {
-      for (
-        const entity of
-        this.demo.starterStation.colliderEntities.values()
-      ) {
+      for (const entity of this.demo.starterStation.colliderEntities.values()) {
         this.flight.frames.detach(entity);
       }
 
@@ -771,10 +707,7 @@ export class PlanetaryShipSurface {
       }
     }
 
-    const hits = this.rockRaycaster.intersectObjects(
-      candidates,
-      false,
-    );
+    const hits = this.rockRaycaster.intersectObjects(candidates, false);
 
     const hit = hits[0];
     if (hit && !this.rockRayDebugged) {
@@ -782,13 +715,9 @@ export class PlanetaryShipSurface {
     }
 
     if (hit && Number.isInteger(hit.instanceId)) {
-      const rock =
-        hit.object.userData.rockResources?.[hit.instanceId] ?? null;
+      const rock = hit.object.userData.rockResources?.[hit.instanceId] ?? null;
 
-      if (
-        rock &&
-        !this.demo.suitInventory.isRockDepleted(rock.id)
-      ) {
+      if (rock && !this.demo.suitInventory.isRockDepleted(rock.id)) {
         this.rockInspection = rock;
         this.rockHit = {
           mesh: hit.object,
@@ -810,21 +739,14 @@ export class PlanetaryShipSurface {
       return false;
     }
 
-    const ship = this.world.getComponent(
-      this.ship,
-      TransformComponent,
-    );
+    const ship = this.world.getComponent(this.ship, TransformComponent);
 
-    const player = this.world.getComponent(
-      this.player,
-      TransformComponent,
-    );
+    const player = this.world.getComponent(this.player, TransformComponent);
 
     if (!ship || !player) return false;
 
     return (
-      ship.position.distanceTo(player.position) <=
-      this.cargoTransferDistance
+      ship.position.distanceTo(player.position) <= this.cargoTransferDistance
     );
   }
 
@@ -832,9 +754,7 @@ export class PlanetaryShipSurface {
     if (!input || !this.canTransferCargo()) return;
 
     if (input.getAction('transferToShip').pressed) {
-      const moved = this.demo.suitInventory.transferAllTo(
-        this.demo.shipCargo,
-      );
+      const moved = this.demo.suitInventory.transferAllTo(this.demo.shipCargo);
 
       this.miningMessage = moved
         ? `TRANSFERRED ${moved} UNITS TO SHIP`
@@ -844,9 +764,7 @@ export class PlanetaryShipSurface {
     }
 
     if (input.getAction('transferToSuit').pressed) {
-      const moved = this.demo.shipCargo.transferAllTo(
-        this.demo.suitInventory,
-      );
+      const moved = this.demo.shipCargo.transferAllTo(this.demo.suitInventory);
 
       this.miningMessage = moved
         ? `TRANSFERRED ${moved} UNITS TO SUIT`
@@ -949,13 +867,9 @@ export class PlanetaryShipSurface {
     hit.mesh.setMatrixAt(hit.instanceId, matrix);
     hit.mesh.instanceMatrix.needsUpdate = true;
 
-    this.demo.removeMinedRockCollider(
-      hit.mesh,
-      hit.instanceId,
-    );
+    this.demo.removeMinedRockCollider(hit.mesh, hit.instanceId);
 
-    this.miningMessage =
-      `COLLECTED ${result.quantity} ${result.resource.toUpperCase()}`;
+    this.miningMessage = `COLLECTED ${result.quantity} ${result.resource.toUpperCase()}`;
     this.miningMessageSeconds = 3;
 
     this.rockInspection = null;
@@ -999,12 +913,8 @@ export class PlanetaryShipSurface {
         this.hud.textContent += ` / ${this.miningMessage}`;
       }
 
-      if (
-        !this.stationStorageOpen &&
-        this.canUseStationStorage()
-      ) {
-        this.hud.textContent +=
-          ' / [E / WEST] STATION STORAGE';
+      if (!this.stationStorageOpen && this.canUseStationStorage()) {
+        this.hud.textContent += ' / [E / WEST] STATION STORAGE';
       }
 
       this.hud.textContent += ' / [I / Y] INVENTORY';
@@ -1028,7 +938,7 @@ export class PlanetaryShipSurface {
     } else {
       this.hud.textContent =
         this.shipState() === SpaceshipStateComponent.LANDED ||
-          this.demo.stationDocking?.mode === 'docked'
+        this.demo.stationDocking?.mode === 'docked'
           ? this.pending
             ? 'PREPARING SAFE EXIT...'
             : '[E / WEST] EXIT SHIP'

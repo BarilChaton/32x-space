@@ -259,13 +259,7 @@ export class PlanetaryExplorationEnvironment {
       seed,
       layoutVersion: this.stationLayoutVersion,
     });
-    this.productionFacility = this.engine.world.addSystem(
-      new ProductionFacility({
-        id: `${this.starterStation.id}:refinery`,
-        type: FACILITY_TYPES.REFINERY,
-        inventory: this.stationStorage.forStation(this.starterStation.id),
-      }),
-    );
+    this.initializeStarterStationProduction();
     if (!this.options.startAtSystemArrival) this.placeShipNearBody();
     this.engine.world.addComponent(
       flight.entity,
@@ -426,6 +420,19 @@ export class PlanetaryExplorationEnvironment {
     // Publish coordinates after cruise, frame motion and conventional integration.
     this.engine.world.removeSystem(this.travel.astronomicalSync);
     this.engine.world.addSystem(this.travel.astronomicalSync);
+  }
+
+  /** Keeps station production in the world, independent of loaded system environments. */
+  initializeStarterStationProduction() {
+    this.productionFacility = new ProductionFacility({
+      id: `${this.starterStation.id}:refinery`,
+      type: FACILITY_TYPES.REFINERY,
+      inventory: this.stationStorage.forStation(this.starterStation.id),
+    });
+    // The facility's update method is simulation logic, not a render hook.
+    this.productionSystem = this.engine.world.addSystem({
+      fixedUpdate: (delta) => this.productionFacility.fixedUpdate(delta),
+    });
   }
 
   /** Reports conventional velocities in stellar axes, independently of render-origin shifts. */
@@ -957,6 +964,7 @@ export class PlanetaryExplorationEnvironment {
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();
     gameState.stationStorage = this.stationStorage.serialize();
+    gameState.starterStationProduction = this.productionFacility.serializeJob();
     gameState.playerMultiTool = {
       ...this.playerMultiTool,
       stats: { ...this.playerMultiTool.stats },
@@ -975,6 +983,15 @@ export class PlanetaryExplorationEnvironment {
     };
   }
 
+  /** Restores station inventory before reconnecting its production job. */
+  restoreStationState(gameState) {
+    this.stationStorage.restore(gameState.stationStorage ?? null);
+    this.productionFacility.setInventory(
+      this.stationStorage.forStation(this.starterStation.id),
+    );
+    this.productionFacility.restoreJob(gameState.starterStationProduction);
+  }
+
   /** Restores the saved planet and local poses while fixed-step simulation is paused. */
   async restoreSurfaceGameState(gameState) {
     const saved = validatePlanetarySurface(gameState?.planetaryExploration);
@@ -988,10 +1005,7 @@ export class PlanetaryExplorationEnvironment {
     this.traffic.restore(gameState.traffic);
     this.suitInventory.restore(gameState.suitInventory ?? null);
     this.shipCargo.restore(gameState.shipCargo ?? null);
-    this.stationStorage.restore(gameState.stationStorage ?? null);
-    this.productionFacility.setInventory(
-      this.stationStorage.forStation(this.starterStation.id),
-    );
+    this.restoreStationState(gameState);
     this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
     if (
@@ -1078,10 +1092,7 @@ export class PlanetaryExplorationEnvironment {
     this.traffic.restore(gameState.traffic);
     this.suitInventory.restore(gameState.suitInventory ?? null);
     this.shipCargo.restore(gameState.shipCargo ?? null);
-    this.stationStorage.restore(gameState.stationStorage ?? null);
-    this.productionFacility.setInventory(
-      this.stationStorage.forStation(this.starterStation.id),
-    );
+    this.restoreStationState(gameState);
     this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
     this.releasePlanetFrame();
@@ -1833,8 +1844,8 @@ export class PlanetaryExplorationEnvironment {
     if (this.stationDocking) {
       this.engine.world.removeSystem(this.stationDocking);
     }
-    if (this.productionFacility) {
-      this.engine.world.removeSystem(this.productionFacility);
+    if (this.productionSystem) {
+      this.engine.world.removeSystem(this.productionSystem);
     }
     this.releasePlanetFrame();
     this.terrain?.dispose();

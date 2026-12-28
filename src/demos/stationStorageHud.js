@@ -1,6 +1,21 @@
-import {
-  getGood,
-} from '../game/resources/goodsCatalogue.js';
+import { getGood } from '../game/resources/goodsCatalogue.js';
+import { getRecipe } from '../game/resources/productionRecipes.js';
+
+export const STARTER_REFINERY_RECIPE = 'industrial_refined_metal';
+
+export function formatRefineryFailure(result) {
+  if (result.reason === 'missing-input') {
+    const name = getGood(result.goodId)?.name ?? result.goodId;
+    return `MISSING INPUT: ${name.toUpperCase()} ${result.available} / ${result.required}`;
+  }
+  if (result.reason === 'insufficient-output-space') {
+    return 'OUTPUT STORAGE FULL - FREE STATION SPACE';
+  }
+  if (result.reason === 'facility-busy') {
+    return 'REFINERY ALREADY RUNNING';
+  }
+  return `REFINERY ERROR: ${result.reason}`;
+}
 
 /**
  * Read-only storage display.
@@ -10,10 +25,7 @@ export class StationStorageHud {
   constructor() {
     this.root = document.createElement('section');
 
-    this.root.setAttribute(
-      'aria-label',
-      'Station storage',
-    );
+    this.root.setAttribute('aria-label', 'Station storage');
 
     this.root.style.cssText = `
       position: fixed;
@@ -34,8 +46,7 @@ export class StationStorageHud {
 
     const title = document.createElement('strong');
 
-    title.textContent =
-      'STATION STORAGE / DOCKED SHIP';
+    title.textContent = 'STATION STORAGE / DOCKED SHIP';
 
     title.style.cssText = `
       color: #8ef4de;
@@ -74,6 +85,14 @@ export class StationStorageHud {
       margin-top: 12px;
     `;
 
+    this.refinery = document.createElement('pre');
+    this.refinery.style.cssText = `
+      white-space: pre-wrap;
+      margin: 12px 0 0;
+      padding: 10px;
+      border: 1px solid #37545d;
+    `;
+
     const hint = document.createElement('div');
 
     hint.style.cssText = `
@@ -84,14 +103,12 @@ export class StationStorageHud {
     hint.textContent =
       '[B / LB] TO STATION   ' +
       '[N / RB] TO SHIP   ' +
-      '[I / Y] CLOSE';
+      '[I / Y] CLOSE\n' +
+      '[R / D-PAD UP] START REFINERY   ' +
+      '[C / D-PAD DOWN] CANCEL REFINERY';
+    hint.style.whiteSpace = 'pre-wrap';
 
-    this.root.append(
-      title,
-      columns,
-      this.status,
-      hint,
-    );
+    this.root.append(title, columns, this.refinery, this.status, hint);
 
     this.root.hidden = true;
 
@@ -100,22 +117,18 @@ export class StationStorageHud {
     this.lastState = '';
   }
 
-  update(open, station, ship, status = '') {
+  update(open, station, ship, status, facility) {
     this.root.hidden = !open;
 
     if (!open) return;
 
-    const state = JSON.stringify([
-      station.slots,
-      ship.slots,
-    ]);
+    const state = JSON.stringify([station.slots, ship.slots]);
 
     if (state !== this.lastState) {
       this.lastState = state;
 
       const format = (title, inventory) => {
-        const used =
-          inventory.slots.filter(Boolean).length;
+        const used = inventory.slots.filter(Boolean).length;
 
         const totals = new Map();
 
@@ -124,19 +137,15 @@ export class StationStorageHud {
 
           totals.set(
             slot.resource,
-            (totals.get(slot.resource) ?? 0) +
-            slot.quantity,
+            (totals.get(slot.resource) ?? 0) + slot.quantity,
           );
         }
 
-        const lines = [...totals].map(
-          ([id, quantity]) => {
-            const name =
-              getGood(id)?.name ?? id;
+        const lines = [...totals].map(([id, quantity]) => {
+          const name = getGood(id)?.name ?? id;
 
-            return `${name.toUpperCase()}: ${quantity}`;
-          },
-        );
+          return `${name.toUpperCase()}: ${quantity}`;
+        });
 
         return (
           `${title}\n` +
@@ -145,18 +154,41 @@ export class StationStorageHud {
         );
       };
 
-      this.station.textContent = format(
-        'STATION',
-        station,
-      );
+      this.station.textContent = format('STATION', station);
 
-      this.ship.textContent = format(
-        'SHIP CARGO',
-        ship,
-      );
+      this.ship.textContent = format('SHIP CARGO', ship);
     }
 
-    this.status.textContent = status;
+    this.status.textContent =
+      status === 'REFINERY BATCH STARTED' && !facility.isRunning ? '' : status;
+    const recipe = getRecipe(facility.recipeId ?? STARTER_REFINERY_RECIPE);
+    const running = facility.isRunning;
+    const check =
+      running && facility.remainingSeconds === 0
+        ? facility.checkRecipe(recipe.id)
+        : null;
+    const productionState = !running
+      ? 'IDLE'
+      : check && !check.success
+        ? 'BLOCKED'
+        : 'RUNNING';
+    const remaining = running
+      ? `${Math.ceil(facility.remainingSeconds)}s`
+      : '--';
+    const quantities = (items) =>
+      items
+        .map(
+          ({ goodId, quantity }) =>
+            `${quantity} ${(getGood(goodId)?.name ?? goodId).toUpperCase()}`,
+        )
+        .join(', ');
+    this.refinery.textContent =
+      `REFINERY: ${recipe.name.toUpperCase()}\n` +
+      `${quantities(recipe.inputs)} -> ${quantities(recipe.outputs)}\n` +
+      `STATE: ${productionState}   REMAINING: ${remaining}` +
+      (productionState === 'BLOCKED'
+        ? `\n${formatRefineryFailure(check)}`
+        : '');
   }
 
   dispose() {

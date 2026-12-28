@@ -65,11 +65,24 @@ direction. Return within range and press E/west to board the same ship;
 after boarding, T/D-pad up starts takeoff. Movement stops at an unprepared
 collision boundary until terrain is available.
 
+At the docked starter station, leave the ship and use E/west at the storage
+terminal. B/LB transfers ship cargo to station storage; N/RB transfers station
+storage to the ship; I/Y closes the terminal. R/D-pad up starts the displayed
+refinery batch and C/D-pad down cancels it. The terminal shows its state and
+remaining simulation time, including missing inputs or full output storage.
+Inputs remain available until completion; if they or output space are missing
+at completion, the job waits until storage permits it or the player cancels.
+The job continues on simulation time while away, including in another system;
+its inputs and outputs remain in the starter station's storage.
+
 In the exploration panel, select an **EXPLORATION SAVE SLOT** and use **SAVE
 FLIGHT/SHIP** or **LOAD FLIGHT/SHIP**. Saves require the Electron application.
 Saving is available during conventional space or planetary flight, and while
 landed whether piloting or on foot. Landing, takeoff, boarding/exiting, cruise
 or jump travel, and the sector map must be finished/closed before saving.
+Undock from the starter station before saving. Its storage and refinery job
+are saved together; a running job resumes with its remaining simulation time
+and does not advance while the game is closed. Older saves have no active job.
 Flight saves restore the current system and simulation time, ship pose and
 velocity, system/planet reference frame, pilot ownership, flight input
 settings, and cockpit/chase camera mode and look. Live thrust/steering commands

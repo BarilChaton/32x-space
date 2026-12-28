@@ -165,6 +165,45 @@ export class ProductionFacility {
     return true;
   }
 
+  /** Saves the job separately when inventory is owned by another system. */
+  serializeJob() {
+    return {
+      version: 1,
+      recipeId: this.recipeId,
+      remainingSeconds: this.remainingSeconds,
+    };
+  }
+
+  /** Restores a job without consuming inputs or changing the inventory. */
+  restoreJob(data) {
+    if (data == null) {
+      this.recipeId = null;
+      this.remainingSeconds = null;
+      return;
+    }
+    if (data.version !== 1) {
+      throw new TypeError('Invalid production job save');
+    }
+    if (data.recipeId === null) {
+      if (data.remainingSeconds !== null) {
+        throw new TypeError('Invalid idle facility state');
+      }
+    } else {
+      const recipe = getRecipe(data.recipeId);
+      if (
+        !recipe ||
+        recipe.facility !== this.type ||
+        !Number.isFinite(data.remainingSeconds) ||
+        data.remainingSeconds < 0 ||
+        data.remainingSeconds > recipe.durationSeconds
+      ) {
+        throw new TypeError('Invalid facility production job');
+      }
+    }
+    this.recipeId = data.recipeId;
+    this.remainingSeconds = data.remainingSeconds;
+  }
+
   serialize() {
     return {
       version: 1,
@@ -178,10 +217,7 @@ export class ProductionFacility {
     };
   }
 
-  /**
-   * Creates a facility from saved data.
-   * This can later be called by the game's save/load system.
-   */
+  /** Creates a facility with its own inventory from saved data. */
   static fromSave(data) {
     if (!data || data.version !== 1) {
       throw new TypeError('Invalid production facility save');
@@ -196,27 +232,7 @@ export class ProductionFacility {
 
     facility.storage.restore(data.storage);
 
-    if (data.recipeId === null) {
-      if (data.remainingSeconds !== null) {
-        throw new TypeError('Invalid idle facility state');
-      }
-    } else {
-      const recipe = getRecipe(data.recipeId);
-
-      if (
-        !recipe ||
-        recipe.facility !== facility.type ||
-        !Number.isFinite(data.remainingSeconds) ||
-        data.remainingSeconds < 0 ||
-        data.remainingSeconds > recipe.durationSeconds
-      ) {
-        throw new TypeError('Invalid facility production job');
-      }
-
-      facility.recipeId = recipe.id;
-      facility.remainingSeconds = data.remainingSeconds;
-    }
-
+    facility.restoreJob(data);
     return facility;
   }
 }
