@@ -153,6 +153,53 @@ export class StarterStationVisual {
     this.projected = new THREE.Vector3();
   }
 
+  /**
+ * Returns the station's offset from its planet in system axes.
+ * The same calculation is used by visuals and flight assistance.
+ */
+  getOffsetAt(time) {
+    const travel = this.demo.travel;
+    const record = travel.currentPresentation;
+
+    if (
+      !record ||
+      travel.navigation.currentSystemId !== this.systemId
+    ) {
+      return null;
+    }
+
+    const presentation = record.presentation;
+    const body = presentation.destination(this.bodyId, time);
+
+    const starId = record.solarSystem.stars[0]?.id;
+    const star = starId
+      ? presentation.destination(starId, time)
+      : null;
+
+    if (!body || !star || !Number.isFinite(body.radiusMetres)) {
+      return null;
+    }
+
+    const towardStar = star.position
+      .relativeTo(body.position)
+      .normalize();
+
+    if (towardStar.lengthSq() < 0.5) return null;
+
+    const reference =
+      Math.abs(towardStar.y) < 0.9
+        ? new THREE.Vector3(0, 1, 0)
+        : new THREE.Vector3(1, 0, 0);
+
+    const tangent = new THREE.Vector3()
+      .crossVectors(towardStar, reference)
+      .normalize();
+
+    return towardStar
+      .multiplyScalar(body.radiusMetres + 100_000)
+      .addScaledVector(tangent, 2_000);
+  }
+
   update(alpha = 1) {
     const travel = this.demo.travel;
     const record = travel.currentPresentation;
@@ -193,34 +240,17 @@ export class StarterStationVisual {
       return;
     }
 
-    // Calculate direction from astronomical positions without first
-    // converting both large positions to ordinary world coordinates.
-    const towardStar = star.position
-      .relativeTo(body.position)
-      .normalize();
+    const stationOffset = this.getOffsetAt(time);
 
-    if (towardStar.lengthSq() < 0.5) {
+    if (!stationOffset) {
       this.group.visible = false;
       this.label.hidden = true;
       return;
     }
 
-    // A tangent places the station beside the initial approach line.
-    const reference =
-      Math.abs(towardStar.y) < 0.9
-        ? new THREE.Vector3(0, 1, 0)
-        : new THREE.Vector3(1, 0, 0);
-
-    const tangent = new THREE.Vector3()
-      .crossVectors(towardStar, reference)
-      .normalize();
-
-    // Positions from the presentation are system-local astronomical
-    // positions. Convert to the current floating-origin coordinates.
     this.group.position
       .copy(bodyPosition)
-      .addScaledVector(towardStar, body.radiusMetres + 100_000)
-      .addScaledVector(tangent, 2_000);
+      .add(stationOffset);
 
     const camera = this.demo.engine.camera;
     camera.updateWorldMatrix(true, false);

@@ -546,6 +546,116 @@ export class PlanetaryExplorationEnvironment {
     return planetaryRotation(body, record.elapsed).rotation;
   }
 
+  updateStationVelocityAssist(delta) {
+    const station = this.starterStation;
+    const record = this.travel?.currentPresentation;
+
+    if (
+      !station ||
+      !record ||
+      !this.dynamics ||
+      !this.shipFrame ||
+      !Number.isFinite(delta) ||
+      delta <= 0 ||
+      this.travel.navigation.currentSystemId !== station.systemId ||
+      this.activeBodyId !== station.bodyId
+    ) {
+      this.stationAssistActive = false;
+      return;
+    }
+
+    const world = this.engine.world;
+    const ship = this.travel.flight.entity;
+
+    const transform = world.getComponent(ship, TransformComponent);
+    const flight = world.getComponent(ship, SpaceshipFlightComponent);
+    const state = world.getComponent(ship, SpaceshipStateComponent);
+    const propulsion = world.getComponent(ship, PropulsionStateComponent);
+
+    if (
+      !transform ||
+      !flight ||
+      flight.externalMovement ||
+      state?.state !== SpaceshipStateComponent.IN_FLIGHT ||
+      propulsion?.state !== PROPULSION_STATES.CONVENTIONAL
+    ) {
+      this.stationAssistActive = false;
+      return;
+    }
+
+    const bodyPosition = this.getBodyPosition(station.bodyId);
+
+    const time = record.elapsed ?? 0;
+    const previousTime =
+      time - delta * this.travel.simulationRate;
+
+    const offset = station.getOffsetAt(time);
+    const previousOffset = station.getOffsetAt(previousTime);
+
+    if (
+      !bodyPosition ||
+      !offset ||
+      !previousOffset ||
+      !this.orbitalVelocity
+    ) {
+      this.stationAssistActive = false;
+      return;
+    }
+
+    const stationPosition = bodyPosition.clone().add(offset);
+    const distance = transform.position.distanceTo(stationPosition);
+
+    // Separate entry and exit distances prevent rapid toggling.
+    const enterDistance = 2_000;
+    const exitDistance = 3_000;
+
+    if (this.stationAssistActive) {
+      if (distance > exitDistance) {
+        this.stationAssistActive = false;
+        return;
+      }
+    } else {
+      if (distance > enterDistance) return;
+      this.stationAssistActive = true;
+    }
+
+    // Station velocity = planet's orbital velocity plus the change
+    // in the station's offset relative to the planet.
+    const stationVelocity = offset
+      .clone()
+      .sub(previousOffset)
+      .divideScalar(delta)
+      .add(this.orbitalVelocity);
+
+    // Existing flight dynamics already account for the moving
+    // planetary frame when the ship is attached to it.
+    const frameVelocity =
+      this.shipFrame.parent !== null && this.frameVelocity
+        ? this.frameVelocity
+        : new THREE.Vector3();
+
+    // Leave the ship's controlled forward speed out of this correction.
+    // Throttle still moves the ship relative to the station.
+    const targetDrift = stationVelocity
+      .sub(frameVelocity)
+      .sub(this.dynamics.gravityVelocity);
+
+    const correction = targetDrift.sub(this.dynamics.frameDrift);
+    const correctionLength = correction.length();
+
+    if (correctionLength < 0.001) return;
+
+    // Limit acceleration so entering the area doesn't instantly snap
+    // the ship to the station's velocity.
+    const maximumAcceleration = 80;
+    const maximumChange = maximumAcceleration * delta;
+
+    this.dynamics.frameDrift.addScaledVector(
+      correction,
+      Math.min(1, maximumChange / correctionLength),
+    );
+  }
+
   updateBodyMotion(delta) {
     const record = this.travel.currentPresentation;
     const bodyId = this.terrain?.selectedBody?.id;
@@ -663,6 +773,8 @@ export class PlanetaryExplorationEnvironment {
         );
       this.initialFrameCapture = false;
     }
+
+    this.updateStationVelocityAssist(delta);
   }
 
   getObserverPosition(bodyId) {
