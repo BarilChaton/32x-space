@@ -49,6 +49,7 @@ import { TrafficVisuals } from '../simulation/trafficVisuals.js';
 import { SuitInventory } from '../resources/suitInventory.js';
 import { StarterStationVisual } from '../stations/starterStationVisual.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
+import { StationStorage } from '../stations/stationStorage.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -68,6 +69,7 @@ export class PlanetaryExplorationEnvironment {
     this.elements = elements;
     this.options = options;
     this.suitInventory = new SuitInventory();
+    this.stationStorage = new StationStorage();
     this.shipCargo = new SuitInventory({
       slots: 32,
       stackSize: 25,
@@ -945,6 +947,7 @@ export class PlanetaryExplorationEnvironment {
     gameState.stationLayoutVersion = this.stationLayoutVersion;
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();
+    gameState.stationStorage = this.stationStorage.serialize();
     gameState.playerMultiTool = {
       ...this.playerMultiTool,
       stats: { ...this.playerMultiTool.stats },
@@ -976,6 +979,7 @@ export class PlanetaryExplorationEnvironment {
     this.traffic.restore(gameState.traffic);
     this.suitInventory.restore(gameState.suitInventory ?? null);
     this.shipCargo.restore(gameState.shipCargo ?? null);
+    this.stationStorage.restore(gameState.stationStorage ?? null);
     this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
     if (
@@ -1062,6 +1066,7 @@ export class PlanetaryExplorationEnvironment {
     this.traffic.restore(gameState.traffic);
     this.suitInventory.restore(gameState.suitInventory ?? null);
     this.shipCargo.restore(gameState.shipCargo ?? null);
+    this.stationStorage.restore(gameState.stationStorage ?? null);
     this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
     this.releasePlanetFrame();

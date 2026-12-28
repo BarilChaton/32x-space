@@ -27,6 +27,7 @@ import { isSurfaceReplacementSafe } from './planetarySurfaceSession.js';
 import { SuitToolHud } from './suitToolHud.js';
 import { SuitMultiTool } from './suitMultiTool.js';
 import { getGood } from '../game/resources/goodsCatalogue.js';
+import { StationStorageHud } from './stationStorageHud.js';
 
 const CONTEXT = 'demo.planetary-walk';
 
@@ -54,6 +55,8 @@ export class PlanetaryShipSurface {
 
     this.stationOnFoot = false;
     this.stationBoardingDelay = 0;
+    this.stationStorageOpen = false;
+    this.stationStorageMessage = '';
 
     this.inventoryVisible = false;
     this.miningMessage = '';
@@ -130,6 +133,7 @@ export class PlanetaryShipSurface {
     this.hud.hidden = true;
 
     this.suitToolHud = new SuitToolHud();
+    this.stationStorageHud = new StationStorageHud();
     this.suitMultiTool = new SuitMultiTool(
       demo.engine.scene,
       demo.engine.camera,
@@ -164,6 +168,7 @@ export class PlanetaryShipSurface {
             )
           ) &&
           !this.pending &&
+          !this.stationStorageOpen &&
           (
             this.stationOnFoot ||
             this.isLookingAtShip()
@@ -188,10 +193,24 @@ export class PlanetaryShipSurface {
         );
         this.updateHud();
 
+        const stationInventory = this.stationStorageOpen
+          ? this.demo.stationStorage.forStation(
+            this.demo.starterStation.id,
+          )
+          : null;
+
+        this.stationStorageHud.update(
+          this.stationStorageOpen,
+          stationInventory,
+          this.demo.shipCargo,
+          this.stationStorageMessage,
+        );
+
         this.suitToolHud.update({
           visible:
             this.onFoot &&
-            !this.demo.travel.mapOpen,
+            !this.demo.travel.mapOpen &&
+            !this.stationStorageOpen,
 
           mining: Boolean(this.miningRockId),
 
@@ -203,7 +222,10 @@ export class PlanetaryShipSurface {
         });
 
         this.suitMultiTool.update({
-          visible: this.onFoot && !this.demo.travel.mapOpen,
+          visible:
+            this.onFoot &&
+            !this.demo.travel.mapOpen &&
+            !this.stationStorageOpen,
           mining: Boolean(this.miningRockId) && this.miningRockId === this.rockInspection?.id,
           target: this.rockHit?.point ?? null,
           delta,
@@ -291,6 +313,10 @@ export class PlanetaryShipSurface {
       return;
     }
 
+    if (this.updateStationStorage(input)) {
+      return;
+    }
+
     this.updateMining(input, delta);
     this.updateCargoTransfer(input);
 
@@ -311,6 +337,128 @@ export class PlanetaryShipSurface {
           this.pending = false;
         });
     }
+  }
+
+  canUseStationStorage() {
+    const station = this.demo.starterStation;
+    const record =
+      this.demo.travel.currentPresentation;
+
+    if (
+      !this.stationOnFoot ||
+      !this.onFoot ||
+      !station ||
+      !record ||
+      !station.layout ||
+      station.layout.version < 4 ||
+      this.demo.stationDocking?.mode !== 'docked' ||
+      this.demo.travel.navigation.currentSystemId !==
+      station.systemId ||
+      this.demo.activeBodyId !== station.bodyId ||
+      this.demo.travel.mapOpen ||
+      this.input.activeContext !== CONTEXT
+    ) {
+      return false;
+    }
+
+    const body = this.demo.getBodyPosition(
+      station.bodyId,
+    );
+
+    const offset = station.getOffsetAt(
+      record.elapsed ?? 0,
+    );
+
+    const player = this.world.getComponent(
+      this.player,
+      TransformComponent,
+    );
+
+    if (!body || !offset || !player) {
+      return false;
+    }
+
+    // Position of the left-hand concourse console.
+    const terminal = body
+      .clone()
+      .add(offset)
+      .add(station.dockingOffset)
+      .add(
+        new THREE.Vector3(
+          -27,
+          0.525,
+          190,
+        ),
+      );
+
+    return (
+      player.position.distanceTo(terminal) <= 3
+    );
+  }
+
+  /**
+   * Returns true while storage consumes the current input.
+   */
+  updateStationStorage(input) {
+    const available =
+      this.canUseStationStorage();
+
+    if (this.stationStorageOpen) {
+      if (
+        !input ||
+        !available ||
+        input.getAction('inventory').pressed
+      ) {
+        this.stationStorageOpen = false;
+        this.stationStorageMessage = '';
+        return true;
+      }
+
+      const station =
+        this.demo.stationStorage.forStation(
+          this.demo.starterStation.id,
+        );
+
+      if (
+        input.getAction('transferToShip').pressed
+      ) {
+        // B / LB: ship cargo → station storage.
+        const moved =
+          this.demo.shipCargo.transferAllTo(station);
+
+        this.stationStorageMessage = moved
+          ? `TRANSFERRED ${moved} UNITS TO STATION`
+          : 'NOTHING TRANSFERRED: SHIP EMPTY OR STATION FULL';
+      } else if (
+        input.getAction('transferToSuit').pressed
+      ) {
+        // N / RB: station storage → ship cargo.
+        const moved =
+          station.transferAllTo(this.demo.shipCargo);
+
+        this.stationStorageMessage = moved
+          ? `TRANSFERRED ${moved} UNITS TO SHIP`
+          : 'NOTHING TRANSFERRED: STATION EMPTY OR SHIP FULL';
+      }
+
+      return true;
+    }
+
+    if (
+      available &&
+      input?.getAction('interact').pressed
+    ) {
+      this.stationStorageOpen = true;
+      this.stationStorageMessage = '';
+
+      this.inventoryVisible = false;
+      this.miningRockId = null;
+      this.miningProgress = 0;
+
+      return true;
+    }
+
+    return false;
   }
 
   requestStationExit() {
@@ -851,6 +999,14 @@ export class PlanetaryShipSurface {
         this.hud.textContent += ` / ${this.miningMessage}`;
       }
 
+      if (
+        !this.stationStorageOpen &&
+        this.canUseStationStorage()
+      ) {
+        this.hud.textContent +=
+          ' / [E / WEST] STATION STORAGE';
+      }
+
       this.hud.textContent += ' / [I / Y] INVENTORY';
       if (this.inventoryVisible) {
         const stats = this.demo.playerMultiTool.stats;
@@ -892,6 +1048,7 @@ export class PlanetaryShipSurface {
     this.controller.characterContext = this.previousContext;
     this.input.unregisterContext(CONTEXT);
     this.suitToolHud.dispose();
+    this.stationStorageHud.dispose();
     this.suitMultiTool.dispose();
     this.hud.remove();
     this.flight.characterCamera.walkingMotion = this.previousWalkingMotion;

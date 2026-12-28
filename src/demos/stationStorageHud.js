@@ -1,0 +1,165 @@
+import {
+  getGood,
+} from '../game/resources/goodsCatalogue.js';
+
+/**
+ * Read-only storage display.
+ * Input is handled by PlanetaryShipSurface.
+ */
+export class StationStorageHud {
+  constructor() {
+    this.root = document.createElement('section');
+
+    this.root.setAttribute(
+      'aria-label',
+      'Station storage',
+    );
+
+    this.root.style.cssText = `
+      position: fixed;
+      right: 3%;
+      top: 18%;
+      z-index: 25;
+      width: min(760px, 94vw);
+      max-height: 70vh;
+      overflow: auto;
+      box-sizing: border-box;
+      padding: 18px;
+      border: 1px solid #527a85;
+      background: rgba(3, 12, 21, 0.96);
+      color: #d7f4f4;
+      font: 13px monospace;
+      pointer-events: none;
+    `;
+
+    const title = document.createElement('strong');
+
+    title.textContent =
+      'STATION STORAGE / DOCKED SHIP';
+
+    title.style.cssText = `
+      color: #8ef4de;
+      letter-spacing: 0.08em;
+    `;
+
+    const columns = document.createElement('div');
+
+    columns.style.cssText = `
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    `;
+
+    this.station = document.createElement('pre');
+    this.ship = document.createElement('pre');
+
+    for (const column of [this.station, this.ship]) {
+      column.style.cssText = `
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        flex: 1 1 220px;
+        margin: 0;
+        padding: 10px;
+        border: 1px solid #37545d;
+      `;
+
+      columns.append(column);
+    }
+
+    this.status = document.createElement('div');
+
+    this.status.style.cssText = `
+      color: #8ef4de;
+      margin-top: 12px;
+    `;
+
+    const hint = document.createElement('div');
+
+    hint.style.cssText = `
+      color: #9ab5bd;
+      margin-top: 12px;
+    `;
+
+    hint.textContent =
+      '[B / LB] TO STATION   ' +
+      '[N / RB] TO SHIP   ' +
+      '[I / Y] CLOSE';
+
+    this.root.append(
+      title,
+      columns,
+      this.status,
+      hint,
+    );
+
+    this.root.hidden = true;
+
+    document.body.append(this.root);
+
+    this.lastState = '';
+  }
+
+  update(open, station, ship, status = '') {
+    this.root.hidden = !open;
+
+    if (!open) return;
+
+    const state = JSON.stringify([
+      station.slots,
+      ship.slots,
+    ]);
+
+    if (state !== this.lastState) {
+      this.lastState = state;
+
+      const format = (title, inventory) => {
+        const used =
+          inventory.slots.filter(Boolean).length;
+
+        const totals = new Map();
+
+        for (const slot of inventory.slots) {
+          if (!slot) continue;
+
+          totals.set(
+            slot.resource,
+            (totals.get(slot.resource) ?? 0) +
+            slot.quantity,
+          );
+        }
+
+        const lines = [...totals].map(
+          ([id, quantity]) => {
+            const name =
+              getGood(id)?.name ?? id;
+
+            return `${name.toUpperCase()}: ${quantity}`;
+          },
+        );
+
+        return (
+          `${title}\n` +
+          `${used} / ${inventory.slotCount} SLOTS\n\n` +
+          (lines.join('\n') || 'EMPTY')
+        );
+      };
+
+      this.station.textContent = format(
+        'STATION',
+        station,
+      );
+
+      this.ship.textContent = format(
+        'SHIP CARGO',
+        ship,
+      );
+    }
+
+    this.status.textContent = status;
+  }
+
+  dispose() {
+    this.root.remove();
+  }
+}
