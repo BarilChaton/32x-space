@@ -127,7 +127,7 @@ export class PlanetaryShipSurface {
     this.suitMultiTool = new SuitMultiTool(
       demo.engine.scene,
       demo.engine.camera,
-      demo.travel.universe.manifest.masterSeed,
+      demo.playerMultiTool.seed,
       demo.engine.renderer,
     );
 
@@ -211,6 +211,17 @@ export class PlanetaryShipSurface {
         }
       },
     });
+  }
+
+  replaceMultiTool(seed) {
+    this.suitMultiTool.dispose();
+
+    this.suitMultiTool = new SuitMultiTool(
+      this.demo.engine.scene,
+      this.demo.engine.camera,
+      seed,
+      this.demo.engine.renderer,
+    );
   }
 
   get onFoot() {

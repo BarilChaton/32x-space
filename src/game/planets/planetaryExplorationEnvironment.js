@@ -86,6 +86,15 @@ export class PlanetaryExplorationEnvironment {
 
   async initialize() {
     const seed = this.options.seed ?? createSeed();
+
+    // Keep the original design seed so existing tool appearances
+    // remain unchanged when this feature is introduced.
+    this.playerMultiTool = {
+      version: 1,
+      id: `starting-tool:${String(seed)}`,
+      seed: String(seed),
+    };
+
     const generator = new UniverseGenerator(this.options.universeConfig);
     const universe = generator.generate(seed, undefined, {
       planetaryTerrainVersion: this.options.planetaryTerrainVersion,
@@ -692,6 +701,34 @@ export class PlanetaryExplorationEnvironment {
     };
   }
 
+  restorePlayerMultiTool(data) {
+    // Older saves have no separate tool identity. Keep the starting
+    // identity created from their saved universe seed.
+    if (data == null) return;
+
+    if (
+      data.version !== 1 ||
+      typeof data.id !== 'string' ||
+      data.id.length === 0 ||
+      typeof data.seed !== 'string' ||
+      data.seed.length === 0
+    ) {
+      throw new TypeError('Invalid saved multi-tool');
+    }
+
+    const restored = {
+      version: 1,
+      id: data.id,
+      seed: data.seed,
+    };
+
+    if (restored.seed !== this.playerMultiTool.seed) {
+      this.surface.replaceMultiTool(restored.seed);
+    }
+
+    this.playerMultiTool = restored;
+  }
+
   /** Captures stable exploration state; generated terrain and runtime frames are rebuilt. */
   captureSaveState() {
     if (this.travel.jump.pending) {
@@ -720,6 +757,7 @@ export class PlanetaryExplorationEnvironment {
     });
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();
+    gameState.playerMultiTool = { ...this.playerMultiTool };
     if (
       this.shipFrame.parent !== null &&
       Number.isFinite(this.frameBodyElapsed)
@@ -747,6 +785,7 @@ export class PlanetaryExplorationEnvironment {
     this.traffic.restore(gameState.traffic);
     this.suitInventory.restore(gameState.suitInventory ?? null);
     this.shipCargo.restore(gameState.shipCargo ?? null);
+    this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
     if (
       this.travel.navigation.currentSystemId !==
@@ -832,6 +871,7 @@ export class PlanetaryExplorationEnvironment {
     this.traffic.restore(gameState.traffic);
     this.suitInventory.restore(gameState.suitInventory ?? null);
     this.shipCargo.restore(gameState.shipCargo ?? null);
+    this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
     this.releasePlanetFrame();
     this.frameBodyId = null;
