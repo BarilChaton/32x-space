@@ -36,6 +36,8 @@ export class PlanetaryShipSurface {
     this.world = demo.engine.world;
     this.input = demo.engine.input;
     this.flight = demo.travel.flight;
+    this.previousWalkingMotion = this.flight.characterCamera.walkingMotion;
+    this.flight.characterCamera.walkingMotion = true;
     this.player = this.flight.player;
     this.ship = this.flight.entity;
     this.physics = demo.physics;
@@ -186,15 +188,12 @@ export class PlanetaryShipSurface {
         });
 
         this.suitMultiTool.update({
-          visible:
-            this.onFoot &&
-            !this.demo.travel.mapOpen,
-
-          mining:
-            Boolean(this.miningRockId) &&
-            this.miningRockId === this.rockInspection?.id,
-
+          visible: this.onFoot && !this.demo.travel.mapOpen,
+          mining: Boolean(this.miningRockId) && this.miningRockId === this.rockInspection?.id,
           target: this.rockHit?.point ?? null,
+          delta,
+          walkingSpeed: this.character.speed,
+          grounded: this.character.grounded,
         });
 
         if (
@@ -713,5 +712,6 @@ export class PlanetaryShipSurface {
     this.suitToolHud.dispose();
     this.suitMultiTool.dispose();
     this.hud.remove();
+    this.flight.characterCamera.walkingMotion = this.previousWalkingMotion;
   }
 }

@@ -365,13 +365,37 @@ export class SuitMultiTool {
 
     // Position relative to the camera. We can adjust this after testing.
     this.cameraOffset = new THREE.Vector3(0.31, -0.25, -0.7);
+
+    this.previousCameraRotation = new THREE.Quaternion();
+    this.hasPreviousCameraRotation = false;
+
+    this.swayX = 0;
+    this.swayY = 0;
+    this.walkAmount = 0;
+    this.walkPhase = 0;
+
+    this.motionOffset = new THREE.Vector3();
+    this.motionRotation = new THREE.Quaternion();
+    this.rotationDelta = new THREE.Quaternion();
+    this.rotationEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   }
 
-  update({ visible, mining, target }) {
+  update({
+    visible,
+    mining,
+    target,
+    delta = 0,
+    walkingSpeed = 0,
+    grounded = false,
+  }) {
     this.tool.visible = Boolean(visible);
 
     if (!visible) {
       this.beam.visible = false;
+      this.hasPreviousCameraRotation = false;
+      this.swayX = 0;
+      this.swayY = 0;
+      this.walkAmount = 0;
       return;
     }
 
@@ -379,13 +403,106 @@ export class SuitMultiTool {
     this.camera.getWorldPosition(this.cameraPosition);
     this.camera.getWorldQuaternion(this.cameraRotation);
 
-    this.tool.position
+    const dt = Math.min(Math.max(delta, 0), 0.05);
+
+    if (!this.hasPreviousCameraRotation) {
+      this.previousCameraRotation.copy(this.cameraRotation);
+      this.hasPreviousCameraRotation = true;
+    }
+
+    // Measure the camera's rotation since the previous frame.
+    this.rotationDelta
+      .copy(this.previousCameraRotation)
+      .invert()
+      .multiply(this.cameraRotation);
+
+    this.rotationEuler.setFromQuaternion(
+      this.rotationDelta,
+      'YXZ',
+    );
+
+    this.previousCameraRotation.copy(this.cameraRotation);
+
+    const safeDelta = Math.max(dt, 0.001);
+
+    // Counter-movement gives the tool a small sense of inertia.
+    const targetSwayX = THREE.MathUtils.clamp(
+      -this.rotationEuler.y / safeDelta * 0.018,
+      -0.045,
+      0.045,
+    );
+
+    const targetSwayY = THREE.MathUtils.clamp(
+      -this.rotationEuler.x / safeDelta * 0.018,
+      -0.035,
+      0.035,
+    );
+
+    const smoothing = 1 - Math.exp(-9 * dt);
+
+    this.swayX = THREE.MathUtils.lerp(
+      this.swayX,
+      targetSwayX,
+      smoothing,
+    );
+
+    this.swayY = THREE.MathUtils.lerp(
+      this.swayY,
+      targetSwayY,
+      smoothing,
+    );
+
+    const targetWalkAmount =
+      grounded && Number.isFinite(walkingSpeed)
+        ? THREE.MathUtils.clamp(walkingSpeed / 4, 0, 1)
+        : 0;
+
+    this.walkAmount = THREE.MathUtils.lerp(
+      this.walkAmount,
+      targetWalkAmount,
+      1 - Math.exp(-10 * dt),
+    );
+
+    this.walkPhase += dt * (7 + targetWalkAmount * 3);
+
+    const walkX =
+      Math.sin(this.walkPhase) * 0.012 * this.walkAmount;
+
+    const walkY =
+      Math.abs(Math.cos(this.walkPhase)) *
+      0.016 *
+      this.walkAmount;
+
+    this.motionOffset
       .copy(this.cameraOffset)
+      .add(
+        new THREE.Vector3(
+          this.swayX + walkX,
+          this.swayY + walkY,
+          0,
+        ),
+      );
+
+    this.tool.position
+      .copy(this.motionOffset)
       .applyQuaternion(this.cameraRotation)
       .add(this.cameraPosition);
 
-    this.tool.quaternion.copy(this.cameraRotation);
-    this.tool.updateWorldMatrix(true, true);
+    this.motionRotation.setFromEuler(
+      new THREE.Euler(
+        this.swayY * 0.5,
+        -this.swayX * 0.5,
+        -this.swayX * 0.5 +
+        Math.sin(this.walkPhase) * 0.015 * this.walkAmount,
+        'YXZ',
+      ),
+    );
+
+    this.tool.quaternion
+      .copy(this.cameraRotation)
+      .multiply(this.motionRotation);
+
+    this.tool.updateWorldMatrix(true, true); pplanetaryShipSurface
 
     this.beam.visible = Boolean(mining && target);
 
