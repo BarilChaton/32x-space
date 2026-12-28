@@ -326,22 +326,95 @@ export class StarterStationVisual {
       }
     }
 
-    // Four solid cargo crates near the corners.
-    for (const x of [-46, 46]) {
-      for (const z of [-42, 42]) {
-        addBox(
-          [7, 5, 7],
-          [x, padY + 2.5, z],
-          crateMaterial,
-        );
+    // Use a separate random stream so cargo changes do not affect
+    // the station's existing structure or colours.
+    const cargoRandom = new SeededRandom(
+      `${seed}:${this.id}:cargo-v1`,
+    );
 
-        // Small illuminated label on the crate.
-        addDetail(
-          [4, 0.4, 0.1],
-          [x, padY + 3.8, z + 3.56],
-          lights,
-        );
+    // The first material is already registered above.
+    // Register the two additional materials for cleanup.
+    const cargoColours = [
+      crateMaterial,
+
+      new THREE.MeshBasicMaterial({
+        color: 0x647d78,
+      }),
+
+      new THREE.MeshBasicMaterial({
+        color: 0x6a728b,
+      }),
+    ];
+
+    this.materials.push(
+      ...cargoColours.slice(1),
+    );
+
+    // Safe cargo slots around the outside of the landing area.
+    // The centre of the hangar stays clear for docking and boarding.
+    const cargoSlots = [];
+
+    for (const x of [-46, 46]) {
+      for (const z of [-42, -28, 28, 42]) {
+        cargoSlots.push({ x, z });
       }
+    }
+
+    for (const x of [-30, 30]) {
+      for (const z of [-46, 46]) {
+        cargoSlots.push({ x, z });
+      }
+    }
+
+    // Shuffle the slots without replacement.
+    // Two crates can never be assigned to the same slot.
+    for (let i = cargoSlots.length - 1; i > 0; i--) {
+      const j = Math.floor(
+        cargoRandom.float() * (i + 1),
+      );
+
+      [cargoSlots[i], cargoSlots[j]] = [
+        cargoSlots[j],
+        cargoSlots[i],
+      ];
+    }
+
+    // Generate between four and eight crates.
+    const crateCount =
+      4 + Math.floor(cargoRandom.float() * 5);
+
+    for (const { x, z } of cargoSlots.slice(0, crateCount)) {
+      const width = cargoRandom.float(4, 8);
+      const height = cargoRandom.float(3, 7);
+      const depth = cargoRandom.float(4, 8);
+
+      const materialIndex = Math.floor(
+        cargoRandom.float() * cargoColours.length,
+      );
+
+      const material = cargoColours[materialIndex];
+
+      // addBox creates both the visual mesh and a solid station part.
+      addBox(
+        [width, height, depth],
+        [x, padY + height / 2, z],
+        material,
+      );
+
+      // Illuminated label on one side of the crate.
+      addDetail(
+        [
+          Math.min(4, width - 0.4),
+          0.4,
+          0.1,
+        ],
+        [
+          x,
+          padY + height * 0.7,
+          z + depth / 2 + 0.06,
+        ],
+        lights,
+      );
     }
 
     this.demo.engine.scene.add(this.group);
