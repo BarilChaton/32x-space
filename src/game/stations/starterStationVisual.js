@@ -1241,6 +1241,18 @@ export class StarterStationVisual {
       .copy(bodyPosition)
       .add(stationOffset);
 
+    // Keep the station visual aligned with the docked ship and player.
+    const docking = this.demo.stationDocking;
+
+    if (docking?.mode === 'docked') {
+      const ship = this.demo.engine.renderSystem.getInterpolatedTransform(
+        travel.flight.entity,
+        alpha,
+      );
+
+      this.group.position.copy(ship.position).sub(docking.relative);
+    }
+
     const camera = this.demo.engine.camera;
     camera.updateWorldMatrix(true, false);
 

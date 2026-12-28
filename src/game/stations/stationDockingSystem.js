@@ -408,6 +408,12 @@ export class StationDockingSystem {
       }
 
       transform.rotation.copy(nextRotation);
+    } else if (
+      this.mode === 'approach' ||
+      this.mode === 'docked' ||
+      this.mode === 'departure'
+    ) {
+      transform.rotation.copy(dockingRotation);
     }
 
     const goal =
@@ -460,6 +466,15 @@ export class StationDockingSystem {
       this.release(flight, stationVelocity);
       d.landing.notify('DOCKING PATH BLOCKED');
       return;
+    }
+
+    if (
+      this.mode === 'approach' ||
+      this.mode === 'docked' ||
+      this.mode === 'departure'
+    ) {
+      d.shipFrame.commit();
+      d.travel.flight.frames.sync();
     }
 
     if (this.relative.distanceTo(goal) < 0.001) {
