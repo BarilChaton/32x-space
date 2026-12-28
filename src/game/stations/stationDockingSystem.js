@@ -33,6 +33,7 @@ export class StationDockingSystem {
 
     // Ship position relative to the station centre.
     this.relative = new THREE.Vector3();
+    this.brakingVelocity = new THREE.Vector3();
   }
 
   get busy() {
@@ -40,7 +41,11 @@ export class StationDockingSystem {
   }
 
   get message() {
-    if (this.mode === 'approach' || this.mode === 'align') {
+    if (
+      this.mode === 'braking' ||
+      this.mode === 'approach' ||
+      this.mode === 'align'
+    ) {
       return 'DOCKING ASSIST ENGAGED / Q CANCEL';
     }
 
@@ -235,7 +240,11 @@ export class StationDockingSystem {
       }
 
       this.relative.copy(transform.position).sub(centre);
-      this.mode = 'align';
+
+      // Store the ship's current movement relative to the station.
+      // The docking system will reduce it gradually.
+      this.brakingVelocity.copy(relativeVelocity);
+      this.mode = 'braking';
 
       flight.motionLocked = true;
       flight.speed = 0;
@@ -245,17 +254,32 @@ export class StationDockingSystem {
 
       d.dynamics.gravityVelocity.set(0, 0, 0);
       d.dynamics.frameDrift.set(0, 0, 0);
+
+      // Flight has already advanced this simulation tick.
+      // Begin braking on the next tick.
+      return;
     }
 
     if (
       (
+        this.mode === 'braking' ||
         this.mode === 'align' ||
         this.mode === 'approach' ||
         this.mode === 'departure'
       ) &&
       input?.getAction('cancelDrive').pressed
     ) {
-      this.release(flight, stationVelocity);
+      const remainingVelocity =
+        this.mode === 'braking'
+          ? this.brakingVelocity.clone()
+          : null;
+
+      this.release(
+        flight,
+        stationVelocity,
+        remainingVelocity,
+      );
+
       return;
     }
 
@@ -264,6 +288,67 @@ export class StationDockingSystem {
       input?.getAction('takeoff').pressed
     ) {
       this.mode = 'departure';
+    }
+
+    if (this.mode === 'braking') {
+      const speed = this.brakingVelocity.length();
+
+      // Metres per second squared.
+      const brakingAcceleration = 30;
+
+      const nextSpeed = Math.max(
+        0,
+        speed - brakingAcceleration * delta,
+      );
+
+      if (speed > 0) {
+        // Use the average speed over this tick for smooth movement.
+        this.relative.addScaledVector(
+          this.brakingVelocity,
+          ((speed + nextSpeed) * 0.5 * delta) / speed,
+        );
+
+        this.brakingVelocity.multiplyScalar(
+          nextSpeed / speed,
+        );
+      }
+
+      const desired = centre.clone().add(this.relative);
+
+      if (transform.position.distanceTo(desired) > 250) {
+        this.release(flight, stationVelocity);
+        d.landing.notify('DOCKING INTERRUPTED');
+        return;
+      }
+
+      const result = d.physics.resolveBoxMovement(
+        ship,
+        transform.position,
+        desired,
+        transform.rotation,
+        collider.halfExtents,
+        2,
+      );
+
+      transform.position.copy(result.position);
+
+      d.physics.setPose(
+        ship,
+        transform.position,
+        transform.rotation,
+      );
+
+      if (result.collided) {
+        this.release(flight, stationVelocity);
+        d.landing.notify('DOCKING PATH BLOCKED');
+        return;
+      }
+
+      if (nextSpeed === 0) {
+        this.mode = 'align';
+      }
+
+      return;
     }
 
     // The current station is aligned with the system axes.
@@ -365,7 +450,7 @@ export class StationDockingSystem {
     }
   }
 
-  release(flight, stationVelocity) {
+  release(flight, stationVelocity, relativeVelocity = null) {
     const d = this.demo;
 
     flight.motionLocked = false;
@@ -384,10 +469,15 @@ export class StationDockingSystem {
       d.dynamics.frameDrift
         .copy(stationVelocity)
         .sub(frameVelocity);
+
+      if (relativeVelocity) {
+        d.dynamics.frameDrift.add(relativeVelocity);
+      }
     } else {
       d.dynamics.frameDrift.set(0, 0, 0);
     }
 
+    this.brakingVelocity.set(0, 0, 0);
     this.mode = 'idle';
     this.mustClear = true;
   }
