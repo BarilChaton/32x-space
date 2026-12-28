@@ -28,8 +28,9 @@ import { SuitToolHud } from './suitToolHud.js';
 import { SuitMultiTool } from './suitMultiTool.js';
 import { getGood } from '../game/resources/goodsCatalogue.js';
 import {
-  formatRefineryFailure,
-  STARTER_REFINERY_RECIPE,
+  facilityName,
+  facilityRecipes,
+  formatProductionFailure,
   StationStorageHud,
 } from './stationStorageHud.js';
 
@@ -62,6 +63,14 @@ export const PLANETARY_WALK_BINDINGS = {
     { type: 'key', code: 'KeyC' },
     { type: 'button', index: 13 },
   ],
+  nextFacility: [
+    { type: 'key', code: 'KeyQ' },
+    { type: 'button', index: 14 },
+  ],
+  nextRecipe: [
+    { type: 'key', code: 'KeyT' },
+    { type: 'button', index: 15 },
+  ],
 };
 
 /** Connects the existing pilot, ship, and planet-local character controller. */
@@ -90,6 +99,8 @@ export class PlanetaryShipSurface {
     this.stationBoardingDelay = 0;
     this.stationStorageOpen = false;
     this.stationStorageMessage = '';
+    this.stationFacilityIndex = 0;
+    this.stationRecipeIndex = 0;
 
     this.inventoryVisible = false;
     this.miningMessage = '';
@@ -203,7 +214,10 @@ export class PlanetaryShipSurface {
           stationInventory,
           this.demo.shipCargo,
           this.stationStorageMessage,
-          this.demo.productionFacility,
+          this.demo.productionFacilities[this.stationFacilityIndex],
+          facilityRecipes(
+            this.demo.productionFacilities[this.stationFacilityIndex],
+          )[this.stationRecipeIndex],
         );
 
         this.suitToolHud.update({
@@ -386,6 +400,9 @@ export class PlanetaryShipSurface {
       const station = this.demo.stationStorage.forStation(
         this.demo.starterStation.id,
       );
+      const facilities = this.demo.productionFacilities;
+      const facility = facilities[this.stationFacilityIndex];
+      const recipes = facilityRecipes(facility);
 
       if (input.getAction('transferToShip').pressed) {
         // B / LB: ship cargo → station storage.
@@ -402,16 +419,22 @@ export class PlanetaryShipSurface {
           ? `TRANSFERRED ${moved} UNITS TO SHIP`
           : 'NOTHING TRANSFERRED: STATION EMPTY OR SHIP FULL';
       } else if (input.getAction('startRefinery').pressed) {
-        const result = this.demo.productionFacility.start(
-          STARTER_REFINERY_RECIPE,
-        );
+        const result = facility.start(recipes[this.stationRecipeIndex].id);
         this.stationStorageMessage = result.success
-          ? 'REFINERY BATCH STARTED'
-          : formatRefineryFailure(result);
+          ? `${facilityName(facility)} BATCH STARTED`
+          : formatProductionFailure(result);
       } else if (input.getAction('cancelRefinery').pressed) {
-        this.stationStorageMessage = this.demo.productionFacility.cancel()
-          ? 'REFINERY BATCH CANCELLED'
-          : 'REFINERY IS IDLE';
+        this.stationStorageMessage = facility.cancel()
+          ? `${facilityName(facility)} BATCH CANCELLED`
+          : `${facilityName(facility)} IS IDLE`;
+      } else if (input.getAction('nextFacility').pressed) {
+        this.stationFacilityIndex =
+          (this.stationFacilityIndex + 1) % facilities.length;
+        this.stationRecipeIndex = 0;
+        this.stationStorageMessage = '';
+      } else if (input.getAction('nextRecipe').pressed) {
+        this.stationRecipeIndex = (this.stationRecipeIndex + 1) % recipes.length;
+        this.stationStorageMessage = '';
       }
 
       return true;

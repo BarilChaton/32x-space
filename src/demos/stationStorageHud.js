@@ -1,9 +1,17 @@
 import { getGood } from '../game/resources/goodsCatalogue.js';
-import { getRecipe } from '../game/resources/productionRecipes.js';
+import { getRecipe, RECIPES } from '../game/resources/productionRecipes.js';
 
-export const STARTER_REFINERY_RECIPE = 'industrial_refined_metal';
+export function facilityRecipes(facility) {
+  return Object.values(RECIPES).filter(
+    (recipe) => recipe.facility === facility.type,
+  );
+}
 
-export function formatRefineryFailure(result) {
+export function facilityName(facility) {
+  return facility.type.replaceAll('-', ' ').toUpperCase();
+}
+
+export function formatProductionFailure(result) {
   if (result.reason === 'missing-input') {
     const name = getGood(result.goodId)?.name ?? result.goodId;
     return `MISSING INPUT: ${name.toUpperCase()} ${result.available} / ${result.required}`;
@@ -12,9 +20,9 @@ export function formatRefineryFailure(result) {
     return 'OUTPUT STORAGE FULL - FREE STATION SPACE';
   }
   if (result.reason === 'facility-busy') {
-    return 'REFINERY ALREADY RUNNING';
+    return 'FACILITY ALREADY RUNNING';
   }
-  return `REFINERY ERROR: ${result.reason}`;
+  return `PRODUCTION ERROR: ${result.reason}`;
 }
 
 /**
@@ -104,8 +112,10 @@ export class StationStorageHud {
       '[B / LB] TO STATION   ' +
       '[N / RB] TO SHIP   ' +
       '[I / Y] CLOSE\n' +
-      '[R / D-PAD UP] START REFINERY   ' +
-      '[C / D-PAD DOWN] CANCEL REFINERY';
+      '[Q / D-PAD LEFT] NEXT FACILITY   ' +
+      '[T / D-PAD RIGHT] NEXT RECIPE\n' +
+      '[R / D-PAD UP] START   ' +
+      '[C / D-PAD DOWN] CANCEL';
     hint.style.whiteSpace = 'pre-wrap';
 
     this.root.append(title, columns, this.refinery, this.status, hint);
@@ -117,7 +127,7 @@ export class StationStorageHud {
     this.lastState = '';
   }
 
-  update(open, station, ship, status, facility) {
+  update(open, station, ship, status, facility, recipe) {
     this.root.hidden = !open;
 
     if (!open) return;
@@ -160,12 +170,12 @@ export class StationStorageHud {
     }
 
     this.status.textContent =
-      status === 'REFINERY BATCH STARTED' && !facility.isRunning ? '' : status;
-    const recipe = getRecipe(facility.recipeId ?? STARTER_REFINERY_RECIPE);
+      status.endsWith(' BATCH STARTED') && !facility.isRunning ? '' : status;
     const running = facility.isRunning;
+    const activeRecipe = running ? getRecipe(facility.recipeId) : null;
     const check =
       running && facility.remainingSeconds === 0
-        ? facility.checkRecipe(recipe.id)
+        ? facility.checkRecipe(activeRecipe.id)
         : null;
     const productionState = !running
       ? 'IDLE'
@@ -183,11 +193,15 @@ export class StationStorageHud {
         )
         .join(', ');
     this.refinery.textContent =
-      `REFINERY: ${recipe.name.toUpperCase()}\n` +
+      `${facilityName(facility)}: ${recipe.name.toUpperCase()}\n` +
       `${quantities(recipe.inputs)} -> ${quantities(recipe.outputs)}\n` +
+      (running && activeRecipe.id !== recipe.id
+        ? `ACTIVE JOB: ${activeRecipe.name.toUpperCase()}\n` +
+          `${quantities(activeRecipe.inputs)} -> ${quantities(activeRecipe.outputs)}\n`
+        : '') +
       `STATE: ${productionState}   REMAINING: ${remaining}` +
       (productionState === 'BLOCKED'
-        ? `\n${formatRefineryFailure(check)}`
+        ? `\n${formatProductionFailure(check)}`
         : '');
   }
 

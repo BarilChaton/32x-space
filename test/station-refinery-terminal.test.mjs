@@ -8,6 +8,7 @@ import {
 import { StationStorageHud } from '../src/demos/stationStorageHud.js';
 import { ProductionFacility } from '../src/game/economy/productionFacility.js';
 import { FACILITY_TYPES } from '../src/game/resources/productionRecipes.js';
+import { facilityRecipes } from '../src/demos/stationStorageHud.js';
 import { SuitInventory } from '../src/game/resources/suitInventory.js';
 import { StationStorage } from '../src/game/stations/stationStorage.js';
 
@@ -52,6 +53,11 @@ function fixture() {
     type: FACILITY_TYPES.REFINERY,
     inventory,
   });
+  const assembler = new ProductionFacility({
+    id: 'starter:component-factory',
+    type: FACILITY_TYPES.COMPONENT_FACTORY,
+    inventory,
+  });
   const shipCargo = new SuitInventory();
   const surface = Object.create(PlanetaryShipSurface.prototype);
   Object.assign(surface, {
@@ -60,9 +66,12 @@ function fixture() {
       stationStorage,
       shipCargo,
       productionFacility: facility,
+      productionFacilities: [facility, assembler],
     },
     stationStorageOpen: false,
     stationStorageMessage: '',
+    stationFacilityIndex: 0,
+    stationRecipeIndex: 0,
     canUseStationStorage: () => true,
   });
   const hud = new StationStorageHud();
@@ -85,7 +94,10 @@ function fixture() {
       inventory,
       shipCargo,
       surface.stationStorageMessage,
-      facility,
+      surface.demo.productionFacilities[surface.stationFacilityIndex],
+      facilityRecipes(
+        surface.demo.productionFacilities[surface.stationFacilityIndex],
+      )[surface.stationRecipeIndex],
     );
   }
   return {
@@ -93,6 +105,7 @@ function fixture() {
     inventory,
     shipCargo,
     facility,
+    assembler,
     hud,
     press,
     render,
@@ -114,6 +127,8 @@ for (const device of [
     toStation: ['KeyB'],
     toShip: ['KeyN'],
     close: ['KeyI'],
+    nextFacility: ['KeyQ'],
+    nextRecipe: ['KeyT'],
   },
   {
     name: 'gamepad',
@@ -123,6 +138,8 @@ for (const device of [
     toStation: [null, 4],
     toShip: [null, 5],
     close: [null, 3],
+    nextFacility: [null, 14],
+    nextRecipe: [null, 15],
   },
 ]) {
   test(`${device.name} terminal controls operate independently`, () => {
@@ -158,6 +175,64 @@ for (const device of [
       assert.equal(f.shipCargo.slots.filter(Boolean).length, 4);
       f.press(...device.close);
       assert.equal(f.surface.stationStorageOpen, false);
+    } finally {
+      f.close();
+    }
+  });
+
+  test(`${device.name} selects recipes and facilities without starting production`, () => {
+    const f = fixture();
+    try {
+      f.press(...device.open);
+      f.inventory.add('copper_ore', 100);
+      f.press(...device.nextRecipe);
+      f.render();
+      assert.match(f.hud.refinery.textContent, /REFINED COPPER BATCH/);
+      assert.match(
+        f.hud.refinery.textContent,
+        /100 COPPER ORE -> 50 REFINED COPPER/,
+      );
+      assert.equal(f.facility.isRunning, false);
+      f.press(...device.start);
+      f.press(...device.nextRecipe);
+      f.render();
+      assert.match(
+        f.hud.refinery.textContent,
+        /ACTIVE JOB: REFINED COPPER BATCH/,
+      );
+      assert.match(
+        f.hud.refinery.textContent,
+        /100 COPPER ORE -> 50 REFINED COPPER/,
+      );
+      f.press(...device.nextFacility);
+      f.render();
+      assert.match(
+        f.hud.refinery.textContent,
+        /COMPONENT FACTORY: ELECTRONICS BATCH/,
+      );
+      assert.match(
+        f.hud.refinery.textContent,
+        /20 REFINED METAL, 20 REFINED COPPER -> 5 ELECTRONICS/,
+      );
+      f.press(...device.start);
+      assert.match(
+        f.surface.stationStorageMessage,
+        /MISSING INPUT: REFINED METAL/,
+      );
+      assert.equal(f.assembler.isRunning, false);
+      f.inventory.add('refined_metal', 20);
+      f.inventory.add('refined_copper', 20);
+      f.press(...device.start);
+      assert.equal(f.assembler.isRunning, true);
+      f.press(...device.cancel);
+      assert.equal(f.assembler.isRunning, false);
+      assert.equal(f.facility.isRunning, true);
+      f.press(...device.nextRecipe);
+      f.render();
+      assert.match(f.hud.refinery.textContent, /HULL COMPONENT BATCH/);
+      f.press(...device.nextFacility);
+      f.press(...device.cancel);
+      assert.equal(f.facility.isRunning, false);
     } finally {
       f.close();
     }

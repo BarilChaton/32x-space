@@ -128,6 +128,15 @@ export const GOODS = Object.freeze({
     cargoVolume: 1,
   }),
 
+  refined_copper: Object.freeze({
+    id: 'refined_copper',
+    name: 'Refined Copper',
+    category: 'refined-material',
+    stackSize: 25,
+    storageType: STORAGE_TYPES.CONTAINER,
+    cargoVolume: 1,
+  }),
+
   electronics: Object.freeze({
     id: 'electronics',
     name: 'Electronics',

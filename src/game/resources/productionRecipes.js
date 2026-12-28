@@ -51,6 +51,35 @@ export const RECIPES = Object.freeze({
     ]),
   }),
 
+  industrial_refined_copper: Object.freeze({
+    id: 'industrial_refined_copper',
+    name: 'Refined Copper Batch',
+    scale: PRODUCTION_SCALES.INDUSTRIAL,
+    facility: FACILITY_TYPES.REFINERY,
+    durationSeconds: 60,
+    inputs: Object.freeze([
+      Object.freeze({ goodId: 'copper_ore', quantity: 100 }),
+    ]),
+    outputs: Object.freeze([
+      Object.freeze({ goodId: 'refined_copper', quantity: 50 }),
+    ]),
+  }),
+
+  industrial_electronics: Object.freeze({
+    id: 'industrial_electronics',
+    name: 'Electronics Batch',
+    scale: PRODUCTION_SCALES.INDUSTRIAL,
+    facility: FACILITY_TYPES.COMPONENT_FACTORY,
+    durationSeconds: 45,
+    inputs: Object.freeze([
+      Object.freeze({ goodId: 'refined_metal', quantity: 20 }),
+      Object.freeze({ goodId: 'refined_copper', quantity: 20 }),
+    ]),
+    outputs: Object.freeze([
+      Object.freeze({ goodId: 'electronics', quantity: 5 }),
+    ]),
+  }),
+
   industrial_hull_components: Object.freeze({
     id: 'industrial_hull_components',
     name: 'Hull Component Batch',

@@ -15,6 +15,7 @@ import { ProductionFacility } from '../src/game/economy/productionFacility.js';
 import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryExplorationEnvironment.js';
 import { StationStorage } from '../src/game/stations/stationStorage.js';
 import { FACILITY_TYPES } from '../src/game/resources/productionRecipes.js';
+import { SuitInventory } from '../src/game/resources/suitInventory.js';
 
 function count(inventory, goodId) {
   return inventory.slots.reduce(
@@ -141,6 +142,68 @@ test('a cancelled job does not consume its inputs', () => {
   assert.equal(facility.isRunning, false);
   assert.equal(count(facility.storage, 'iron'), 100);
   assert.equal(count(facility.storage, 'refined_metal'), 0);
+});
+
+test('shared station facilities refine copper and assemble electronics', () => {
+  const demo = explorationFixture();
+  try {
+    const [refinery, factory] = demo.productionFacilities;
+    const inventory = refinery.storage;
+    assert.strictEqual(factory.storage, inventory);
+    inventory.add('iron', 100);
+    inventory.add('copper_ore', 100);
+    assert.equal(refinery.start('industrial_refined_metal').success, true);
+    demo.engine.world.fixedUpdate(60);
+    assert.equal(refinery.start('industrial_refined_copper').success, true);
+    demo.engine.world.fixedUpdate(60);
+    assert.equal(factory.start('industrial_electronics').success, true);
+    demo.engine.world.fixedUpdate(45);
+    assert.equal(count(inventory, 'iron'), 0);
+    assert.equal(count(inventory, 'copper_ore'), 0);
+    assert.equal(count(inventory, 'refined_metal'), 30);
+    assert.equal(count(inventory, 'refined_copper'), 30);
+    assert.equal(count(inventory, 'electronics'), 5);
+    demo.engine.world.fixedUpdate(120);
+    assert.equal(count(inventory, 'electronics'), 5);
+  } finally {
+    demo.engine.world.dispose();
+  }
+});
+
+test('component production is atomic when inputs or output space are missing', () => {
+  const inventory = new SuitInventory({ slots: 3 });
+  const factory = new ProductionFacility({
+    id: 'factory',
+    type: FACILITY_TYPES.COMPONENT_FACTORY,
+    inventory,
+  });
+  inventory.add('refined_metal', 21);
+  let before = inventory.serialize();
+  assert.equal(factory.start('industrial_electronics').reason, 'missing-input');
+  assert.deepEqual(inventory.serialize(), before);
+  inventory.add('refined_copper', 21);
+  inventory.add('stone', 25);
+  before = inventory.serialize();
+  assert.equal(factory.start('industrial_electronics').reason, 'insufficient-output-space');
+  assert.deepEqual(inventory.serialize(), before);
+  inventory.slots[2] = null;
+  assert.equal(factory.start('industrial_electronics').success, true);
+  inventory.add('stone', 25);
+  before = inventory.serialize();
+  assert.equal(factory.update(45).reason, 'insufficient-output-space');
+  assert.deepEqual(inventory.serialize(), before);
+  assert.equal(factory.cancel(), true);
+  assert.deepEqual(inventory.serialize(), before);
+  assert.equal(count(inventory, 'electronics'), 0);
+  inventory.slots[2] = null;
+  assert.equal(factory.start('industrial_electronics').success, true);
+  inventory.add('stone', 25);
+  assert.equal(factory.update(45).status, 'blocked');
+  inventory.slots[2] = null;
+  assert.equal(factory.update(0).status, 'completed');
+  assert.equal(count(inventory, 'refined_metal'), 1);
+  assert.equal(count(inventory, 'refined_copper'), 1);
+  assert.equal(count(inventory, 'electronics'), 5);
 });
 
 test('a station refinery uses station storage and advances on fixed simulation time', () => {
@@ -443,7 +506,7 @@ for (const mode of ['surface', 'flight']) {
       const state = JSON.parse(
         JSON.stringify(source.captureSaveState().gameState),
       );
-      assert.deepEqual(state.starterStationProduction, {
+      assert.deepEqual(state.starterStationFacilities.facilities[0].job, {
         version: 1,
         recipeId: 'industrial_refined_metal',
         remainingSeconds: 40,
@@ -499,6 +562,88 @@ test('a completed station job is not repeated after loading', async () => {
   }
 });
 
+test('both station jobs resume against shared storage without offline progress', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    const [refinery, factory] = source.productionFacilities;
+    const inventory = refinery.storage;
+    inventory.add('copper_ore', 100);
+    inventory.add('refined_metal', 40);
+    inventory.add('refined_copper', 20);
+    assert.equal(refinery.start('industrial_refined_copper').success, true);
+    assert.equal(factory.start('industrial_electronics').success, true);
+    source.engine.world.fixedUpdate(20);
+    const state = JSON.parse(JSON.stringify(source.captureSaveState().gameState));
+    await restoreStationThroughExploration(destination, state);
+    const [restoredRefinery, restoredFactory] = destination.productionFacilities;
+    assert.strictEqual(restoredRefinery.storage, restoredFactory.storage);
+    assert.equal(restoredRefinery.remainingSeconds, 40);
+    assert.equal(restoredFactory.remainingSeconds, 25);
+    destination.engine.world.update(3600);
+    assert.equal(restoredFactory.remainingSeconds, 25);
+    destination.travel.navigation.currentSystemId = 'away';
+    destination.engine.world.fixedUpdate(25);
+    assert.equal(count(restoredFactory.storage, 'electronics'), 5);
+    destination.engine.world.fixedUpdate(15);
+    assert.equal(count(restoredFactory.storage, 'refined_copper'), 50);
+    assert.equal(count(restoredFactory.storage, 'refined_metal'), 20);
+    destination.engine.world.fixedUpdate(60);
+    assert.equal(count(restoredFactory.storage, 'electronics'), 5);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('legacy refinery jobs restore while the new component factory starts idle', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    source.productionFacility.storage.add('iron', 100);
+    source.productionFacility.start('industrial_refined_metal');
+    source.engine.world.fixedUpdate(20);
+    const state = JSON.parse(JSON.stringify(source.captureSaveState().gameState));
+    state.starterStationProduction = state.starterStationFacilities.facilities[0].job;
+    delete state.starterStationFacilities;
+    destination.productionFacilities[1].storage.add('refined_metal', 20);
+    destination.productionFacilities[1].storage.add('refined_copper', 20);
+    destination.productionFacilities[1].start('industrial_electronics');
+    await restoreStationThroughExploration(destination, state);
+    assert.equal(destination.productionFacility.remainingSeconds, 40);
+    assert.equal(destination.productionFacilities[1].isRunning, false);
+    assert.strictEqual(destination.productionFacilities[1].storage, destination.productionFacility.storage);
+    destination.engine.world.fixedUpdate(40);
+    assert.equal(count(destination.productionFacility.storage, 'refined_metal'), 50);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('invalid multi-facility saves do not replace station jobs or storage', () => {
+  const demo = explorationFixture();
+  try {
+    const inventory = demo.productionFacility.storage;
+    inventory.add('iron', 100);
+    demo.productionFacility.start('industrial_refined_metal');
+    const before = inventory.serialize();
+    const state = demo.captureSaveState().gameState;
+    state.starterStationFacilities.facilities[1].job = {
+      version: 1,
+      recipeId: 'industrial_refined_copper',
+      remainingSeconds: 30,
+    };
+    assert.throws(() => demo.restoreStationState(state), TypeError);
+    assert.strictEqual(demo.productionFacility.storage, inventory);
+    assert.deepEqual(inventory.serialize(), before);
+    assert.equal(demo.productionFacility.remainingSeconds, 60);
+    assert.equal(demo.productionFacilities[1].isRunning, false);
+  } finally {
+    demo.engine.world.dispose();
+  }
+});
+
 test('an older save clears a running station job while restoring inventory', async () => {
   const source = explorationFixture();
   const destination = explorationFixture();
@@ -507,7 +652,7 @@ test('an older save clears a running station job while restoring inventory', asy
     const state = JSON.parse(
       JSON.stringify(source.captureSaveState().gameState),
     );
-    delete state.starterStationProduction;
+    delete state.starterStationFacilities;
     destination.productionFacility.storage.add('iron', 100);
     destination.productionFacility.start('industrial_refined_metal');
     await restoreStationThroughExploration(destination, state);

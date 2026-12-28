@@ -67,22 +67,30 @@ collision boundary until terrain is available.
 
 At the docked starter station, leave the ship and use E/west at the storage
 terminal. B/LB transfers ship cargo to station storage; N/RB transfers station
-storage to the ship; I/Y closes the terminal. R/D-pad up starts the displayed
-refinery batch and C/D-pad down cancels it. The terminal shows its state and
+storage to the ship; I/Y closes the terminal. Q/D-pad left selects the next
+facility, and T/D-pad right selects its next recipe. R/D-pad up starts the
+selected batch and C/D-pad down cancels the selected facility's job. The
+terminal shows the selected recipe's inputs and outputs, and the facility's
+active job, state and
 remaining simulation time, including missing inputs or full output storage.
 Inputs remain available until completion; if they or output space are missing
 at completion, the job waits until storage permits it or the player cancels.
 The job continues on simulation time while away, including in another system;
-its inputs and outputs remain in the starter station's storage.
+its inputs and outputs remain in the starter station's storage. The refinery
+converts 100 iron ore to 50 refined metal or 100 copper ore to 50 refined
+copper (60 seconds each). The component factory converts 20 refined metal and
+20 refined copper to 5 electronics (45 seconds), or makes the existing hull
+component batch. Jobs are started manually and facilities share storage.
 
 In the exploration panel, select an **EXPLORATION SAVE SLOT** and use **SAVE
 FLIGHT/SHIP** or **LOAD FLIGHT/SHIP**. Saves require the Electron application.
 Saving is available during conventional space or planetary flight, and while
 landed whether piloting or on foot. Landing, takeoff, boarding/exiting, cruise
 or jump travel, and the sector map must be finished/closed before saving.
-Undock from the starter station before saving. Its storage and refinery job
+Undock from the starter station before saving. Its storage and facility jobs
 are saved together; a running job resumes with its remaining simulation time
-and does not advance while the game is closed. Older saves have no active job.
+and does not advance while the game is closed. Older refinery jobs are restored;
+older saves without production jobs start with idle facilities.
 Flight saves restore the current system and simulation time, ship pose and
 velocity, system/planet reference frame, pilot ownership, flight input
 settings, and cockpit/chase camera mode and look. Live thrust/steering commands

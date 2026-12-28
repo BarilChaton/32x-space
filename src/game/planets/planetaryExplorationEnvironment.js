@@ -429,9 +429,21 @@ export class PlanetaryExplorationEnvironment {
       type: FACILITY_TYPES.REFINERY,
       inventory: this.stationStorage.forStation(this.starterStation.id),
     });
+    this.productionFacilities = [
+      this.productionFacility,
+      new ProductionFacility({
+        id: `${this.starterStation.id}:component-factory`,
+        type: FACILITY_TYPES.COMPONENT_FACTORY,
+        inventory: this.productionFacility.storage,
+      }),
+    ];
     // The facility's update method is simulation logic, not a render hook.
     this.productionSystem = this.engine.world.addSystem({
-      fixedUpdate: (delta) => this.productionFacility.fixedUpdate(delta),
+      fixedUpdate: (delta) => {
+        for (const facility of this.productionFacilities) {
+          facility.fixedUpdate(delta);
+        }
+      },
     });
   }
 
@@ -964,7 +976,14 @@ export class PlanetaryExplorationEnvironment {
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();
     gameState.stationStorage = this.stationStorage.serialize();
-    gameState.starterStationProduction = this.productionFacility.serializeJob();
+    gameState.starterStationFacilities = {
+      version: 1,
+      facilities: this.productionFacilities.map((facility) => ({
+        id: facility.id,
+        type: facility.type,
+        job: facility.serializeJob(),
+      })),
+    };
     gameState.playerMultiTool = {
       ...this.playerMultiTool,
       stats: { ...this.playerMultiTool.stats },
@@ -983,13 +1002,49 @@ export class PlanetaryExplorationEnvironment {
     };
   }
 
-  /** Restores station inventory before reconnecting its production job. */
+  /** Restores station inventory before reconnecting its production jobs. */
   restoreStationState(gameState) {
+    let jobs;
+    const saved = gameState.starterStationFacilities;
+    if (saved == null) {
+      jobs = this.productionFacilities.map((facility, index) =>
+        index === 0 ? gameState.starterStationProduction ?? null : null,
+      );
+    } else {
+      if (
+        saved.version !== 1 ||
+        !Array.isArray(saved.facilities) ||
+        saved.facilities.length !== this.productionFacilities.length
+      ) {
+        throw new TypeError('Invalid starter station facilities save');
+      }
+      jobs = this.productionFacilities.map((facility) => {
+        const matches = saved.facilities.filter(
+          (entry) => entry?.id === facility.id,
+        );
+        if (
+          matches.length !== 1 ||
+          matches[0].type !== facility.type ||
+          !matches[0].job
+        ) {
+          throw new TypeError('Invalid starter station facility save');
+        }
+        return matches[0].job;
+      });
+    }
+    // Validate all jobs before replacing station state.
+    this.productionFacilities.forEach((facility, index) => {
+      new ProductionFacility({
+        id: facility.id,
+        type: facility.type,
+      }).restoreJob(jobs[index]);
+    });
     this.stationStorage.restore(gameState.stationStorage ?? null);
-    this.productionFacility.setInventory(
-      this.stationStorage.forStation(this.starterStation.id),
-    );
-    this.productionFacility.restoreJob(gameState.starterStationProduction);
+    const inventory = this.stationStorage.forStation(this.starterStation.id);
+    this.productionFacilities.forEach((facility, index) => {
+      facility.setInventory(inventory);
+      facility.restoreJob(jobs[index]);
+    });
   }
 
   /** Restores the saved planet and local poses while fixed-step simulation is paused. */
