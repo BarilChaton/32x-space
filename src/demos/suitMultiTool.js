@@ -33,6 +33,11 @@ export class SuitMultiTool {
     });
 
     const addPart = (geometry, material, position) => {
+      // Draw the tool after the transparent starfield.
+      // Full opacity keeps the material visually solid.
+      material.transparent = true;
+      material.opacity = 1;
+
       const part = new THREE.Mesh(geometry, material);
       part.position.set(...position);
       part.renderOrder = 1000;
