@@ -109,8 +109,13 @@ export class StationDockingSystem {
       d.travel.navigation.currentSystemId !== station.systemId ||
       d.activeBodyId !== station.bodyId
     ) {
-      if (flight && this.busy) {
-        this.release(flight, null);
+      if (this.busy) {
+        if (flight) {
+          this.release(flight, null);
+        } else {
+          this.releasePort();
+          this.mode = 'idle';
+        }
       }
 
       return;
@@ -238,6 +243,27 @@ export class StationDockingSystem {
       if (relativeVelocity.length() > 40) {
         return;
       }
+
+      // Reserve the working hangar before taking control of the ship.
+      // The ECS entity ID is sufficient for this in-memory prototype.
+      const shipId = String(ship);
+
+      const shipSize = collider.halfExtents
+        .toArray()
+        .map((value) => value * 2);
+
+      if (
+        !station.portReservations.reserve(
+          station.primaryPortId,
+          shipId,
+          shipSize,
+        )
+      ) {
+        return;
+      }
+
+      this.reservedStation = station;
+      this.reservedShipId = shipId;
 
       this.relative.copy(transform.position).sub(centre);
 
@@ -450,8 +476,28 @@ export class StationDockingSystem {
     }
   }
 
+  releasePort() {
+    if (!this.reservedStation) {
+      return;
+    }
+
+    this.reservedStation.portReservations.release(
+      this.reservedStation.primaryPortId,
+      this.reservedShipId,
+    );
+
+    this.reservedStation = null;
+    this.reservedShipId = null;
+  }
+
+  dispose() {
+    this.releasePort();
+  }
+
   release(flight, stationVelocity, relativeVelocity = null) {
     const d = this.demo;
+
+    this.releasePort();
 
     flight.motionLocked = false;
     flight.speed = 0;

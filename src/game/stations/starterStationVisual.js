@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { SeededRandom } from '../../engine/procedural/index.js';
 import { TransformComponent } from '../../engine/ecs/components.js';
 import { VehicleCollisionComponent } from '../../engine/controllers/flightSystem.js';
+import {
+  generateStationLayout,
+  StationPortReservations,
+} from './stationLayout.js';
 
 /**
  * First procedural station exterior.
@@ -155,6 +159,69 @@ export class StarterStationVisual {
 
     const padY = this.dockingOffset.y;
     const gateY = padY + this.dockingGateHeight;
+
+    // Generate the larger station around the existing hangar.
+    // The separate seed keeps the original hangar and cargo layout stable.
+    this.layout = generateStationLayout({
+      seed,
+      stationId: this.id,
+      primaryPadY: padY,
+    });
+
+    this.portReservations =
+      new StationPortReservations(this.layout.ports);
+
+    this.primaryPortId = this.layout.ports[0].id;
+
+    // Build four exterior districts and their connecting structures.
+    // They are solid, but their interiors are not walkable yet.
+    for (const district of this.layout.districts) {
+      addBox(
+        district.bridgeSize,
+        district.bridgePosition,
+        dark,
+      );
+
+      addBox(
+        district.size,
+        district.position,
+      );
+
+      const [x, y, z] = district.position;
+      const [width, height, length] = district.size;
+
+      // A raised structure gives each district a less flat silhouette.
+      addBox(
+        [
+          width * 0.3,
+          height * 0.3,
+          length * 0.4,
+        ],
+        [
+          x + width * 0.3,
+          y + height * 0.65,
+          z,
+        ],
+        dark,
+      );
+    }
+
+    // Glowing markers show the locations reserved in the blueprint
+    // for future small-ship and corvette docking facilities.
+    for (const port of this.layout.ports.slice(1)) {
+      const [x, y, z] = port.position;
+
+      const markerSize =
+        port.type === 'small'
+          ? [24, 2, 24]
+          : [44, 2, 44];
+
+      addBox(
+        markerSize,
+        [x, y, z],
+        lights,
+      );
+    }
 
     // Landing pad. The gate has a 120-metre-wide clear opening.
     addBox(
