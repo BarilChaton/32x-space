@@ -250,14 +250,14 @@ cross-platform release build.
 
 Click the game view to capture the mouse; `Esc` releases it. `F` toggles fullscreen.
 
-| Action | Keyboard / mouse |
-| --- | --- |
-| Flight | W thrust, S brake, mouse steer, A/D roll, Shift boost, V cockpit/chase |
-| Cruise / jump | Aim at a local body and press C; aim at a star, Enter to confirm and J to jump; Q cancels or decelerates |
-| Sector map | M opens the optional map |
-| Land / take off | L requests assisted landing; T takes off |
-| Exit / board | E exits a landed ship or boards it |
-| On foot | WASD move, mouse look, Space jump, Shift sprint, Ctrl crouch |
+| Action          | Keyboard / mouse                                                                                         |
+| --------------- | -------------------------------------------------------------------------------------------------------- |
+| Flight          | W thrust, S brake, mouse steer, A/D roll, Shift boost, V cockpit/chase                                   |
+| Cruise / jump   | Aim at a local body and press C; aim at a star, Enter to confirm and J to jump; Q cancels or decelerates |
+| Sector map      | M opens the optional map                                                                                 |
+| Land / take off | L requests assisted landing; T takes off                                                                 |
+| Exit / board    | E exits a landed ship or boards it                                                                       |
+| On foot         | WASD move, mouse look, Space jump, Shift sprint, Ctrl crouch                                             |
 
 Standard gamepad mappings and exact controls are documented in
 [GAME.md](./docs/game/GAME.md).
@@ -272,23 +272,170 @@ checks complement automated coverage.
 
 ## Development roadmap
 
-The following preserves the original planned phase order. Implemented means a
-working foundation exists; development and tuning continue.
+This roadmap describes the intended direction of the game. “Foundation”
+means that a playable or testable version exists; further development and
+tuning remain.
 
-| Phase | Milestone | Status |
-| --- | --- | --- |
-| 1–11 | Engine foundation, ECS, controls, streaming, coordinates and saves | Implemented foundation |
-| 12–15 | Sector, navigation, solar systems, cruise and jumps | Implemented |
-| 16 | Spherical planetary terrain | Implemented; initial terrain refinement continues |
-| 17 | Atmospheres and clouds | Atmospheres implemented; cloud prototype accepted for now with limitations |
-| 18 | Planetary landing, exploration and persistence | Integrated gameplay foundation implemented |
-| 19 | Terrain variety, climates and biomes | Initial implementation |
-| — | Integrated GAME environment | Initial playable environment implemented |
-| 20 | Rocks and minerals | Planned |
-| 21–22 | Flora and fauna | Planned |
-| 23–24 | Ship exteriors and walkable interiors | Planned |
-| 25–26 | Space stations and settlements | Planned |
-| 27–29 | Factions, universe history and economy | Planned |
+The long-term goal is a persistent universe in which factions pursue goals
+using real ships, resources, production, logistics, and relationships.
+
+### Foundation and exploration
+
+1. **Engine foundation — implemented foundation**
+   - Entity system, rendering, physics, input, and game loop.
+   - Keyboard, mouse, and controller support.
+
+2. **Universe generation and streaming — implemented foundation**
+   - Procedurally generated star systems and planets.
+   - Large-distance coordinates, terrain streaming, and level of detail.
+   - A sector of 2,500 systems, with generation designed to scale.
+
+3. **Space travel and navigation — implemented foundation**
+   - Conventional flight, adjustable throttle, cruise, and interstellar jumps.
+   - Sector map and 3D local system map with orbital paths.
+   - Further tuning and testing as the game develops.
+
+4. **Planetary terrain, landing, and walking — implemented foundation**
+   - Spherical terrain, landing, and entering and exiting the ship.
+   - On-foot movement, terrain collision, and surface exploration.
+   - Walking motion, tool sway, and landing camera movement.
+
+5. **Atmospheres, climates, and biomes — initial implementation**
+   - Planetary colours, climates, biomes, atmospheres, and an initial
+     cloud system.
+   - Further visual variety and environmental refinement remain.
+
+6. **Saving and loading — implemented foundation**
+   - Persistent universe, flight, and landed/on-foot state.
+   - Continue extending and testing saves as gameplay systems are added.
+
+7. **Main menu and desktop build — implemented foundation**
+   - Main menu with a procedural orbital planet background.
+   - New game, loading, demos, exit, fullscreen, and a first Windows build.
+   - Further polish and packaging improvements remain.
+
+### Resources, ships, and equipment
+
+8. **Rocks, minerals, and mining — first playable iteration**
+   - Different rock appearances and resource types.
+   - Mining, collection, persistent depletion, and collider removal.
+   - Expand deposits, distribution, extraction methods, and visual variety.
+
+9. **Suit inventory and ship cargo — first playable iteration**
+   - Separate inventories, transfers near the ship, and save/load support.
+   - Improve inventory management as trading and crafting are added.
+
+10. **Procedural player ships — initial implementation**
+    - Generated ship silhouettes and connected parts.
+    - A generated starting ship for new games.
+    - More ship types, equipment, ownership, and production later.
+
+11. **Procedural multi-tool — in progress**
+    - Working 3D profiles, colours, mining beam, movement, and persistent
+      appearance.
+    - Test more profiles, give each tool its own saved identity, and add
+      basic mining stats.
+    - Add upgrades, crafting, replacement tools, and weapons later.
+
+12. **Player crafting and upgrades — planned**
+    - Craft smaller items and components using collected resources.
+    - Upgrade or replace equipment.
+    - Use goods compatible with the wider economy.
+    - Decide where the player crafts; a ship workstation is one option.
+
+13. **Walkable ship interiors — planned**
+    - Move around inside ships and interact with seats and equipment.
+    - Extend interiors and reference frames as larger ships are developed.
+
+### The living economy
+
+14. **Shared resources, products, and recipes — design next**
+    - Define raw materials, refined materials, components, and finished goods.
+    - Define production inputs, outputs, and facility requirements.
+    - Use compatible goods across player inventory, cargo, stations, and AI ships.
+
+15. **Stations, colonies, and storage — planned**
+    - Persistent station and colony identities, ownership, and inventories.
+    - Facilities such as mines, refineries, factories, and shipyards.
+    - Build functional foundations before extensive visual detail.
+
+16. **Production and physical logistics — planned**
+    - Stations consume inputs and produce goods over time.
+    - Production waits when required inputs are missing.
+    - AI and player ships physically transport cargo.
+    - Establish a test chain: ore → metal → components → ship.
+
+17. **AI miners and traders — planned**
+    - Persistent ships with cargo, assignments, destinations, and jobs.
+    - Miners extract and deliver resources.
+    - Traders move goods in response to supply and demand.
+    - Extend the existing traffic prototype into a logistics simulation.
+
+18. **Shipyards and fleet production — planned**
+    - Shipyards build ships from available components.
+    - Orders wait for missing materials and production capacity.
+    - Completed ships become persistent faction or player assets.
+
+19. **Trade and player participation — planned**
+    - Buy, sell, and deliver goods to stations.
+    - Allow player actions to affect shortages and production.
+    - Expand into player-owned ships and automated trade.
+
+### Factions and a reactive universe
+
+20. **Faction foundations — planned**
+    - Faction identities, home systems, ownership, assets, and relationships.
+    - Starting infrastructure and supplies to support an operating economy.
+    - Initial activity concentrated in the settled region.
+
+21. **Faction goals and AI packages — planned**
+    - Assign factions goals from a defined list.
+    - Give factions personalities, priorities, and knowledge.
+    - Choose plans, identify needs, issue orders, and react to changing conditions.
+    - Begin with a testable economic-development goal.
+
+22. **Exploration and colonization — planned**
+    - AI and player exploration beyond established systems.
+    - Discover resources and suitable settlement locations.
+    - Require ships, supplies, and infrastructure for colonization.
+    - Decide how factions may expand beyond the original settled region.
+
+23. **Diplomacy and territory — planned**
+    - Relationships, agreements, trade access, and territorial claims.
+    - Let faction goals and personalities influence decisions.
+
+24. **Combat, warfare, and conquest — planned**
+    - Ship weapons, combat behaviour, defenses, and fleet orders.
+    - Factions acquire resources and build fleets for military objectives.
+    - Losses, disrupted logistics, and captured territory affect the universe.
+
+25. **Persistent simulation and universe history — planned**
+    - Track discoveries, construction, battles, and faction changes.
+    - Simulate distant activity while preserving ships, cargo, and outcomes.
+    - Record consequential events as the universe develops.
+
+### Wider world and long-term development
+
+26. **Flora and fauna — planned**
+    - Procedural plants and animals suited to planetary conditions.
+    - Add behaviour and interactions in stages.
+
+27. **Settlements and station life — planned**
+    - Develop the visible side of colonies and stations.
+    - Add services, interiors, NPCs, and activities over time.
+
+28. **Player ownership and management — planned**
+    - Own and manage ships, stations, and eventually fleets.
+    - Assign jobs and participate in the same economy as factions.
+
+29. **Polish, performance, and release preparation — ongoing**
+    - Performance, usability, controller support, balancing, and save reliability.
+    - Continued testing of procedural generation and the simulation.
+    - Packaging, presentation, and release preparation.
+
+Faction infrastructure and ordinary human activity initially occupy roughly
+5–6% of the sector. The player starts in a populated system. Whether factions
+can later expand beyond that initial region remains a design decision.
 
 ## Technical documentation
 
@@ -316,4 +463,3 @@ working foundation exists; development and tuning continue.
 - The documented destination-landing integration fixture does not verify uninterrupted conventional descent from cruise clearance to touchdown; physical controls and visuals need continued manual testing.
 - Landing and terrain collision use approximations and depend on streamed collision coverage.
 - Generated rocks, flora, fauna, ship interiors, stations, factions, economy and missions are not yet finished gameplay systems.
-
