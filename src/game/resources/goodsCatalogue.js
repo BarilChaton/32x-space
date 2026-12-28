@@ -3,7 +3,18 @@
  *
  * IDs are stored in save files. Do not change an existing ID without
  * providing a save migration.
+ *
+ * cargoVolume is an abstract capacity value per unit. It is not yet
+ * enforced by the suit inventory or ship cargo.
  */
+
+export const STORAGE_TYPES = Object.freeze({
+  SOLID: 'solid',
+  LIQUID: 'liquid',
+  GAS: 'gas',
+  CONTAINER: 'container',
+});
+
 export const GOODS = Object.freeze({
   // Existing surface resources
   stone: Object.freeze({
@@ -11,6 +22,8 @@ export const GOODS = Object.freeze({
     name: 'Stone',
     category: 'raw-mineral',
     stackSize: 25,
+    storageType: STORAGE_TYPES.SOLID,
+    cargoVolume: 1,
   }),
 
   iron: Object.freeze({
@@ -18,6 +31,8 @@ export const GOODS = Object.freeze({
     name: 'Iron Ore',
     category: 'raw-mineral',
     stackSize: 25,
+    storageType: STORAGE_TYPES.SOLID,
+    cargoVolume: 1,
   }),
 
   crystal: Object.freeze({
@@ -25,14 +40,18 @@ export const GOODS = Object.freeze({
     name: 'Crystal',
     category: 'crystalline',
     stackSize: 25,
+    storageType: STORAGE_TYPES.SOLID,
+    cargoVolume: 1,
   }),
 
-  // Future raw materials
+  // Additional raw materials
   copper_ore: Object.freeze({
     id: 'copper_ore',
     name: 'Copper Ore',
     category: 'raw-mineral',
     stackSize: 25,
+    storageType: STORAGE_TYPES.SOLID,
+    cargoVolume: 1,
   }),
 
   silicon: Object.freeze({
@@ -40,6 +59,8 @@ export const GOODS = Object.freeze({
     name: 'Silicon',
     category: 'raw-mineral',
     stackSize: 25,
+    storageType: STORAGE_TYPES.SOLID,
+    cargoVolume: 1,
   }),
 
   water: Object.freeze({
@@ -47,6 +68,8 @@ export const GOODS = Object.freeze({
     name: 'Water',
     category: 'liquid',
     stackSize: 25,
+    storageType: STORAGE_TYPES.LIQUID,
+    cargoVolume: 1,
   }),
 
   hydrogen: Object.freeze({
@@ -54,14 +77,18 @@ export const GOODS = Object.freeze({
     name: 'Hydrogen',
     category: 'gas',
     stackSize: 25,
+    storageType: STORAGE_TYPES.GAS,
+    cargoVolume: 1,
   }),
 
-  // Future biological materials
+  // Biological materials
   plant_fibre: Object.freeze({
     id: 'plant_fibre',
     name: 'Plant Fibre',
     category: 'biological',
     stackSize: 25,
+    storageType: STORAGE_TYPES.CONTAINER,
+    cargoVolume: 1,
   }),
 
   plant_resin: Object.freeze({
@@ -69,6 +96,8 @@ export const GOODS = Object.freeze({
     name: 'Plant Resin',
     category: 'biological',
     stackSize: 25,
+    storageType: STORAGE_TYPES.CONTAINER,
+    cargoVolume: 1,
   }),
 
   fungal_tissue: Object.freeze({
@@ -76,6 +105,8 @@ export const GOODS = Object.freeze({
     name: 'Fungal Tissue',
     category: 'biological',
     stackSize: 25,
+    storageType: STORAGE_TYPES.CONTAINER,
+    cargoVolume: 1,
   }),
 
   organic_tissue: Object.freeze({
@@ -83,14 +114,18 @@ export const GOODS = Object.freeze({
     name: 'Organic Tissue',
     category: 'biological',
     stackSize: 25,
+    storageType: STORAGE_TYPES.CONTAINER,
+    cargoVolume: 1,
   }),
 
-  // Future manufactured goods
+  // Manufactured goods
   refined_metal: Object.freeze({
     id: 'refined_metal',
     name: 'Refined Metal',
     category: 'refined-material',
     stackSize: 25,
+    storageType: STORAGE_TYPES.CONTAINER,
+    cargoVolume: 1,
   }),
 
   electronics: Object.freeze({
@@ -98,6 +133,8 @@ export const GOODS = Object.freeze({
     name: 'Electronics',
     category: 'component',
     stackSize: 25,
+    storageType: STORAGE_TYPES.CONTAINER,
+    cargoVolume: 1,
   }),
 
   hull_components: Object.freeze({
@@ -105,6 +142,8 @@ export const GOODS = Object.freeze({
     name: 'Hull Components',
     category: 'component',
     stackSize: 25,
+    storageType: STORAGE_TYPES.CONTAINER,
+    cargoVolume: 1,
   }),
 });
 
