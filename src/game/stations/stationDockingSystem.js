@@ -40,7 +40,7 @@ export class StationDockingSystem {
   }
 
   get message() {
-    if (this.mode === 'approach') {
+    if (this.mode === 'approach' || this.mode === 'align') {
       return 'DOCKING ASSIST ENGAGED / Q CANCEL';
     }
 
@@ -146,25 +146,39 @@ export class StationDockingSystem {
       .add(
         new THREE.Vector3(
           0,
-          collider.halfExtents.length() + 5,
+          collider.halfExtents.y + 2,
           0,
         ),
       );
 
-    const dockingPoint = centre.clone().add(dock);
+    // First align above the gate, then descend vertically through it.
+    const entry = dock
+      .clone()
+      .add(new THREE.Vector3(0, 115, 0));
 
-    const distance = transform.position.distanceTo(dockingPoint);
+    const entryPoint = centre.clone().add(entry);
+
+    const distance = transform.position.distanceTo(entryPoint);
+
+    const gateY =
+      centre.y +
+      station.dockingOffset.y +
+      station.dockingGateHeight;
+
+    const radius = collider.halfExtents.length();
 
     // After undocking or cancelling, leave the area before capture can
     // engage again.
-    if (this.mustClear && distance > 110) {
+    if (this.mustClear && distance > 80) {
       this.mustClear = false;
     }
 
     if (!this.busy) {
       if (
         this.mustClear ||
-        distance > 65 ||
+        distance > 55 ||
+        radius >= 55 ||
+        transform.position.y < gateY + radius + 5 ||
         flight.motionLocked ||
         flight.externalMovement ||
         state?.state !== SpaceshipStateComponent.IN_FLIGHT ||
@@ -190,7 +204,7 @@ export class StationDockingSystem {
       }
 
       this.relative.copy(transform.position).sub(centre);
-      this.mode = 'approach';
+      this.mode = 'align';
 
       flight.motionLocked = true;
       flight.speed = 0;
@@ -203,7 +217,11 @@ export class StationDockingSystem {
     }
 
     if (
-      (this.mode === 'approach' || this.mode === 'departure') &&
+      (
+        this.mode === 'align' ||
+        this.mode === 'approach' ||
+        this.mode === 'departure'
+      ) &&
       input?.getAction('cancelDrive').pressed
     ) {
       this.release(flight, stationVelocity);
@@ -217,11 +235,43 @@ export class StationDockingSystem {
       this.mode = 'departure';
     }
 
-    const goal = dock.clone();
+    // The current station is aligned with the system axes.
+    // An identity rotation points the ship forward along -Z
+    // and keeps its top facing +Y, away from the pad.
+    const dockingRotation = new THREE.Quaternion();
 
-    if (this.mode === 'departure') {
-      goal.y += 120;
+    if (this.mode === 'align') {
+      const nextRotation = transform.rotation.clone();
+
+      // Rotate smoothly instead of snapping to the docking orientation.
+      const rotationSpeed = Math.PI / 3; // 60 degrees per second
+
+      nextRotation.rotateTowards(
+        dockingRotation,
+        rotationSpeed * delta,
+      );
+
+      // Check that rotating the ship at its current position is clear.
+      if (
+        !d.physics.boxClear(
+          ship,
+          transform.position,
+          nextRotation,
+          collider.halfExtents,
+        )
+      ) {
+        this.release(flight, stationVelocity);
+        d.landing.notify('DOCKING ROTATION BLOCKED');
+        return;
+      }
+
+      transform.rotation.copy(nextRotation);
     }
+
+    const goal =
+      this.mode === 'align' || this.mode === 'departure'
+        ? entry.clone()
+        : dock.clone();
 
     if (this.mode !== 'docked') {
       const step = goal.clone().sub(this.relative);
@@ -271,7 +321,12 @@ export class StationDockingSystem {
     }
 
     if (this.relative.distanceTo(goal) < 0.001) {
-      if (this.mode === 'approach') {
+      if (
+        this.mode === 'align' &&
+        transform.rotation.angleTo(dockingRotation) < 0.001
+      ) {
+        this.mode = 'approach';
+      } else if (this.mode === 'approach') {
         this.mode = 'docked';
       } else if (this.mode === 'departure') {
         this.release(flight, stationVelocity);

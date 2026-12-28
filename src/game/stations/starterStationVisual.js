@@ -143,18 +143,70 @@ export class StarterStationVisual {
       );
     }
 
-    // A visible guide above the core. This is not a functional dock yet.
+    // Open hangar above the solid core. The gate lies in the X/Z plane;
+    // docking approaches from above along the station's local Y axis.
     this.dockingOffset = new THREE.Vector3(
       0,
       coreHeight / 2 + 60,
       0,
     );
 
+    this.dockingGateHeight = 75;
+
+    const padY = this.dockingOffset.y;
+    const gateY = padY + this.dockingGateHeight;
+
+    // Landing pad. The gate has a 120-metre-wide clear opening.
     addBox(
-      [18, 3, 18],
-      this.dockingOffset.toArray(),
+      [120, 4, 120],
+      [0, padY - 2, 0],
+      dark,
+    );
+
+    // Illuminated centre of the landing pad.
+    addBox(
+      [20, 1, 20],
+      [0, padY + 0.55, 0],
       lights,
     );
+
+    // Four corner supports.
+    for (const x of [-65, 65]) {
+      for (const z of [-65, 65]) {
+        addBox(
+          [10, 75, 10],
+          [x, padY + 37.5, z],
+        );
+      }
+    }
+
+    // Two gate beams running along the Z axis.
+    for (const x of [-65, 65]) {
+      addBox(
+        [10, 6, 140],
+        [x, gateY, 0],
+      );
+
+      addBox(
+        [2, 1, 120],
+        [x, gateY + 3.55, 0],
+        lights,
+      );
+    }
+
+    // Two gate beams running along the X axis.
+    for (const z of [-65, 65]) {
+      addBox(
+        [120, 6, 10],
+        [0, gateY, z],
+      );
+
+      addBox(
+        [110, 1, 2],
+        [0, gateY + 3.55, z],
+        lights,
+      );
+    }
 
     this.demo.engine.scene.add(this.group);
 
