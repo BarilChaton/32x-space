@@ -20,7 +20,7 @@ export class StarterStationVisual {
       systemId,
       bodyId,
       seed,
-      layoutVersion = 3,
+      layoutVersion = 4,
     },
   ) {
     this.demo = demo;
@@ -366,10 +366,33 @@ export class StarterStationVisual {
       );
     }
 
-    for (const z of [-62, 62]) {
+    if (this.layout.version < 4) {
+      // Preserve the walls in existing saves.
+      for (const z of [-62, 62]) {
+        addBox(
+          [120, 75, 4],
+          [0, padY + 37.5, z],
+        );
+      }
+    } else {
+      // Back wall.
       addBox(
         [120, 75, 4],
-        [0, padY + 37.5, z],
+        [0, padY + 37.5, -62],
+      );
+
+      // Split the front wall around the corridor doorway.
+      for (const x of [-33, 33]) {
+        addBox(
+          [54, 75, 4],
+          [x, padY + 37.5, 62],
+        );
+      }
+
+      // Wall above the doorway.
+      addBox(
+        [12, 65, 4],
+        [0, padY + 42.5, 62],
       );
     }
 
@@ -462,6 +485,15 @@ export class StarterStationVisual {
       }
 
       for (const x of [-35, 0, 35]) {
+        // The centre panel on this wall would cover the doorway.
+        if (
+          this.layout.version >= 4 &&
+          side === 1 &&
+          x === 0
+        ) {
+          continue;
+        }
+
         addDetail(
           [14, 14, 0.3],
           [x, padY + 12, side * 59.7],
@@ -565,6 +597,138 @@ export class StarterStationVisual {
         ],
         lights,
       );
+    }
+
+    if (this.layout.version >= 4) {
+      // ── Corridor ──────────────────────────────────────
+      // The clear interior is 12 metres wide.
+
+      // Floor.
+      addBox(
+        [16, 3, 90],
+        [0, padY - 1.5, 105],
+        dark,
+      );
+
+      // Side walls.
+      for (const x of [-7, 7]) {
+        addBox(
+          [2, 12, 86],
+          [x, padY + 6, 106],
+        );
+      }
+
+      // Ceiling.
+      addBox(
+        [16, 2, 84],
+        [0, padY + 13, 106],
+        dark,
+      );
+
+      // ── Concourse ─────────────────────────────────────
+
+      // Floor.
+      addBox(
+        [70, 3, 80],
+        [0, padY - 1.5, 190],
+        dark,
+      );
+
+      // Side walls.
+      for (const x of [-36, 36]) {
+        addBox(
+          [2, 20, 80],
+          [x, padY + 10, 190],
+        );
+      }
+
+      // Far wall.
+      addBox(
+        [70, 20, 2],
+        [0, padY + 10, 231],
+      );
+
+      // Wall sections beside the corridor entrance.
+      for (const x of [-20.5, 20.5]) {
+        addBox(
+          [29, 20, 2],
+          [x, padY + 10, 149],
+        );
+      }
+
+      // Wall above the entrance.
+      addBox(
+        [12, 8, 2],
+        [0, padY + 16, 149],
+      );
+
+      // Ceiling.
+      addBox(
+        [72, 2, 82],
+        [0, padY + 21, 190],
+        dark,
+      );
+
+      // ── Visual guidance ───────────────────────────────
+      // These details do not create colliders.
+
+      // Panel above the hangar doorway.
+      addDetail(
+        [18, 3, 0.2],
+        [0, padY + 14, 59.9],
+        wallPanel,
+      );
+
+      // Illuminated strips beside the doorway.
+      for (const x of [-6.5, 6.5]) {
+        addDetail(
+          [0.6, 8, 0.2],
+          [x, padY + 5, 59.8],
+          lights,
+        );
+      }
+
+      // Corridor ceiling strips.
+      for (const z of [75, 100, 125]) {
+        addDetail(
+          [8, 0.2, 1],
+          [0, padY + 11.8, z],
+          lights,
+        );
+      }
+
+      // Concourse ceiling strips.
+      for (const z of [170, 190, 210]) {
+        addDetail(
+          [30, 0.2, 1],
+          [0, padY + 19.8, z],
+          lights,
+        );
+      }
+
+      // Floor line leading from the hangar to the concourse.
+      addDetail(
+        [1, 0.1, 85],
+        [0, padY + 0.1, 105],
+        floorMarking,
+      );
+
+      // ── Prototype consoles ────────────────────────────
+      // The bases are solid. Services will be added later.
+
+      for (const x of [-27, 27]) {
+        addBox(
+          [8, 3, 6],
+          [x, padY + 1.5, 190],
+          dark,
+        );
+
+        addDetail(
+          [6, 0.1, 4],
+          [x, padY + 3.06, 190],
+          lights,
+        );
+      }
     }
 
     this.demo.engine.scene.add(this.group);

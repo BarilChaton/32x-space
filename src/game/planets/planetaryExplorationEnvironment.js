@@ -247,7 +247,7 @@ export class PlanetaryExplorationEnvironment {
     });
     this.activeSystemId = this.travel.navigation.currentSystemId;
     this.activeBodyId = this.terrain.selectedBody?.id ?? null;
-    this.stationLayoutVersion = this.options.stationLayoutVersion ?? 3;
+    this.stationLayoutVersion = this.options.stationLayoutVersion ?? 4;
 
     this.starterStation = new StarterStationVisual(this, {
       systemId: initialSystemId,

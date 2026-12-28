@@ -161,7 +161,7 @@ export function generateStationLayout({
   seed,
   stationId,
   primaryPadY,
-  version = 3,
+  version = 4,
 }) {
   if (version === 1) {
     return generateStationLayoutV1({
@@ -171,7 +171,11 @@ export function generateStationLayout({
     });
   }
 
-  if (version !== 2 && version !== 3) {
+  if (
+    version !== 2 &&
+    version !== 3 &&
+    version !== 4
+  ) {
     throw new RangeError(
       'Unsupported station layout version.',
     );
@@ -371,7 +375,7 @@ export function generateStationLayout({
           : [24, 24, spacing],
     });
 
-    if (version === 3) {
+    if (version >= 3) {
       districts[districts.length - 1].role =
         roleTypes[index % roleTypes.length];
     }
