@@ -293,6 +293,7 @@ export class PlanetaryLandingSystem {
       state.state === SpaceshipStateComponent.IN_FLIGHT
     ) {
       if (
+        flight.motionLocked ||
         flight.externalMovement ||
         propulsion?.state !== PROPULSION_STATES.CONVENTIONAL
       ) {

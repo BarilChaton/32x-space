@@ -1,0 +1,308 @@
+import * as THREE from 'three';
+
+import {
+  TransformComponent,
+} from '../../engine/ecs/components.js';
+
+import {
+  SpaceshipFlightComponent,
+  SpaceshipStateComponent,
+  VehicleCollisionComponent,
+} from '../../engine/controllers/flightSystem.js';
+
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../travel/propulsionState.js';
+
+import {
+  surfaceVelocity,
+} from '../planets/planetaryFlightDynamics.js';
+
+/**
+ * Automatic docking at the starter station's illuminated guide.
+ *
+ * The docking point is a temporary stand-in for a future hangar.
+ */
+export class StationDockingSystem {
+  constructor(demo) {
+    this.demo = demo;
+
+    this.mode = 'idle';
+    this.mustClear = false;
+
+    // Ship position relative to the station centre.
+    this.relative = new THREE.Vector3();
+  }
+
+  get busy() {
+    return this.mode !== 'idle';
+  }
+
+  get message() {
+    if (this.mode === 'approach') {
+      return 'DOCKING ASSIST ENGAGED / Q CANCEL';
+    }
+
+    if (this.mode === 'docked') {
+      return 'DOCKED / T UNDOCK';
+    }
+
+    if (this.mode === 'departure') {
+      return 'UNDOCKING / Q CANCEL';
+    }
+
+    return null;
+  }
+
+  fixedUpdate(delta, input) {
+    const d = this.demo;
+    const station = d.starterStation;
+    const record = d.travel.currentPresentation;
+
+    const ship = d.travel.flight.entity;
+    const world = d.engine.world;
+
+    const transform = world.getComponent(
+      ship,
+      TransformComponent,
+    );
+
+    const flight = world.getComponent(
+      ship,
+      SpaceshipFlightComponent,
+    );
+
+    const state = world.getComponent(
+      ship,
+      SpaceshipStateComponent,
+    );
+
+    const collider = world.getComponent(
+      ship,
+      VehicleCollisionComponent,
+    );
+
+    const propulsion = world.getComponent(
+      ship,
+      PropulsionStateComponent,
+    );
+
+    const body = station
+      ? d.getBodyPosition(station.bodyId)
+      : null;
+
+    if (
+      !station ||
+      !record ||
+      !body ||
+      !transform ||
+      !flight ||
+      !collider ||
+      !Number.isFinite(delta) ||
+      delta <= 0 ||
+      d.travel.navigation.currentSystemId !== station.systemId ||
+      d.activeBodyId !== station.bodyId
+    ) {
+      if (flight && this.busy) {
+        this.release(flight, null);
+      }
+
+      return;
+    }
+
+    const time = record.elapsed ?? 0;
+
+    const offset = station.getOffsetAt(time);
+
+    const previousOffset = station.getOffsetAt(
+      time - delta * d.travel.simulationRate,
+    );
+
+    if (!offset || !previousOffset || !d.orbitalVelocity) {
+      if (this.busy) {
+        this.release(flight, null);
+      }
+
+      return;
+    }
+
+    const centre = body.clone().add(offset);
+
+    const stationVelocity = offset
+      .clone()
+      .sub(previousOffset)
+      .divideScalar(delta)
+      .add(d.orbitalVelocity);
+
+    const frameVelocity =
+      d.shipFrame.parent !== null && d.frameVelocity
+        ? d.frameVelocity
+        : new THREE.Vector3();
+
+    // Hold the ship above the guide, with clearance for its collider.
+    const dock = station.dockingOffset
+      .clone()
+      .add(
+        new THREE.Vector3(
+          0,
+          collider.halfExtents.length() + 5,
+          0,
+        ),
+      );
+
+    const dockingPoint = centre.clone().add(dock);
+
+    const distance = transform.position.distanceTo(dockingPoint);
+
+    // After undocking or cancelling, leave the area before capture can
+    // engage again.
+    if (this.mustClear && distance > 110) {
+      this.mustClear = false;
+    }
+
+    if (!this.busy) {
+      if (
+        this.mustClear ||
+        distance > 65 ||
+        flight.motionLocked ||
+        flight.externalMovement ||
+        state?.state !== SpaceshipStateComponent.IN_FLIGHT ||
+        propulsion?.state !== PROPULSION_STATES.CONVENTIONAL ||
+        d.travel.flight.controlledFlight !== flight ||
+        d.travel.jump.pending
+      ) {
+        return;
+      }
+
+      const relativeVelocity = surfaceVelocity(
+        transform,
+        flight,
+        d.dynamics.gravityVelocity,
+        d.dynamics.frameDrift,
+      )
+        .add(frameVelocity)
+        .sub(stationVelocity);
+
+      // Approach slowly relative to the station.
+      if (relativeVelocity.length() > 12) {
+        return;
+      }
+
+      this.relative.copy(transform.position).sub(centre);
+      this.mode = 'approach';
+
+      flight.motionLocked = true;
+      flight.speed = 0;
+      flight.steering.set(0, 0, 0);
+
+      d.travel.flight.throttle = 0;
+
+      d.dynamics.gravityVelocity.set(0, 0, 0);
+      d.dynamics.frameDrift.set(0, 0, 0);
+    }
+
+    if (
+      (this.mode === 'approach' || this.mode === 'departure') &&
+      input?.getAction('cancelDrive').pressed
+    ) {
+      this.release(flight, stationVelocity);
+      return;
+    }
+
+    if (
+      this.mode === 'docked' &&
+      input?.getAction('takeoff').pressed
+    ) {
+      this.mode = 'departure';
+    }
+
+    const goal = dock.clone();
+
+    if (this.mode === 'departure') {
+      goal.y += 120;
+    }
+
+    if (this.mode !== 'docked') {
+      const step = goal.clone().sub(this.relative);
+      const length = step.length();
+
+      if (length > 0) {
+        const dockingSpeed = 10;
+
+        this.relative.addScaledVector(
+          step,
+          Math.min(1, dockingSpeed * delta / length),
+        );
+      }
+    }
+
+    const desired = centre.clone().add(this.relative);
+
+    // Avoid an unbounded collision sweep if the reference frame changes
+    // unexpectedly.
+    if (transform.position.distanceTo(desired) > 250) {
+      this.release(flight, stationVelocity);
+      d.landing.notify('DOCKING INTERRUPTED');
+      return;
+    }
+
+    const result = d.physics.resolveBoxMovement(
+      ship,
+      transform.position,
+      desired,
+      transform.rotation,
+      collider.halfExtents,
+      2,
+    );
+
+    transform.position.copy(result.position);
+
+    d.physics.setPose(
+      ship,
+      transform.position,
+      transform.rotation,
+    );
+
+    if (result.collided) {
+      this.release(flight, stationVelocity);
+      d.landing.notify('DOCKING PATH BLOCKED');
+      return;
+    }
+
+    if (this.relative.distanceTo(goal) < 0.001) {
+      if (this.mode === 'approach') {
+        this.mode = 'docked';
+      } else if (this.mode === 'departure') {
+        this.release(flight, stationVelocity);
+      }
+    }
+  }
+
+  release(flight, stationVelocity) {
+    const d = this.demo;
+
+    flight.motionLocked = false;
+    flight.speed = 0;
+
+    d.travel.flight.throttle = 0;
+
+    d.dynamics.gravityVelocity.set(0, 0, 0);
+
+    if (stationVelocity) {
+      const frameVelocity =
+        d.shipFrame.parent !== null && d.frameVelocity
+          ? d.frameVelocity
+          : new THREE.Vector3();
+
+      d.dynamics.frameDrift
+        .copy(stationVelocity)
+        .sub(frameVelocity);
+    } else {
+      d.dynamics.frameDrift.set(0, 0, 0);
+    }
+
+    this.mode = 'idle';
+    this.mustClear = true;
+  }
+}

@@ -48,6 +48,7 @@ import { TrafficSimulation } from '../simulation/trafficSimulation.js';
 import { TrafficVisuals } from '../simulation/trafficVisuals.js';
 import { SuitInventory } from '../resources/suitInventory.js';
 import { StarterStationVisual } from '../stations/starterStationVisual.js';
+import { StationDockingSystem } from '../stations/stationDockingSystem.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -294,12 +295,18 @@ export class PlanetaryExplorationEnvironment {
     );
     this.engine.world.addSystem(flight.flightSystem);
     this.engine.world.addSystem(this.dynamics);
+    this.stationDocking = this.engine.world.addSystem(
+      new StationDockingSystem(this),
+    );
     this.frameCommitSystem = this.engine.world.addSystem({
       fixedUpdate: () => this.shipFrame.commit(),
     });
     const controlledForTravel = () =>
-      (this.engine.world.getComponent(flight.entity, SpaceshipStateComponent)
-        ?.state ?? SpaceshipStateComponent.IN_FLIGHT) ===
+      !this.stationDocking?.busy &&
+        (this.engine.world.getComponent(
+          flight.entity,
+          SpaceshipStateComponent,
+        )?.state ?? SpaceshipStateComponent.IN_FLIGHT) ===
         SpaceshipStateComponent.IN_FLIGHT
         ? flight.entity
         : null;
@@ -333,6 +340,7 @@ export class PlanetaryExplorationEnvironment {
         state:
           state === SpaceshipStateComponent.IN_FLIGHT ? status.state : state,
         warning:
+          this.stationDocking?.message ??
           this.landing.message ??
           (this.error
             ? 'TERRAIN COLLISION STREAM FAILED - CHECK SETTINGS'
@@ -341,7 +349,7 @@ export class PlanetaryExplorationEnvironment {
       };
     };
     this.travel.hud.root.querySelector('.navigation-hud__hint').textContent +=
-      ' / L LAND / T TAKE OFF';
+      ' / L LAND / T TAKE OFF OR UNDOCK / Q CANCEL DOCK';
     flight.getSpeedStatus = () => {
       const propulsion = this.engine.world.getComponent(
         flight.entity,
@@ -547,6 +555,11 @@ export class PlanetaryExplorationEnvironment {
   }
 
   updateStationVelocityAssist(delta) {
+    if (this.stationDocking?.busy) {
+      this.stationAssistActive = false;
+      return;
+    }
+
     const station = this.starterStation;
     const record = this.travel?.currentPresentation;
 
@@ -881,6 +894,9 @@ export class PlanetaryExplorationEnvironment {
 
   /** Captures stable exploration state; generated terrain and runtime frames are rebuilt. */
   captureSaveState() {
+    if (this.stationDocking?.busy) {
+      throw new Error('Undock before saving the game.');
+    }
     if (this.travel.jump.pending) {
       throw new Error('Wait for interstellar travel to finish before saving.');
     }
@@ -1769,6 +1785,9 @@ export class PlanetaryExplorationEnvironment {
       this.engine.world.removeSystem(this.flightPreparation);
     if (this.bodyMotionSystem)
       this.engine.world.removeSystem(this.bodyMotionSystem);
+    if (this.stationDocking) {
+      this.engine.world.removeSystem(this.stationDocking);
+    }
     this.releasePlanetFrame();
     this.terrain?.dispose();
     this.starterStation?.dispose();
