@@ -50,7 +50,6 @@ export class PlanetaryShipSurface {
 
     this.miningRockId = null;
     this.miningProgress = 0;
-    this.miningSeconds = 2;
 
     this.inventoryVisible = false;
     this.miningMessage = '';
@@ -222,6 +221,10 @@ export class PlanetaryShipSurface {
       seed,
       this.demo.engine.renderer,
     );
+  }
+
+  get miningSeconds() {
+    return this.demo.playerMultiTool.stats.miningSeconds;
   }
 
   get onFoot() {
@@ -444,6 +447,7 @@ export class PlanetaryShipSurface {
     const camera = this.demo.engine.camera;
     camera.updateWorldMatrix(true, false);
 
+    this.rockRaycaster.far = this.demo.playerMultiTool.stats.miningRangeMetres;
     this.rockRaycaster.setFromCamera(this.screenCentre, camera);
 
     const cameraPosition = this.rockRaycaster.ray.origin;
@@ -689,6 +693,13 @@ export class PlanetaryShipSurface {
       }
 
       this.hud.textContent += ' / [I / Y] INVENTORY';
+      if (this.inventoryVisible) {
+        const stats = this.demo.playerMultiTool.stats;
+
+        this.hud.textContent +=
+          ` / TOOL RANGE ${stats.miningRangeMetres} M` +
+          ` / MINING TIME ${stats.miningSeconds} S`;
+      }
 
       if (this.canTransferCargo()) {
         const used = this.demo.shipCargo.slots.filter(Boolean).length;

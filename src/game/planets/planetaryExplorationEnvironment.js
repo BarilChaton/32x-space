@@ -93,6 +93,10 @@ export class PlanetaryExplorationEnvironment {
       version: 1,
       id: `starting-tool:${String(seed)}`,
       seed: String(seed),
+      stats: {
+        miningRangeMetres: 8,
+        miningSeconds: 2,
+      },
     };
 
     const generator = new UniverseGenerator(this.options.universeConfig);
@@ -716,10 +720,35 @@ export class PlanetaryExplorationEnvironment {
       throw new TypeError('Invalid saved multi-tool');
     }
 
+    // Saves made before tool stats were added use the original values.
+    const stats =
+      data.stats === undefined
+        ? {
+          miningRangeMetres: 8,
+          miningSeconds: 2,
+        }
+        : data.stats;
+
+    if (
+      !stats ||
+      !Number.isFinite(stats.miningRangeMetres) ||
+      stats.miningRangeMetres < 0.5 ||
+      stats.miningRangeMetres > 32 ||
+      !Number.isFinite(stats.miningSeconds) ||
+      stats.miningSeconds < 0.25 ||
+      stats.miningSeconds > 30
+    ) {
+      throw new TypeError('Invalid saved multi-tool stats');
+    }
+
     const restored = {
       version: 1,
       id: data.id,
       seed: data.seed,
+      stats: {
+        miningRangeMetres: stats.miningRangeMetres,
+        miningSeconds: stats.miningSeconds,
+      },
     };
 
     if (restored.seed !== this.playerMultiTool.seed) {
@@ -757,7 +786,10 @@ export class PlanetaryExplorationEnvironment {
     });
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();
-    gameState.playerMultiTool = { ...this.playerMultiTool };
+    gameState.playerMultiTool = {
+      ...this.playerMultiTool,
+      stats: { ...this.playerMultiTool.stats },
+    };
     if (
       this.shipFrame.parent !== null &&
       Number.isFinite(this.frameBodyElapsed)
