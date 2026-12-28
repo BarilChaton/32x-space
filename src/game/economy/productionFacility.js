@@ -2,18 +2,14 @@ import { SuitInventory } from '../resources/suitInventory.js';
 import { getRecipe } from '../resources/productionRecipes.js';
 import { produceGoods } from '../resources/produceGoods.js';
 
-/**
- * A small simulated facility with storage and one production job.
- *
- * It does not yet represent a visible station and is not connected
- * to the game loop or save system.
- */
+/** A simulated facility with storage and one production job. */
 export class ProductionFacility {
   constructor({
     id,
     type,
     slots = 32,
     stackSize = 25,
+    inventory = null,
   }) {
     if (typeof id !== 'string' || id.length === 0) {
       throw new TypeError('Facility id must be a non-empty string');
@@ -23,13 +19,26 @@ export class ProductionFacility {
       throw new TypeError('Facility type must be a non-empty string');
     }
 
+    if (inventory !== null && !(inventory instanceof SuitInventory)) {
+      throw new TypeError('inventory must be a SuitInventory');
+    }
+
     this.id = id;
     this.type = type;
 
-    this.storage = new SuitInventory({ slots, stackSize });
+    this.storage =
+      inventory ?? new SuitInventory({ slots, stackSize });
 
     this.recipeId = null;
     this.remainingSeconds = null;
+  }
+
+  setInventory(inventory) {
+    if (!(inventory instanceof SuitInventory)) {
+      throw new TypeError('inventory must be a SuitInventory');
+    }
+
+    this.storage = inventory;
   }
 
   get isRunning() {
@@ -138,6 +147,11 @@ export class ProductionFacility {
       status: 'completed',
       result,
     };
+  }
+
+  /** Advances production as part of the world's fixed simulation step. */
+  fixedUpdate(deltaSeconds) {
+    return this.update(deltaSeconds);
   }
 
   /**

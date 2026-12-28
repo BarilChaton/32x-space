@@ -46,7 +46,9 @@ import {
 } from '../travel/propulsionState.js';
 import { TrafficSimulation } from '../simulation/trafficSimulation.js';
 import { TrafficVisuals } from '../simulation/trafficVisuals.js';
+import { ProductionFacility } from '../economy/productionFacility.js';
 import { SuitInventory } from '../resources/suitInventory.js';
+import { FACILITY_TYPES } from '../resources/productionRecipes.js';
 import { StarterStationVisual } from '../stations/starterStationVisual.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
 import { StationStorage } from '../stations/stationStorage.js';
@@ -257,6 +259,13 @@ export class PlanetaryExplorationEnvironment {
       seed,
       layoutVersion: this.stationLayoutVersion,
     });
+    this.productionFacility = this.engine.world.addSystem(
+      new ProductionFacility({
+        id: `${this.starterStation.id}:refinery`,
+        type: FACILITY_TYPES.REFINERY,
+        inventory: this.stationStorage.forStation(this.starterStation.id),
+      }),
+    );
     if (!this.options.startAtSystemArrival) this.placeShipNearBody();
     this.engine.world.addComponent(
       flight.entity,
@@ -980,6 +989,9 @@ export class PlanetaryExplorationEnvironment {
     this.suitInventory.restore(gameState.suitInventory ?? null);
     this.shipCargo.restore(gameState.shipCargo ?? null);
     this.stationStorage.restore(gameState.stationStorage ?? null);
+    this.productionFacility.setInventory(
+      this.stationStorage.forStation(this.starterStation.id),
+    );
     this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
     if (
@@ -1067,6 +1079,9 @@ export class PlanetaryExplorationEnvironment {
     this.suitInventory.restore(gameState.suitInventory ?? null);
     this.shipCargo.restore(gameState.shipCargo ?? null);
     this.stationStorage.restore(gameState.stationStorage ?? null);
+    this.productionFacility.setInventory(
+      this.stationStorage.forStation(this.starterStation.id),
+    );
     this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
     this.releasePlanetFrame();
@@ -1817,6 +1832,9 @@ export class PlanetaryExplorationEnvironment {
       this.engine.world.removeSystem(this.bodyMotionSystem);
     if (this.stationDocking) {
       this.engine.world.removeSystem(this.stationDocking);
+    }
+    if (this.productionFacility) {
+      this.engine.world.removeSystem(this.productionFacility);
     }
     this.releasePlanetFrame();
     this.terrain?.dispose();

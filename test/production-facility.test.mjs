@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import { World } from '../src/engine/ecs/world.js';
 import { ProductionFacility } from '../src/game/economy/productionFacility.js';
+import { StationStorage } from '../src/game/stations/stationStorage.js';
 import { FACILITY_TYPES } from '../src/game/resources/productionRecipes.js';
 
 function count(inventory, goodId) {
@@ -129,4 +131,52 @@ test('a cancelled job does not consume its inputs', () => {
   assert.equal(facility.isRunning, false);
   assert.equal(count(facility.storage, 'iron'), 100);
   assert.equal(count(facility.storage, 'refined_metal'), 0);
+});
+
+test('a station refinery uses station storage and advances on fixed simulation time', () => {
+  const stationStorage = new StationStorage();
+  const inventory = stationStorage.forStation('starter-station:test');
+  const facility = new ProductionFacility({
+    id: 'starter-station:test:refinery',
+    type: FACILITY_TYPES.REFINERY,
+    inventory,
+  });
+  inventory.add('iron', 100);
+  stationStorage.restore(stationStorage.serialize());
+  const restoredInventory = stationStorage.forStation('starter-station:test');
+  facility.setInventory(restoredInventory);
+
+  const world = new World();
+  world.addSystem(facility);
+
+  assert.equal(facility.start('industrial_refined_metal').success, true);
+
+  world.fixedUpdate(59);
+  assert.strictEqual(facility.storage, restoredInventory);
+  assert.equal(count(restoredInventory, 'iron'), 100);
+  assert.equal(count(restoredInventory, 'refined_metal'), 0);
+
+  world.fixedUpdate(1);
+  assert.equal(count(restoredInventory, 'iron'), 0);
+  assert.equal(count(restoredInventory, 'refined_metal'), 50);
+  assert.equal(facility.isRunning, false);
+  world.dispose();
+});
+
+test('a station refinery with missing inputs leaves station storage unchanged', () => {
+  const stationStorage = new StationStorage();
+  const inventory = stationStorage.forStation('starter-station:test');
+  const facility = new ProductionFacility({
+    id: 'starter-station:test:refinery',
+    type: FACILITY_TYPES.REFINERY,
+    inventory,
+  });
+
+  const before = inventory.serialize();
+  const result = facility.start('industrial_refined_metal');
+
+  assert.equal(result.success, false);
+  assert.equal(result.reason, 'missing-input');
+  assert.deepEqual(inventory.serialize(), before);
+  assert.equal(facility.isRunning, false);
 });
