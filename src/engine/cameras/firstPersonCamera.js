@@ -21,6 +21,13 @@ export class FirstPersonCamera {
     this.walkingMotion = false;
     this.walkMotionPhase = 0;
     this.walkMotionAmount = 0;
+    this.hasBeenGrounded = false;
+    this.wasGrounded = false;
+    this.airborneTime = 0;
+
+    this.landingTime = 0;
+    this.landingDuration = 0.32;
+    this.landingStrength = 0;
     if (fieldOfView !== undefined) {
       camera.fov = fieldOfView;
       camera.updateProjectionMatrix();
@@ -62,6 +69,32 @@ export class FirstPersonCamera {
     if (this.walkingMotion) {
       const dt = Math.min(Math.max(delta, 0), 0.05);
 
+      const grounded = Boolean(character?.grounded);
+
+      if (grounded) {
+        if (
+          this.hasBeenGrounded &&
+          !this.wasGrounded &&
+          this.airborneTime > 0.1
+        ) {
+          // A longer fall produces a slightly stronger landing dip.
+          this.landingStrength = THREE.MathUtils.clamp(
+            this.airborneTime / 0.8,
+            0.35,
+            1,
+          );
+
+          this.landingTime = this.landingDuration;
+        }
+
+        this.hasBeenGrounded = true;
+        this.airborneTime = 0;
+      } else if (this.hasBeenGrounded) {
+        this.airborneTime += dt;
+      }
+
+      this.wasGrounded = grounded;
+
       const walking =
         character?.grounded &&
           Number.isFinite(character.speed)
@@ -101,6 +134,38 @@ export class FirstPersonCamera {
       );
 
       this.camera.quaternion.multiply(rotation);
+
+      if (this.landingTime > 0) {
+        this.landingTime = Math.max(0, this.landingTime - dt);
+
+        const progress =
+          1 - this.landingTime / this.landingDuration;
+
+        // Starts at zero, dips, then returns smoothly to zero.
+        const impact =
+          Math.sin(progress * Math.PI) * this.landingStrength;
+
+        const landingOffset = new THREE.Vector3(
+          0,
+          -0.035 * impact,
+          0,
+        );
+
+        this.camera.position.add(
+          landingOffset.applyQuaternion(this.camera.quaternion),
+        );
+
+        const landingRotation = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(
+            -0.012 * impact,
+            0,
+            0,
+            'YXZ',
+          ),
+        );
+
+        this.camera.quaternion.multiply(landingRotation);
+      }
     }
   }
 }

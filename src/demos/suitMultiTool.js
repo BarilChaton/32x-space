@@ -502,7 +502,7 @@ export class SuitMultiTool {
       .copy(this.cameraRotation)
       .multiply(this.motionRotation);
 
-    this.tool.updateWorldMatrix(true, true); pplanetaryShipSurface
+    this.tool.updateWorldMatrix(true, true);
 
     this.beam.visible = Boolean(mining && target);
 
