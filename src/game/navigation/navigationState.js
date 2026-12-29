@@ -1,3 +1,5 @@
+import { DEFAULT_STATION_GENERATION } from '../config/universeConfig.js';
+
 /** Owns the stable, game-level navigation state for a generated universe. */
 export class NavigationState {
   constructor(universe, { currentSystemId = universe?.systems?.[0]?.id } = {}) {
@@ -126,14 +128,18 @@ export class NavigationState {
       ) ||
       JSON.stringify(
         sortKeys(
-          snapshot.configuration ?? this.universe.config.toJSON?.() ?? {},
+          withStationDefaults(
+            snapshot.configuration ?? this.universe.config.toJSON?.() ?? {},
+          ),
         ),
       ) !==
         JSON.stringify(
           sortKeys(
-            this.universe.configuration ??
-              this.universe.config.toJSON?.() ??
-              {},
+            withStationDefaults(
+              this.universe.configuration ??
+                this.universe.config.toJSON?.() ??
+                {},
+            ),
           ),
         )
     ) {
@@ -170,12 +176,24 @@ export class NavigationState {
 function compatibleNavigationGenerators(saved, current) {
   const withoutSolarSystems = (versions) =>
     Object.fromEntries(
-      Object.entries(versions).filter(([name]) => name !== 'solarSystems'),
+      Object.entries({ stations: '1', ...versions }).filter(
+        ([name]) => name !== 'solarSystems',
+      ),
     );
   return (
     JSON.stringify(sortKeys(withoutSolarSystems(saved))) ===
     JSON.stringify(sortKeys(withoutSolarSystems(current)))
   );
+}
+
+function withStationDefaults(configuration) {
+  return {
+    ...configuration,
+    stationGeneration: {
+      ...DEFAULT_STATION_GENERATION,
+      ...configuration.stationGeneration,
+    },
+  };
 }
 
 function clonePlain(value) {

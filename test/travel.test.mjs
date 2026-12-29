@@ -251,6 +251,31 @@ test('restoring navigation restores solar time after changing systems', async ()
   assert.equal(updatedTime, 4321);
 });
 
+test('restoring a station destination retains its stable target ID', async () => {
+  const universe = createUniverse();
+  const navigation = new NavigationState(universe);
+  const savedDrive = new PropulsionStateComponent();
+  savedDrive.destinationId = 'station';
+  savedDrive.destinationName = 'Station';
+  const gameState = navigation.toGameState(savedDrive.toGameState());
+  const drive = new PropulsionStateComponent();
+  const demo = {
+    universe,
+    navigation,
+    jump: { pending: false },
+    cruise: { recover() {} },
+    flight: { entity: 1 },
+    world: { getComponent: () => drive },
+    getCruiseDestination: (id) => (id === 'station' ? { id } : null),
+  };
+  assert.equal(
+    await SectorNavigationDemo.prototype.restoreGameState.call(demo, gameState),
+    true,
+  );
+  assert.equal(drive.destinationId, 'station');
+  assert.equal(demo.localMapDestinationId, 'station');
+});
+
 test('cruise charges, tracks a moving destination, and decelerates on cancellation', () => {
   const fixture = createCruiseFixture();
   const { world, entity, body, cruise } = fixture;
@@ -276,6 +301,21 @@ test('cruise charges, tracks a moving destination, and decelerates on cancellati
     world.getComponent(entity, SpaceshipFlightComponent).externalMovement,
     false,
   );
+  world.dispose();
+});
+
+test('station targets remain selected but cannot engage unsupported cruise', () => {
+  const { world, entity, body, cruise } = createCruiseFixture();
+  body.cruiseSupported = false;
+  assert.equal(cruise.setDestination(entity, body.id), true);
+  assert.equal(cruise.engage(entity, { destinationId: body.id }), false);
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  assert.equal(drive.destinationId, body.id);
+  assert.equal(drive.warning, 'CRUISE TO STATIONS NOT SUPPORTED');
+  body.cruiseSupported = true;
+  assert.equal(cruise.engage(entity, { destinationId: body.id }), true);
+  cruise.disengage(entity);
+  assert.equal(drive.destinationId, body.id);
   world.dispose();
 });
 

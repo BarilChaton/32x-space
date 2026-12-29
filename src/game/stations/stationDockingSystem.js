@@ -20,7 +20,7 @@ import {
 } from '../planets/planetaryFlightDynamics.js';
 
 /**
- * Automatic docking at the starter station's illuminated guide.
+ * Automatic docking at station ports.
  *
  * The docking point is a temporary stand-in for a future hangar.
  */
@@ -41,9 +41,8 @@ export class StationDockingSystem {
   }
 
   /** Rebuilds the runtime port reservation for a saved, fully docked ship. */
-  restoreDocked(relative) {
+  restoreDocked(relative, station = this.demo.starterStation) {
     const d = this.demo;
-    const station = d.starterStation;
     const ship = d.travel.flight.entity;
     const collider = d.engine.world.getComponent(
       ship,
@@ -87,7 +86,9 @@ export class StationDockingSystem {
     }
 
     if (this.mode === 'docked') {
-      return 'DOCKED / T UNDOCK';
+      return this.reservedStation === this.demo.starterStation
+        ? 'DOCKED / T UNDOCK'
+        : 'DOCKED / NO INTERIOR OR SERVICES / T UNDOCK';
     }
 
     if (this.mode === 'departure') {
@@ -99,7 +100,6 @@ export class StationDockingSystem {
 
   fixedUpdate(delta, input) {
     const d = this.demo;
-    const station = d.starterStation;
     const record = d.travel.currentPresentation;
 
     const ship = d.travel.flight.entity;
@@ -130,6 +130,37 @@ export class StationDockingSystem {
       PropulsionStateComponent,
     );
 
+    const candidates = [
+      d.starterStation,
+      ...(d.stationVisuals?.visuals ?? []),
+    ].filter((candidate) =>
+      candidate?.systemId === d.travel.navigation.currentSystemId,
+    );
+    let station = this.busy ? this.reservedStation : null;
+    if (!station && transform) {
+      let nearestDistance = Infinity;
+      for (const candidate of candidates) {
+        if (
+          candidate === d.starterStation &&
+          d.activeBodyId !== candidate.bodyId
+        ) continue;
+        const position = d.getBodyPosition(candidate.bodyId);
+        const offset = candidate.getOffsetAt(record?.elapsed ?? 0);
+        if (!position || !offset) continue;
+        const rotation = candidate.group?.quaternion ?? new THREE.Quaternion();
+        const entry = candidate.dockingOffset
+          .clone()
+          .add(new THREE.Vector3(0, candidate.dockingGateHeight + 80, 0))
+          .applyQuaternion(rotation);
+        const distance = transform.position.distanceTo(
+          position.add(offset).add(entry),
+        );
+        if (distance < nearestDistance) {
+          station = candidate;
+          nearestDistance = distance;
+        }
+      }
+    }
     const body = station
       ? d.getBodyPosition(station.bodyId)
       : null;
@@ -144,7 +175,7 @@ export class StationDockingSystem {
       !Number.isFinite(delta) ||
       delta <= 0 ||
       d.travel.navigation.currentSystemId !== station.systemId ||
-      d.activeBodyId !== station.bodyId
+      (station === d.starterStation && d.activeBodyId !== station.bodyId)
     ) {
       if (this.busy) {
         if (flight) {
@@ -166,7 +197,24 @@ export class StationDockingSystem {
       time - delta * d.travel.simulationRate,
     );
 
-    if (!offset || !previousOffset || !d.orbitalVelocity) {
+    const previousBody =
+      station === d.starterStation
+        ? null
+        : record.presentation.destination(
+            station.bodyId,
+            time - delta * d.travel.simulationRate,
+          );
+    const currentBody =
+      station === d.starterStation
+        ? null
+        : record.presentation.destination(station.bodyId, time);
+    if (
+      !offset ||
+      !previousOffset ||
+      (station === d.starterStation
+        ? !d.orbitalVelocity
+        : !currentBody || !previousBody)
+    ) {
       if (this.busy) {
         this.release(flight, null);
       }
@@ -176,11 +224,18 @@ export class StationDockingSystem {
 
     const centre = body.clone().add(offset);
 
-    const stationVelocity = offset
-      .clone()
-      .sub(previousOffset)
-      .divideScalar(delta)
-      .add(d.orbitalVelocity);
+    const stationVelocity = offset.clone().sub(previousOffset);
+    if (station === d.starterStation) {
+      stationVelocity.divideScalar(delta).add(d.orbitalVelocity);
+    } else {
+      stationVelocity
+        .add(currentBody.position.relativeTo(previousBody.position))
+        .divideScalar(delta);
+    }
+
+    const dockingRotation =
+      station.group?.quaternion?.clone() ?? new THREE.Quaternion();
+    const inverseRotation = dockingRotation.clone().invert();
 
     const frameVelocity =
       d.shipFrame.parent !== null && d.frameVelocity
@@ -196,7 +251,8 @@ export class StationDockingSystem {
           collider.halfExtents.y + 2,
           0,
         ),
-      );
+      )
+      .applyQuaternion(dockingRotation);
 
     // Align 80 metres above the gate before descending through it.
     // Keep this independent of the ship's height above the pad.
@@ -208,16 +264,18 @@ export class StationDockingSystem {
           station.dockingGateHeight + 80,
           0,
         ),
-      );
+      )
+      .applyQuaternion(dockingRotation);
 
     const entryPoint = centre.clone().add(entry);
 
     const distance = transform.position.distanceTo(entryPoint);
 
-    const gateY =
-      centre.y +
-      station.dockingOffset.y +
-      station.dockingGateHeight;
+    const shipLocal = transform.position
+      .clone()
+      .sub(centre)
+      .applyQuaternion(inverseRotation);
+    const gateY = station.dockingOffset.y + station.dockingGateHeight;
 
     const radius = collider.halfExtents.length();
 
@@ -230,9 +288,7 @@ export class StationDockingSystem {
     if (!this.busy) {
       // Check the station's generated solid parts directly. A physics
       // collider may be absent if the ship is already inside that part.
-      const shipInStationSpace = transform.position
-        .clone()
-        .sub(centre);
+      const shipInStationSpace = shipLocal;
 
       const overlapsStation = station.solidParts.some((part) => {
         const relative = shipInStationSpace
@@ -256,7 +312,7 @@ export class StationDockingSystem {
         this.mustClear ||
         distance > 120 ||
         radius >= 55 ||
-        transform.position.y < gateY + radius + 5 ||
+        shipLocal.y < gateY + radius + 5 ||
         flight.motionLocked ||
         flight.externalMovement ||
         state?.state !== SpaceshipStateComponent.IN_FLIGHT ||
@@ -321,6 +377,29 @@ export class StationDockingSystem {
       // Flight has already advanced this simulation tick.
       // Begin braking on the next tick.
       return;
+    }
+
+    if (station !== d.starterStation) {
+      // The selected planet frame may not be the station's host frame.
+      const carry = stationVelocity
+        .clone()
+        .sub(frameVelocity)
+        .multiplyScalar(delta);
+      const carriedPosition = transform.position.clone().add(carry);
+      if (
+        !d.physics.boxClear(
+          ship,
+          carriedPosition,
+          transform.rotation,
+          collider.halfExtents,
+        )
+      ) {
+        this.release(flight, stationVelocity);
+        d.landing.notify('DOCKING PATH BLOCKED');
+        return;
+      }
+      transform.position.copy(carriedPosition);
+      d.physics.setPose(ship, transform.position, transform.rotation);
     }
 
     if (
@@ -414,11 +493,7 @@ export class StationDockingSystem {
       return;
     }
 
-    // The current station is aligned with the system axes.
-    // An identity rotation points the ship forward along -Z
-    // and keeps its top facing +Y, away from the pad.
-    const dockingRotation = new THREE.Quaternion();
-
+    // Keep the ship's top facing away from the station-local pad.
     if (this.mode === 'align') {
       const nextRotation = transform.rotation.clone();
 

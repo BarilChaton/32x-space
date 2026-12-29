@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { SeededRandom } from '../../engine/procedural/index.js';
 import { TransformComponent } from '../../engine/ecs/components.js';
 import { VehicleCollisionComponent } from '../../engine/controllers/flightSystem.js';
+import { starterStationId } from './stationGenerator.js';
+import { getStarterStationOffset } from './stationPositions.js';
 import {
   generateStationLayout,
   StationPortReservations,
@@ -27,7 +29,7 @@ export class StarterStationVisual {
     this.systemId = systemId;
     this.bodyId = bodyId;
 
-    this.id = `starter-station:${systemId}:${bodyId}`;
+    this.id = starterStationId(systemId, bodyId);
     this.name = 'STARTER STATION';
 
     const random = new SeededRandom(
@@ -1204,35 +1206,10 @@ export class StarterStationVisual {
     }
 
     const presentation = record.presentation;
-    const body = presentation.destination(this.bodyId, time);
-
-    const starId = record.solarSystem.stars[0]?.id;
-    const star = starId
-      ? presentation.destination(starId, time)
-      : null;
-
-    if (!body || !star || !Number.isFinite(body.radiusMetres)) {
-      return null;
-    }
-
-    const towardStar = star.position
-      .relativeTo(body.position)
-      .normalize();
-
-    if (towardStar.lengthSq() < 0.5) return null;
-
-    const reference =
-      Math.abs(towardStar.y) < 0.9
-        ? new THREE.Vector3(0, 1, 0)
-        : new THREE.Vector3(1, 0, 0);
-
-    const tangent = new THREE.Vector3()
-      .crossVectors(towardStar, reference)
-      .normalize();
-
-    return towardStar
-      .multiplyScalar(body.radiusMetres + 100_000)
-      .addScaledVector(tangent, 2_000);
+    return getStarterStationOffset(
+      presentation.destination(this.bodyId, time),
+      presentation.destination(record.solarSystem.stars[0]?.id, time),
+    );
   }
 
   updateColliders() {
@@ -1412,7 +1389,7 @@ export class StarterStationVisual {
     // Keep the station visual aligned with the docked ship and player.
     const docking = this.demo.stationDocking;
 
-    if (docking?.mode === 'docked') {
+    if (docking?.mode === 'docked' && docking.reservedStation === this) {
       const ship = this.demo.engine.renderSystem.getInterpolatedTransform(
         travel.flight.entity,
         alpha,

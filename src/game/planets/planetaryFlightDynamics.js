@@ -87,6 +87,7 @@ export class PlanetaryFlightDynamicsSystem {
     this.surfaceSweepStep = surfaceSweepStep;
     this.gravityVelocity = new THREE.Vector3();
     this.frameDrift = new THREE.Vector3();
+    this.brakeReference = null;
     this.bodyId = null;
   }
 
@@ -168,12 +169,18 @@ export class PlanetaryFlightDynamicsSystem {
     }
     const brake = THREE.MathUtils.clamp(flight.controls.brake, 0, 1);
     if (brake > 0) {
-      this.frameDrift.multiplyScalar(
-        Math.exp(
-          (-flight.config.braking * brake * delta) /
-            Math.max(1, flight.config.maxSpeed),
-        ),
+      const damping = Math.exp(
+        (-flight.config.braking * brake * delta) /
+          Math.max(1, flight.config.maxSpeed),
       );
+      if (this.brakeReference) {
+        this.frameDrift
+          .sub(this.brakeReference)
+          .multiplyScalar(damping)
+          .add(this.brakeReference);
+      } else {
+        this.frameDrift.multiplyScalar(damping);
+      }
     }
     if (!body) {
       this.moveDrift(transform, delta);

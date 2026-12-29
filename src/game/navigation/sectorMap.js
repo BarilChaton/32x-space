@@ -1,11 +1,18 @@
 /** Interactive 3D-projected map view over the generated sector and shared navigation state. */
 export class SectorMap {
-  constructor({ universe, navigation, onClose, onLocalMap = null }) {
+  constructor({
+    universe,
+    navigation,
+    onClose,
+    onLocalMap = null,
+    onDestinationSelected = () => {},
+  }) {
     this.universe = universe;
     this.settledSystemIds = new Set(universe.settledSystemIds ?? []);
     this.navigation = navigation;
     this.onClose = onClose;
     this.onLocalMap = onLocalMap;
+    this.onDestinationSelected = onDestinationSelected;
     this.yaw = 0.55;
     this.pitch = 0.45;
     this.zoom = 1;
@@ -279,7 +286,7 @@ export class SectorMap {
     this.drag.lastY = event.clientY;
     if (
       Math.abs(event.clientX - this.drag.x) +
-      Math.abs(event.clientY - this.drag.y) >
+        Math.abs(event.clientY - this.drag.y) >
       4
     )
       this.drag.moved = true;
@@ -313,7 +320,7 @@ export class SectorMap {
     }
     if (nearest) {
       this.selectedId = nearest.id;
-      this.navigation.setDestination(nearest.id);
+      this.confirmSelection();
     }
   }
 
@@ -374,7 +381,8 @@ export class SectorMap {
 
   confirmSelection() {
     if (!this.selectedId) return;
-    this.navigation.setDestination(this.selectedId);
+    const destination = this.navigation.setDestination(this.selectedId);
+    if (destination) this.onDestinationSelected(destination);
   }
 
   toggleFilter(name) {

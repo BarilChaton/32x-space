@@ -68,6 +68,7 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
     this.travel.hud.root.querySelector('.navigation-hud__hint').textContent =
       'W/S THRUST/BRAKE / MOUSE STEER / SHIFT BOOST / V CAMERA\n' +
       'AIM AT PLANET + C CRUISE / AIM AT STAR + ENTER, J JUMP / Q CANCEL / M MAP\n' +
+      'X OR R3 CLEAR TARGET / ALT RELEASE MOUSE FOR HUD\n' +
       'L LAND / E EXIT OR BOARD / T TAKE OFF / WASD WALK / SPACE JUMP / ESC RELEASE';
     this.transitionIndicator = document.createElement('output');
     this.transitionIndicator.className = 'game-transition';

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { AstronomicalCoordinateSystem } from '../src/engine/coordinates/astronomicalCoordinates.js';
+import {
+  AstronomicalCoordinateSystem,
+  SegmentedPosition,
+} from '../src/engine/coordinates/astronomicalCoordinates.js';
 import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
 import { TransformComponent } from '../src/engine/ecs/components.js';
 import { InputManager } from '../src/engine/input/inputManager.js';
@@ -12,6 +15,15 @@ import {
   projectNavigationMarker,
 } from '../src/game/navigation/navigationHud.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
+import { LocalSystemMap } from '../src/game/navigation/localSystemMap.js';
+import { SectorNavigationDemo } from '../src/demos/sectorNavigationDemo.js';
+import { SectorMap } from '../src/game/navigation/sectorMap.js';
+import { CruiseDriveSystem } from '../src/game/travel/cruiseDriveSystem.js';
+import { JumpDriveSystem } from '../src/game/travel/jumpDriveSystem.js';
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../src/game/travel/propulsionState.js';
 import {
   calculateStarDirection,
   StarTargetingSystem,
@@ -361,4 +373,444 @@ test('decorative stars cannot be confirmed as destinations', () => {
     /Unknown star system/,
   );
   assert.equal(navigation.confirmCandidate(), null);
+});
+
+test('local markers show only the selected destination outside cruise', () => {
+  const previousDocument = globalThis.document;
+  const container = { append() {} };
+  globalThis.document = {
+    createElement: () => ({
+      dataset: {},
+      style: {},
+      classList: { toggle() {} },
+      remove() {},
+    }),
+  };
+  try {
+    const targets = [
+      {
+        id: 'target',
+        name: 'Target',
+        kind: 'STATION',
+        direction: new THREE.Vector3(0, 0, 1),
+        distanceMetres: 5,
+      },
+      {
+        id: 'other',
+        name: 'Other',
+        kind: 'STAR',
+        primary: true,
+        direction: new THREE.Vector3(0, 0, -1),
+        distanceMetres: 10,
+      },
+    ];
+    const hud = {
+      getLocalTargets: () => targets,
+      localMarkers: new Map(),
+      root: {
+        clientWidth: 800,
+        clientHeight: 600,
+        querySelector: () => container,
+      },
+    };
+    const camera = new THREE.PerspectiveCamera(60, 4 / 3, 0.1, 1000);
+    const update = (state, id) =>
+      NavigationHud.prototype.updateLocalMarkers.call(hud, camera, {
+        state,
+        localDestination: id ? { id } : null,
+      });
+    update('Conventional flight', 'target');
+    assert.equal(hud.localMarkers.get('target').hidden, false);
+    assert.equal(hud.localMarkers.get('other').hidden, true);
+    update('Cruise travel', 'target');
+    assert.equal(hud.localMarkers.get('other').hidden, false);
+    update('Cooldown', null);
+    assert.equal(hud.localMarkers.get('target').hidden, true);
+    targets.splice(0, 1);
+    update('Cruise travel', null);
+    assert.equal(hud.localMarkers.has('target'), false);
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
+test('interstellar markers yield to a selected local target outside cruise', () => {
+  const destination = { id: 'destination', name: 'Destination', stars: [] };
+  const candidate = { id: 'candidate', name: 'Candidate', stars: [] };
+  let travel = { state: 'Conventional flight', localDestination: null };
+  const calls = [];
+  const hud = {
+    navigation: {
+      destination,
+      candidate,
+      distanceTo: () => 1,
+      isDiscovered: () => true,
+      isWithinJumpRange: () => true,
+    },
+    getTravelStatus: () => travel,
+    readout: {},
+    device: {},
+    candidateMarker: 'candidate',
+    destinationMarker: 'destination',
+    updateTravelReadout() {},
+    updateLocalMarkers() {},
+    positionMarker: (marker, system) =>
+      calls.push([marker, system?.id ?? null]),
+  };
+  const update = () =>
+    NavigationHud.prototype.update.call(
+      hud,
+      'keyboard',
+      {},
+      { getAngle: () => 0 },
+      {},
+    );
+  update();
+  assert.deepEqual(calls.splice(0), [
+    ['candidate', null],
+    ['destination', 'destination'],
+  ]);
+  travel = {
+    state: 'Conventional flight',
+    localDestination: { id: 'station' },
+  };
+  update();
+  assert.deepEqual(calls.splice(0), [
+    ['candidate', null],
+    ['destination', null],
+  ]);
+  travel.state = 'Cruise travel';
+  update();
+  assert.deepEqual(calls, [
+    ['candidate', 'candidate'],
+    ['destination', 'destination'],
+  ]);
+});
+
+test('local map selects shared targets in 3D and schematic views and refreshes on system change', () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = { createElement: () => ({}) };
+  try {
+    const star = { id: 'star', name: 'Star' };
+    const station = {
+      id: 'station',
+      name: 'Station',
+      systemId: 'home',
+      bodyId: 'star',
+    };
+    const record = {
+      system: { id: 'home' },
+      solarSystem: { stars: [star], planets: [], moons: [] },
+      elapsed: 0,
+    };
+    let activeRecord = record;
+    const selections = [];
+    const noop = () => {};
+    const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+      universe: { stations: [station] },
+      getRecord: () => activeRecord,
+      getStationDestination: () => ({ positionAu: [0.8, 0, 0] }),
+      getSelectedDestinationId: () => null,
+      getShipPositionAu: () => null,
+      setLocalDestination: (id) => (selections.push(id), true),
+      clearLocalDestination: () => (selections.push(null), true),
+      bodyList: { replaceChildren: noop, append: noop, value: '' },
+      destinationText: {},
+      orbitPaths: new Map(),
+      context: {
+        fillRect: noop,
+        beginPath: noop,
+        arc: noop,
+        fill: noop,
+        stroke: noop,
+        strokeRect: noop,
+        fillText: noop,
+      },
+      canvas: {
+        getBoundingClientRect: () => ({
+          left: 0,
+          top: 0,
+          width: 800,
+          height: 600,
+        }),
+        setAttribute: noop,
+      },
+      root: {
+        querySelector: () => ({
+          getBoundingClientRect: () => ({ bottom: 60 }),
+        }),
+      },
+      yaw: 0,
+      pitch: 0,
+      zoom: 1,
+      pan: { x: 0, y: 0 },
+      viewMode: '3d',
+    });
+    map.setRecord(record);
+    map.draw(800, 600);
+    const point = map.projected.find((entry) => entry.system.id === station.id);
+    assert.ok(point);
+    map.selectAt(point.x, point.y);
+    assert.equal(selections.at(-1), 'station');
+    let actions = { mapPrevious: true, mapConfirm: true };
+    map.fixedUpdate(0, {
+      getAction: (name) => ({ value: 0, pressed: !!actions[name] }),
+    });
+    assert.equal(selections.at(-1), 'star');
+    map.toggleView();
+    map.draw(800, 600);
+    const row = map.projected.find((entry) => entry.system.id === 'station');
+    map.selectAt(row.x, row.y);
+    assert.equal(selections.at(-1), 'station');
+    actions = { mapPrevious: true, mapConfirm: true };
+    map.fixedUpdate(0, {
+      getAction: (name) => ({ value: 0, pressed: !!actions[name] }),
+    });
+    assert.equal(selections.at(-1), 'star');
+    actions = { mapNext: true, mapConfirm: true };
+    map.fixedUpdate(0, {
+      getAction: (name) => ({ value: 0, pressed: !!actions[name] }),
+    });
+    assert.equal(selections.at(-1), 'station');
+    assert.match(map.destinationText.textContent, /STATION CRUISE UNAVAILABLE/);
+    map.buttonClick({
+      target: { closest: () => ({ dataset: { action: 'clear' } }) },
+    });
+    assert.equal(selections.at(-1), null);
+    assert.equal(map.selectedId, null);
+    map.fixedUpdate(0, {
+      getAction: (name) => ({ value: 0, pressed: name === 'mapClear' }),
+    });
+    assert.equal(map.destinationText.textContent, 'TARGET CLEARED');
+    activeRecord = {
+      system: { id: 'away' },
+      solarSystem: { stars: [{ id: 'other' }], planets: [], moons: [] },
+      elapsed: 0,
+    };
+    map.draw(800, 600);
+    assert.deepEqual(
+      map.bodies.map(({ body }) => body.id),
+      ['other'],
+    );
+    assert.equal(map.selectedId, 'other');
+    assert.equal(
+      map.projected.some((entry) => entry.system.id === 'station'),
+      false,
+    );
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
+test('system entry clears old local targets without clearing interstellar targets', () => {
+  const drive = { destinationId: 'old-station', destinationName: 'Station' };
+  const demo = {
+    navigation: { currentSystemId: 'away', setCandidate() {} },
+    observedCurrentSystemId: 'home',
+    world: { getComponent: () => drive },
+    flight: { entity: 1 },
+    getCruiseDestination: (id) => (id === 'old-station' ? { id } : null),
+    localMapDestinationId: 'old-station',
+    targeting: { refresh() {} },
+    starfield: { setCurrentSystem() {} },
+    systemEnvironments: new Map(),
+  };
+  SectorNavigationDemo.prototype.syncCurrentSystem.call(demo);
+  assert.equal(drive.destinationId, null);
+  assert.equal(demo.localMapDestinationId, null);
+  drive.destinationId = 'interstellar';
+  demo.navigation.currentSystemId = 'next';
+  SectorNavigationDemo.prototype.syncCurrentSystem.call(demo);
+  assert.equal(drive.destinationId, 'interstellar');
+});
+
+function localTargetFixture() {
+  const universe = createUniverse();
+  const navigation = new NavigationState(universe);
+  const coordinates = new AstronomicalCoordinateSystem();
+  const world = new World();
+  const entity = world.createEntity('ship');
+  world.addComponent(entity, new TransformComponent());
+  const drive = world.addComponent(entity, new PropulsionStateComponent());
+  const planet = { id: 'planet', name: 'Planet' };
+  const station = { id: 'station', name: 'Station' };
+  const destinations = new Map(
+    [planet, station].map((body) => [
+      body.id,
+      {
+        ...body,
+        frameId: 'stellar',
+        position: new SegmentedPosition([0, 0, -1000]),
+        radiusMetres: 0,
+      },
+    ]),
+  );
+  const cruise = new CruiseDriveSystem({
+    coordinates,
+    getDestination: (id) => destinations.get(id) ?? null,
+  });
+  cruise.initialize(world);
+  const jump = new JumpDriveSystem({
+    navigation,
+    transitions: { transition: async () => {} },
+    prepareDestination: async () => 'destination',
+    sourceEnvironmentForSystem: () => 'source',
+    entitiesForTransfer: () => [entity],
+    getDepartureDistanceMetres: () => 1_000_000,
+    config: { jumpRangeLy: 5, minimumSafeDepartureDistanceMetres: 1 },
+  });
+  jump.initialize(world);
+  let localCandidate = planet;
+  const demo = Object.assign(Object.create(SectorNavigationDemo.prototype), {
+    world,
+    flight: { entity },
+    navigation,
+    cruise,
+    targeting: new StarTargetingSystem(universe, coordinates, navigation),
+    currentPresentation: {
+      elapsed: 0,
+      localTargeting: {
+        update: () => localCandidate,
+        solarSystem: { planets: [planet], moons: [], stars: [] },
+      },
+    },
+    getCruiseDestination: (id) => destinations.get(id) ?? null,
+    syncCurrentSystem() {},
+    mapOpen: false,
+  });
+  const tick = (action = '') =>
+    demo.fixedUpdate(0.1, {
+      getAction: (name) => ({ pressed: name === action, value: 0 }),
+    });
+  return {
+    world,
+    entity,
+    drive,
+    navigation,
+    demo,
+    jump,
+    planet,
+    station,
+    tick,
+    aimAtLocal: (body) => {
+      localCandidate = body;
+    },
+  };
+}
+
+test('clearing a selected station persists while aimed at a planet and allows a star jump', () => {
+  const fixture = localTargetFixture();
+  const { demo, drive, navigation, station, tick, jump, entity, world } =
+    fixture;
+  const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+    selectedId: station.id,
+    setLocalDestination: (id) => demo.setLocalDestination(id),
+    clearLocalDestination: () => demo.clearLocalDestination(),
+    bodies: [{ body: station, kind: 'STATION' }],
+    destinationText: {},
+    bodyList: {},
+  });
+  map.confirmSelection();
+  tick();
+  assert.equal(drive.destinationId, station.id);
+  map.clearSelection();
+  assert.equal(drive.destinationId, null);
+  tick();
+  assert.equal(drive.destinationId, null);
+  tick('confirmTarget');
+  assert.equal(navigation.destinationId, 'forward');
+  assert.equal(drive.destinationId, null);
+  assert.equal(jump.engage(entity), true);
+  assert.equal(drive.destinationId, 'forward');
+  jump.cancel(entity);
+  world.dispose();
+});
+
+test('direct and map star selection release local station targets without interrupting cruise', () => {
+  const { demo, drive, navigation, station, tick, jump, entity, world } =
+    localTargetFixture();
+  demo.setLocalDestination(station.id);
+  tick('confirmTarget');
+  assert.equal(navigation.destinationId, 'forward');
+  assert.equal(drive.destinationId, null);
+  assert.equal(jump.engage(entity), true);
+  jump.cancel(entity);
+
+  demo.setLocalDestination(station.id);
+  const map = Object.assign(Object.create(SectorMap.prototype), {
+    navigation,
+    onDestinationSelected: () => demo.selectInterstellarDestination(),
+    selectedId: 'forward',
+    projected: [
+      { system: navigation.systemsById.get('forward'), x: 20, y: 30 },
+    ],
+    canvas: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+  });
+  map.selectAt(20, 30);
+  assert.equal(drive.destinationId, null);
+
+  demo.setLocalDestination(station.id);
+  drive.state = PROPULSION_STATES.CRUISE_TRAVEL;
+  map.confirmSelection();
+  assert.equal(drive.destinationId, station.id);
+  assert.equal(drive.state, PROPULSION_STATES.CRUISE_TRAVEL);
+  assert.equal(demo.clearTarget(), false);
+  assert.equal(drive.destinationId, station.id);
+  drive.state = PROPULSION_STATES.COOLDOWN;
+  tick();
+  assert.equal(drive.destinationId, null);
+  assert.equal(navigation.destinationId, 'forward');
+  world.dispose();
+});
+
+test('HUD mouse clear is applied on the next flight step', () => {
+  const { demo, drive, station, tick, world } = localTargetFixture();
+  const previousDocument = globalThis.document;
+  const button = new EventTarget();
+  let blurred = false;
+  button.blur = () => {
+    blurred = true;
+  };
+  const root = {
+    querySelector: (selector) =>
+      selector === '.navigation-hud__clear' ? button : {},
+    remove() {},
+  };
+  globalThis.document = { createElement: () => root };
+  try {
+    new NavigationHud({
+      container: { append() {} },
+      universe: demo.navigation.universe,
+      navigation: demo.navigation,
+      coordinates: {},
+      onClearTarget: () => {
+        demo.clearTargetRequested = true;
+      },
+    });
+    demo.setLocalDestination(station.id);
+    const click = new Event('click');
+    Object.defineProperty(click, 'detail', { value: 1 });
+    button.dispatchEvent(click);
+    tick();
+    assert.equal(drive.destinationId, null);
+    assert.equal(blurred, true);
+  } finally {
+    globalThis.document = previousDocument;
+    world.dispose();
+  }
+});
+
+test('local planetary targeting resumes after aiming away from a cleared target', () => {
+  const { drive, planet, tick, aimAtLocal, world } = localTargetFixture();
+  tick();
+  assert.equal(drive.destinationId, planet.id);
+  tick('clearTarget');
+  tick();
+  assert.equal(drive.destinationId, null);
+  aimAtLocal(null);
+  tick();
+  aimAtLocal(planet);
+  tick();
+  assert.equal(drive.destinationId, planet.id);
+  world.dispose();
 });

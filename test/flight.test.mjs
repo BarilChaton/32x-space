@@ -29,6 +29,7 @@ import {
 } from '../src/engine/coordinates/referenceFrameSystem.js';
 import {
   FlightDemo,
+  FLIGHT_BINDINGS,
   FLIGHT_DEMO_SHIP_DIMENSIONS_METRES,
 } from '../src/demos/flightDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
@@ -93,6 +94,7 @@ test('action bindings combine keyboard, analog triggers and controller button co
     pressed: true,
     released: false,
   });
+
   input.endStep();
   input.beginStep();
   assert.equal(input.getAction('thrust').pressed, false);
@@ -109,6 +111,21 @@ test('action bindings combine keyboard, analog triggers and controller button co
   assert.equal(input.getAction('thrust').released, true);
   assert.equal(input.getAction('combo').released, true);
   cleanup();
+});
+
+test('right-stick click clears targets without triggering other flight actions', () => {
+  const { input, cleanup } = setupInput(FLIGHT_BINDINGS, () => [
+    pad(undefined, { 11: 1 }),
+  ]);
+  try {
+    input.beginStep();
+    assert.equal(input.getAction('clearTarget').pressed, true);
+    assert.equal(input.getAction('cancelDrive').pressed, false);
+    assert.equal(input.getAction('interact').pressed, false);
+    assert.equal(input.getAction('boost').pressed, false);
+  } finally {
+    cleanup();
+  }
 });
 
 test('quick keyboard taps preserve both edges for one fixed step', () => {

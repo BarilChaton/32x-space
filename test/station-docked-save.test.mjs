@@ -50,6 +50,7 @@ import {
 import { PropulsionStateComponent } from '../src/game/travel/propulsionState.js';
 import { StarterStationVisual } from '../src/game/stations/starterStationVisual.js';
 import { StationDockingSystem } from '../src/game/stations/stationDockingSystem.js';
+import { StationVisuals } from '../src/game/stations/stationVisuals.js';
 
 async function fixture() {
   const world = new World();
@@ -128,11 +129,12 @@ async function fixture() {
   const bodyPosition = new SegmentedPosition([
     1_000_000_000, 2_000_000_000, -3_000_000_000,
   ]);
-  const body = { id: 'planet', rotationPeriodHours: 24 };
+  const body = { id: 'planet', seed: 'planet-seed', radiusKm: 10, rotationPeriodHours: 24 };
   const descriptor = { radiusMetres: 10_000, surfaceGravityMS2: 9.81 };
   const record = {
     elapsed: 42,
-    solarSystem: { stars: [{ id: 'star' }] },
+    system: { id: 'system', seed: 'system-seed' },
+    solarSystem: { stars: [{ id: 'star', radiusSolar: 1 }], planets: [body], moons: [] },
     presentation: {
       destination: (id) => ({
         position:
@@ -210,8 +212,11 @@ async function fixture() {
     clearRockStream() {},
   };
   demo.activeBodyId = body.id;
-  demo.getBodyPosition = () =>
-    bodyPosition.toVector3().sub(floatingOrigin.origin);
+  demo.getBodyPosition = (id) => {
+    const position = bodyPosition.toVector3().sub(floatingOrigin.origin);
+    if (id === 'star') position.add(new THREE.Vector3(1e10, 0, 0));
+    return position;
+  };
   demo.getDynamicsBody = () => ({
     id: body.id,
     descriptor,
@@ -254,6 +259,16 @@ async function fixture() {
     globalThis.document = previousDocument;
   }
   demo.stationLayoutVersion = 4;
+  const generated = {
+    id: 'system:station-1',
+    name: 'Generated station',
+    systemId: 'system',
+    bodyId: body.id,
+  };
+  demo.travel.universe.stations = [generated];
+  demo.travel.universe.query = { findByIdentifier: () => record.system };
+  demo.stationVisuals = new StationVisuals(engine.scene, demo.travel.universe);
+  demo.stationVisuals.setActiveSystem('system', record.solarSystem);
   demo.initializeStarterStationProduction();
   demo.stationDocking = new StationDockingSystem(demo);
   const surface = Object.assign(Object.create(PlanetaryShipSurface.prototype), {
@@ -299,12 +314,171 @@ async function fixture() {
     },
     close() {
       demo.stationDocking.dispose();
+      demo.stationVisuals.dispose();
       demo.starterStation.dispose();
       floatingOrigin.dispose();
       world.dispose();
     },
   };
 }
+
+test('starter station still captures and undocks using its existing port', async () => {
+  const f = await fixture();
+  try {
+    const station = f.demo.starterStation;
+    let warning = '';
+    f.demo.landing.notify = (value) => { warning = value; };
+    const entry = station.dockingOffset.clone().add(
+      new THREE.Vector3(0, station.dockingGateHeight + 80, 0),
+    );
+    f.frames.teleport(f.ship, {
+      position: f.demo.getBodyPosition()
+        .add(station.getOffsetAt(42)).add(entry),
+      rotation: new THREE.Quaternion(),
+    });
+    f.demo.travel.floatingOrigin.rebaseObserver(
+      f.world.getComponent(f.ship, TransformComponent).position,
+    );
+    f.demo.dynamics.frameDrift.copy(f.demo.orbitalVelocity);
+    station.updateColliders();
+    f.physics.fixedUpdate(1 / 60);
+    f.demo.stationDocking.fixedUpdate(1 / 60);
+    assert.equal(f.demo.stationDocking.mode, 'braking');
+    for (let tick = 0; tick < 2000 && f.demo.stationDocking.mode !== 'docked'; tick++) {
+      station.updateColliders();
+      f.physics.fixedUpdate(1 / 60);
+      f.demo.stationDocking.fixedUpdate(1 / 60);
+      if (!f.demo.stationDocking.busy) break;
+    }
+    assert.equal(f.demo.stationDocking.mode, 'docked', warning);
+    assert.equal(f.demo.stationDocking.reservedStation, station);
+    f.demo.stationDocking.fixedUpdate(1 / 60, {
+      getAction: (action) => ({ pressed: action === 'takeoff' }),
+    });
+    for (let tick = 0; tick < 2000 && f.demo.stationDocking.busy; tick++) {
+      station.updateColliders();
+      f.physics.fixedUpdate(1 / 60);
+      f.demo.stationDocking.fixedUpdate(1 / 60);
+    }
+    assert.equal(f.demo.stationDocking.mode, 'idle');
+    assert.equal(f.flight.motionLocked, false);
+  } finally {
+    f.close();
+  }
+});
+
+test('generated star-hosted dock saves independently of the selected terrain body', async () => {
+  const source = await fixture();
+  const target = await fixture();
+  try {
+    for (const f of [source, target]) {
+      f.demo.stationVisuals.clear();
+      f.demo.travel.universe.stations[0].bodyId = 'star';
+      f.demo.stationVisuals.setActiveSystem(
+        'system', f.demo.travel.currentPresentation.solarSystem,
+      );
+    }
+    const station = source.demo.stationVisuals.visuals[0];
+    const relative = station.dockingOffset.clone().add(
+      new THREE.Vector3(0, 4.5, 0),
+    ).applyQuaternion(station.group.quaternion);
+    source.frames.teleport(source.ship, {
+      position: source.demo.getBodyPosition('star').add(station.offset).add(relative),
+      rotation: station.group.quaternion,
+    });
+    source.demo.stationDocking.restoreDocked(relative, station);
+    const state = source.demo.captureSaveState().gameState;
+    assert.equal(state.planetaryExploration.selectedBodyId, 'planet');
+    assert.equal(state.planetaryExploration.docking.bodyId, 'star');
+    await target.demo.restorePlanetaryExplorationGameState(state);
+    assert.equal(target.demo.stationDocking.reservedStation.id, station.id);
+    const restored = target.demo.stationDocking.reservedStation;
+    assert.ok(
+      target.world.getComponent(target.ship, TransformComponent).position
+        .clone().sub(target.demo.getBodyPosition('star').add(restored.offset))
+        .distanceTo(relative) < 1e-4,
+    );
+  } finally {
+    source.close();
+    target.close();
+  }
+});
+
+for (const referenceFrame of ['system', 'planet']) {
+test(`generated dock ${referenceFrame} save restores its stable port and leaves starter services isolated`, async () => {
+  const source = await fixture();
+  const target = await fixture();
+  try {
+    const station = source.demo.stationVisuals.visuals[0];
+    const relative = station.dockingOffset.clone().add(
+      new THREE.Vector3(0, 4.5, 0),
+    ).applyQuaternion(station.group.quaternion);
+    if (referenceFrame === 'planet') {
+      source.demo.planetEntity = source.world.createEntity('planet');
+      source.world.addComponent(source.demo.planetEntity, new TransformComponent({
+        position: source.demo.getBodyPosition(),
+        rotation: planetaryRotation(source.demo.terrain.selectedBody, 42).rotation,
+      }));
+      source.demo.planetFrameBodyId = 'planet';
+      source.demo.shipFrame.setParent(source.demo.planetEntity, new THREE.Vector3(), { initial: true });
+    }
+    source.frames.teleport(source.ship, {
+      position: source.demo.getBodyPosition().add(station.offset).add(relative),
+      rotation: station.group.quaternion,
+    });
+    source.demo.stationDocking.restoreDocked(relative, station);
+    source.demo.shipFrame.commit();
+    source.demo.stationStorage.forStation(source.demo.starterStation.id).add('iron', 10);
+    const state = source.demo.captureSaveState().gameState;
+    assert.equal(state.planetaryExploration.docking.stationId, station.id);
+    assert.equal(state.planetaryExploration.docking.portId, station.primaryPortId);
+    target.bodyPosition.addMeters(new THREE.Vector3(4000, 2000, -8000));
+    await target.demo.restorePlanetaryExplorationGameState(state);
+    const restored = target.demo.stationDocking.reservedStation;
+    assert.equal(restored.id, station.id);
+    assert.equal(restored.portReservations.owner(restored.primaryPortId), String(target.ship));
+    assert.ok(
+      target.world.getComponent(target.ship, TransformComponent).position
+        .clone().sub(target.demo.getBodyPosition().add(restored.offset))
+        .distanceTo(relative) < 1e-5,
+    );
+    assert.deepEqual(target.demo.stationStorage.serialize(), state.stationStorage);
+    assert.deepEqual(target.demo.stationMarket.serialize(), state.stationMarket);
+    let message;
+    target.demo.landing.notify = (value) => { message = value; };
+    target.demo.surface.requestStationExit();
+    assert.match(message, /no interior or services/i);
+    assert.equal(target.controller.seat, target.ship);
+  } finally {
+    source.close();
+    target.close();
+  }
+});
+}
+
+test('generated dock loads reject unsafe or unavailable ports', async () => {
+  const source = await fixture();
+  const target = await fixture();
+  try {
+    const station = source.demo.stationVisuals.visuals[0];
+    const relative = station.dockingOffset.clone().add(
+      new THREE.Vector3(0, 4.5, 0),
+    ).applyQuaternion(station.group.quaternion);
+    source.frames.teleport(source.ship, {
+      position: source.demo.getBodyPosition().add(station.offset).add(relative),
+      rotation: station.group.quaternion,
+    });
+    source.demo.stationDocking.restoreDocked(relative, station);
+    const state = source.demo.captureSaveState().gameState;
+    state.planetaryExploration.docking.ship.position = [0, 0, 0];
+    await assert.rejects(target.demo.restorePlanetaryExplorationGameState(state), /unsafe/i);
+    state.planetaryExploration.docking.portId = 'missing';
+    await assert.rejects(target.demo.restorePlanetaryExplorationGameState(state), /unavailable/i);
+  } finally {
+    source.close();
+    target.close();
+  }
+});
 
 for (const referenceFrame of ['system', 'planet']) {
   for (const onFoot of [false, true]) {

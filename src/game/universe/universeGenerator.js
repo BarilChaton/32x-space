@@ -14,6 +14,7 @@ import {
   PLANETARY_TERRAIN_GENERATOR_VERSION,
   validatePlanetaryTerrainVersion,
 } from '../planets/planetaryTerrain.js';
+import { STATION_GENERATOR_VERSION } from '../stations/stationGenerator.js';
 
 export class UniverseGenerator {
   constructor(config = {}) {
@@ -24,10 +25,16 @@ export class UniverseGenerator {
   generate(
     seed,
     overrides,
-    { planetaryTerrainVersion = PLANETARY_TERRAIN_GENERATOR_VERSION } = {},
+    {
+      planetaryTerrainVersion = PLANETARY_TERRAIN_GENERATOR_VERSION,
+      stationGeneratorVersion = STATION_GENERATOR_VERSION,
+    } = {},
   ) {
     if (seed === undefined) throw new TypeError('Universe seed is required.');
     validatePlanetaryTerrainVersion(planetaryTerrainVersion);
+    if (stationGeneratorVersion !== STATION_GENERATOR_VERSION) {
+      throw new RangeError('Unsupported station generator version.');
+    }
     const config =
       overrides instanceof UniverseConfig
         ? overrides
@@ -45,6 +52,7 @@ export class UniverseGenerator {
         stars: UNIVERSE_GENERATOR_VERSION,
         solarSystems: SOLAR_SYSTEM_GENERATOR_VERSION,
         planetaryTerrain: planetaryTerrainVersion,
+        stations: stationGeneratorVersion,
       },
       configuration: config.toJSON(),
     });

@@ -1269,6 +1269,7 @@ const handlePlanetaryLoad = () =>
           seed: save.manifest.masterSeed,
           universeConfig: save.manifest.configuration,
           planetaryTerrainVersion: terrainVersion,
+          stationGeneratorVersion: save.manifest.generatorVersions.stations,
           stationLayoutVersion: save.gameState?.stationLayoutVersion ?? 1,
 
           // New saves restore their exact design.

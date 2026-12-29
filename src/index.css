@@ -808,6 +808,12 @@ button:focus-visible {
   display: none;
 }
 
+.navigation-hud__clear {
+  flex: none;
+  align-self: flex-start;
+  font-size: 9px;
+}
+
 .navigation-hud__diagnostics {
   flex: none;
   pointer-events: auto;
@@ -1035,6 +1041,7 @@ button:focus-visible {
 .navigation-map__panel select[data-role="body-list"] {
   display: block;
   width: 100%;
+  min-height: 0;
   margin: 8px 0;
   padding: 6px;
   border: 1px solid #347184;

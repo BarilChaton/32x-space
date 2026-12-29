@@ -65,8 +65,19 @@ indices. Re-requesting a system produces the same data regardless of the order
 in which other systems were visited. See
 [SOLAR_SYSTEMS.md](./SOLAR_SYSTEMS.md) for the solar-system API and model.
 
-Generated data can be expanded later for stations and civilizations. Render
-objects and runtime resources must remain excluded from save data.
+The exploration game selects the existing nearest 5.5% of systems around its
+first solid-body starting system as settled. `initializeSettledStations` creates
+`universe.stations` as plain records with stable IDs, names, system and body
+IDs, and mining, refinery or industrial roles. Systems without planets or moons
+use their primary star as the associated body. The existing starter station
+keeps its original ID, name and body and counts toward its system's total.
+Unsettled systems receive no records.
+
+Station records are regenerated, not stored in saves. The station generator
+version and configuration are recorded in new manifests; old saves use version
+1 and the default counts. Existing player, docking and economy state remains
+keyed by the original starter station ID. These records do not add station
+visuals, docking, markets or traffic behavior.
 
 ## Configuration
 
@@ -74,6 +85,8 @@ objects and runtime resources must remain excluded from save data.
 baseline jump range, clustering, multiplicity probabilities, spectral and
 remnant probabilities, stellar age bounds and naming rules. Alternative counts
 are intended for testing; the actual game uses 250.
+`stationGeneration.minimumCount` and `maximumCount` configure the inclusive
+per-settled-system range (default 1–3, allowed 1–32).
 
 ## Query API
 

@@ -203,14 +203,13 @@ export function capturePlanetaryFlight(demo) {
     inputSettings: { ...demo.travel.flight.settings },
   };
   if (docked) {
-    const station = demo.starterStation;
-    const centre = demo.getBodyPosition(station.bodyId)?.clone();
-    const offset = station.getOffsetAt(demo.travel.currentPresentation.elapsed);
+    const station = demo.stationDocking.reservedStation;
+    const centre = station && demo.getBodyPosition(station.bodyId)?.clone();
+    const offset = station?.getOffsetAt(demo.travel.currentPresentation.elapsed);
     if (
       !centre ||
       !offset ||
-      station.systemId !== snapshot.systemId ||
-      station.bodyId !== demo.activeBodyId
+      station.systemId !== snapshot.systemId
     ) {
       throw new Error('The docked station reference frame is unavailable.');
     }
@@ -289,7 +288,6 @@ export function validatePlanetaryFlight(data) {
     !validVector(data.velocity?.orbital) ||
     data.pilot?.context !==
       (data.docking?.onFoot ? 'demo.planetary-walk' : 'demo.flight') ||
-    (data.docking && data.selectedBodyId !== data.docking.bodyId) ||
     !['keyboard/mouse', 'gamepad'].includes(data.pilot?.device) ||
     !['chase', 'cockpit'].includes(data.camera?.mode) ||
     !Number.isFinite(data.camera?.look?.yaw) ||

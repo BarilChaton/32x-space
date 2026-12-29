@@ -24,6 +24,8 @@ import {
   createPlanetTerrainDescriptor,
   terrainReliefBound,
 } from '../planets/planetaryTerrain.js';
+import { planetaryRotation } from '../planets/planetaryReferenceFrame.js';
+import { getStationDestination } from '../stations/stationPositions.js';
 
 /**
  * Available destinations in the currently active star system.
@@ -41,15 +43,12 @@ export function debugDestinations(demo) {
       label: body.name ?? body.id,
     }));
 
-  if (
-    demo.starterStation &&
-    demo.starterStation.systemId ===
-    demo.travel.navigation.currentSystemId
-  ) {
+  for (const station of demo.travel.universe.stations ?? []) {
+    if (station.systemId !== demo.travel.navigation.currentSystemId) continue;
     bodies.push({
       kind: 'station',
-      id: demo.starterStation.id,
-      label: demo.starterStation.name,
+      id: station.id,
+      label: station.name,
     });
   }
 
@@ -110,15 +109,11 @@ export function debugTeleport(demo, target) {
 
   const station =
     target.kind === 'station'
-      ? demo.starterStation
+      ? (travel.universe.stations ?? []).find((item) => item.id === target.id)
       : null;
-
   if (
-    station &&
-    (
-      target.id !== station.id ||
-      station.systemId !== travel.navigation.currentSystemId
-    )
+    target.kind === 'station' &&
+    (!station || station.systemId !== travel.navigation.currentSystemId)
   ) {
     throw new Error('Station is not in this system.');
   }
@@ -130,7 +125,7 @@ export function debugTeleport(demo, target) {
   const bodyId = station ? station.bodyId : target.id;
 
   const generatedBody = record.solarSystem.planets
-    .concat(record.solarSystem.moons)
+    .concat(record.solarSystem.moons, station ? record.solarSystem.stars : [])
     .find((body) => body.id === bodyId);
 
   if (!generatedBody) {
@@ -146,7 +141,7 @@ export function debugTeleport(demo, target) {
 
   const previous = record.presentation.destination(
     bodyId,
-    time - 1 / 60,
+    time - travel.simulationRate / 60,
   );
 
   if (
@@ -166,54 +161,71 @@ export function debugTeleport(demo, target) {
   let direction;
 
   if (station) {
-    const offset = station.getOffsetAt(time);
-
-    const oldOffset = station.getOffsetAt(
-      time - 1 / 60,
+    const destination = getStationDestination(record, station, time);
+    const previousDestination = getStationDestination(
+      record, station, time - travel.simulationRate / 60,
     );
-
-    if (!offset || !oldOffset) {
+    if (!destination || !previousDestination) {
       throw new Error('Station position unavailable.');
     }
-
-    velocity.add(
-      offset
-        .clone()
-        .sub(oldOffset)
-        .multiplyScalar(60),
-    );
-
+    velocity
+      .copy(destination.position.relativeTo(previousDestination.position))
+      .multiplyScalar(60);
     const radius = collision.halfExtents.length() + 10;
-
-    // Look for a clear point above the docking gate.
-    for (const height of [500, 1000, 2000, 4000]) {
-      const local = station.dockingOffset
-        .clone()
-        .add(
-          new THREE.Vector3(
-            0,
-            station.dockingGateHeight + height,
-            0,
-          ),
-        );
-
-      const blocked = station.solidParts.some((part) => {
-        const relative = local.clone().sub(part.position);
-
-        return (
-          Math.abs(relative.x) <= part.halfExtents.x + radius &&
-          Math.abs(relative.y) <= part.halfExtents.y + radius &&
-          Math.abs(relative.z) <= part.halfExtents.z + radius
-        );
-      });
-
-      if (!blocked) {
-        position = body.position
+    const safety = record.presentation.safetyBodies(time, time);
+    const isClear = (candidate) =>
+      safety.every(
+        (other) =>
+          candidate.distanceTo(other.position) > other.radiusMetres + radius,
+      );
+    const starter = demo.starterStation?.id === station.id
+      ? demo.starterStation
+      : null;
+    if (starter) {
+      for (const height of [500, 1000, 2000, 4000]) {
+        const local = starter.dockingOffset
           .clone()
-          .addMeters(offset.clone().add(local));
-
-        direction = new THREE.Vector3(0, -1, 0);
-        break;
+          .add(
+            new THREE.Vector3(
+              0,
+              starter.dockingGateHeight + height,
+              0,
+            ),
+          );
+        const blocked = starter.solidParts.some((part) => {
+          const relative = local.clone().sub(part.position);
+          return (
+            Math.abs(relative.x) <= part.halfExtents.x + radius &&
+            Math.abs(relative.y) <= part.halfExtents.y + radius &&
+            Math.abs(relative.z) <= part.halfExtents.z + radius
+          );
+        });
+        if (!blocked) {
+          const candidate = destination.position.clone().addMeters(local);
+          if (!isClear(candidate)) continue;
+          position = candidate;
+          direction = new THREE.Vector3(0, -1, 0);
+          break;
+        }
+      }
+    } else {
+      const visual = demo.stationVisuals.visuals.find(
+        (item) => item.group.userData.stationId === station.id,
+      );
+      if (!visual) throw new Error('Station visual unavailable.');
+      const bounds = new THREE.Box3().setFromObject(visual.group);
+      if (bounds.isEmpty()) throw new Error('Station bounds unavailable.');
+      const clearance =
+        bounds.getSize(new THREE.Vector3()).length() / 2 + radius + 500;
+      const outward = destination.position
+        .relativeTo(body.position)
+        .normalize();
+      const candidate = destination.position
+        .clone()
+        .addMeters(outward.clone().multiplyScalar(clearance));
+      if (isClear(candidate)) {
+        position = candidate;
+        direction = outward.negate();
       }
     }
   } else {
@@ -273,6 +285,12 @@ export function debugTeleport(demo, target) {
     throw new Error('No safe arrival position found.');
   }
 
+  if (!station && supportsSolidTerrain(generatedBody)) {
+    const angularVelocity = planetaryRotation(generatedBody, time)
+      .angularVelocity.multiplyScalar(travel.simulationRate);
+    velocity.add(angularVelocity.cross(position.relativeTo(body.position)));
+  }
+
   const rotation = new THREE.Quaternion().setFromUnitVectors(
     new THREE.Vector3(0, 0, -1),
     direction,
@@ -282,6 +300,7 @@ export function debugTeleport(demo, target) {
 
   demo.dynamics.gravityVelocity.set(0, 0, 0);
   demo.dynamics.frameDrift.copy(velocity);
+  demo.resetStationVelocityAssist();
 
   travel.flight.throttle = 0;
   flight.speed = 0;
@@ -296,9 +315,10 @@ export function debugTeleport(demo, target) {
     boost: false,
   });
 
-  demo.frameBodyId = null;
-  demo.frameBodyPosition = null;
-  demo.frameBodyElapsed = null;
+  demo.frameBodyId = bodyId;
+  demo.frameBodyPosition = body.position.clone();
+  demo.frameBodyElapsed = time;
+  demo.initialFrameCapture = false;
 
   if (
     demo.terrain.bodyById?.has(bodyId) &&

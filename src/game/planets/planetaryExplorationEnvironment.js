@@ -51,6 +51,9 @@ import { ProductionFacility } from '../economy/productionFacility.js';
 import { SuitInventory } from '../resources/suitInventory.js';
 import { FACILITY_TYPES } from '../resources/productionRecipes.js';
 import { StarterStationVisual } from '../stations/starterStationVisual.js';
+import { initializeSettledStations } from '../stations/stationGenerator.js';
+import { StationVisuals } from '../stations/stationVisuals.js';
+import { getStationDestination } from '../stations/stationPositions.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
 import { StationStorage } from '../stations/stationStorage.js';
 import { StationMarket } from '../economy/stationMarket.js';
@@ -114,43 +117,10 @@ export class PlanetaryExplorationEnvironment {
     const generator = new UniverseGenerator(this.options.universeConfig);
     const universe = generator.generate(seed, undefined, {
       planetaryTerrainVersion: this.options.planetaryTerrainVersion,
+      stationGeneratorVersion: this.options.stationGeneratorVersion,
     });
-    let initialSystemId = null;
-    for (const system of universe.systems) {
-      const solarSystem = generator.generateSolarSystem(universe, system.id);
-      if (
-        solarSystem.planets.some(supportsSolidTerrain) ||
-        solarSystem.moons.some(supportsSolidTerrain)
-      ) {
-        initialSystemId = system.id;
-        break;
-      }
-    }
-    if (!initialSystemId) {
-      throw new Error('Generated universe has no solid-surface bodies.');
-    }
-
-    // Group the nearest 5.5% of systems around the starting system.
-    const startingSystem = universe.systems.find(
-      (system) => system.id === initialSystemId,
-    );
-
-    const settledSystemCount = Math.max(
-      1,
-      Math.round(universe.systems.length * 0.055),
-    );
-
-    universe.settledSystemIds = universe.systems
-      .map((system) => ({
-        id: system.id,
-        distance: universe.query.calculateInterstellarDistance(
-          startingSystem.positionLy,
-          system.positionLy,
-        ),
-      }))
-      .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id))
-      .slice(0, settledSystemCount)
-      .map((system) => system.id);
+    const { systemId: initialSystemId, bodyId: initialBodyId } =
+      initializeSettledStations(universe, generator);
 
     this.travel = await SectorNavigationDemo.create(this.engine, {
       ...this.options,
@@ -219,7 +189,10 @@ export class PlanetaryExplorationEnvironment {
     Object.assign(flight.settings, this.options.flightInput);
     this.engine.world.removeSystem(flight.flightSystem);
     this.bodyMotionSystem = this.engine.world.addSystem({
-      fixedUpdate: (delta) => this.updateBodyMotion(delta),
+      fixedUpdate: (delta) => {
+        this.updateBodyMotion(delta);
+        this.updateStationVelocityAssist(delta);
+      },
     });
     this.engine.world.addSystem(this.physics);
     flight.flightSystem.physics = this.physics;
@@ -259,12 +232,22 @@ export class PlanetaryExplorationEnvironment {
     this.activeBodyId = this.terrain.selectedBody?.id ?? null;
     this.stationLayoutVersion = this.options.stationLayoutVersion ?? 4;
 
+    if (this.activeBodyId !== initialBodyId) {
+      throw new Error(
+        'Starter station body does not match the initial terrain.',
+      );
+    }
     this.starterStation = new StarterStationVisual(this, {
       systemId: initialSystemId,
       bodyId: this.terrain.selectedBody.id,
       seed,
       layoutVersion: this.stationLayoutVersion,
     });
+    this.stationVisuals = new StationVisuals(this.engine.scene, universe);
+    this.stationVisuals.setActiveSystem(
+      initialSystemId,
+      this.travel.currentPresentation?.solarSystem,
+    );
     this.initializeStarterStationProduction();
     if (!this.options.startAtSystemArrival) this.placeShipNearBody();
     this.engine.world.addComponent(
@@ -291,6 +274,7 @@ export class PlanetaryExplorationEnvironment {
       this.frameBodyElapsed = null;
       this.dynamics.gravityVelocity.set(0, 0, 0);
       this.dynamics.frameDrift.set(0, 0, 0);
+      this.resetStationVelocityAssist();
     };
     this.initialFrameCapture = true;
     this.flightPreparation = this.engine.world.addSystem({
@@ -414,6 +398,16 @@ export class PlanetaryExplorationEnvironment {
         this.updateExploration();
         this.trafficVisuals.update(delta);
         this.starterStation.update(alpha);
+        this.stationVisuals.update(
+          alpha,
+          (bodyId, frameAlpha) => this.getRenderBodyPosition(bodyId, frameAlpha),
+          this.stationDocking,
+          (frameAlpha) =>
+            this.engine.renderSystem.getInterpolatedTransform(
+              flight.entity,
+              frameAlpha,
+            ),
+        );
       },
     });
     this.surface = new PlanetaryShipSurface(this);
@@ -629,119 +623,126 @@ export class PlanetaryExplorationEnvironment {
     return planetaryRotation(body, record.elapsed).rotation;
   }
 
+  resetStationVelocityAssist() {
+    this.stationAssistActive = false;
+    this.stationAssistId = null;
+    this.stationExitVelocity = null;
+    if (this.dynamics) this.dynamics.brakeReference = null;
+  }
+
   updateStationVelocityAssist(delta) {
-    if (this.stationDocking?.busy) {
-      this.stationAssistActive = false;
-      return;
-    }
-
-    const station = this.starterStation;
     const record = this.travel?.currentPresentation;
-
     if (
-      !station ||
+      this.stationDocking?.busy ||
       !record ||
       !this.dynamics ||
       !this.shipFrame ||
       !Number.isFinite(delta) ||
-      delta <= 0 ||
-      this.travel.navigation.currentSystemId !== station.systemId ||
-      this.activeBodyId !== station.bodyId
+      delta <= 0
     ) {
-      this.stationAssistActive = false;
+      this.resetStationVelocityAssist();
       return;
     }
-
     const world = this.engine.world;
     const ship = this.travel.flight.entity;
-
     const transform = world.getComponent(ship, TransformComponent);
     const flight = world.getComponent(ship, SpaceshipFlightComponent);
     const state = world.getComponent(ship, SpaceshipStateComponent);
     const propulsion = world.getComponent(ship, PropulsionStateComponent);
-
     if (
       !transform ||
       !flight ||
       flight.externalMovement ||
+      flight.motionLocked ||
       state?.state !== SpaceshipStateComponent.IN_FLIGHT ||
       propulsion?.state !== PROPULSION_STATES.CONVENTIONAL
     ) {
-      this.stationAssistActive = false;
+      this.resetStationVelocityAssist();
       return;
     }
-
-    const bodyPosition = this.getBodyPosition(station.bodyId);
-
-    const time = record.elapsed ?? 0;
-    const previousTime =
-      time - delta * this.travel.simulationRate;
-
-    const offset = station.getOffsetAt(time);
-    const previousOffset = station.getOffsetAt(previousTime);
-
-    if (
-      !bodyPosition ||
-      !offset ||
-      !previousOffset ||
-      !this.orbitalVelocity
-    ) {
-      this.stationAssistActive = false;
-      return;
-    }
-
-    const stationPosition = bodyPosition.clone().add(offset);
-    const distance = transform.position.distanceTo(stationPosition);
-
-    // Separate entry and exit distances prevent rapid toggling.
+    const time = record.elapsed;
+    const previousTime = time - delta * this.travel.simulationRate;
     const enterDistance = 2_000;
     const exitDistance = 3_000;
-
-    if (this.stationAssistActive) {
-      if (distance > exitDistance) {
-        this.stationAssistActive = false;
-        return;
-      }
-    } else {
-      if (distance > enterDistance) return;
-      this.stationAssistActive = true;
-    }
-
-    // Station velocity = planet's orbital velocity plus the change
-    // in the station's offset relative to the planet.
-    const stationVelocity = offset
-      .clone()
-      .sub(previousOffset)
-      .divideScalar(delta)
-      .add(this.orbitalVelocity);
-
-    // Existing flight dynamics already account for the moving
-    // planetary frame when the ship is attached to it.
+    const maximumAcceleration = 80;
     const frameVelocity =
       this.shipFrame.parent !== null && this.frameVelocity
         ? this.frameVelocity
         : new THREE.Vector3();
-
-    // Leave the ship's controlled forward speed out of this correction.
-    // Throttle still moves the ship relative to the station.
+    let nearest = null;
+    for (const station of this.travel.universe.stations ?? []) {
+      if (station.systemId !== this.travel.navigation.currentSystemId) continue;
+      const destination = getStationDestination(record, station, time);
+      const parent = record.presentation.destination(station.bodyId, time);
+      const bodyPosition = this.getBodyPosition(station.bodyId);
+      if (!destination || !parent || !bodyPosition) continue;
+      const stationPosition = bodyPosition.add(
+        destination.position.relativeTo(parent.position),
+      );
+      const distance = transform.position.distanceTo(stationPosition);
+      const limit = station.id === this.stationAssistId
+        ? exitDistance
+        : enterDistance;
+      if (distance > limit) continue;
+      if (!nearest || distance < nearest.distance) {
+        nearest = { station, destination, distance };
+      }
+    }
+    if (!nearest) {
+      const baseVelocity = frameVelocity
+        .clone()
+        .add(this.dynamics.gravityVelocity);
+      if (this.stationAssistActive) {
+        // Fade the braking reference in inertial axes across later frame changes.
+        this.stationExitVelocity = this.dynamics.frameDrift
+          .clone()
+          .add(baseVelocity);
+      }
+      this.stationAssistActive = false;
+      this.stationAssistId = null;
+      if (this.stationExitVelocity) {
+        const change = baseVelocity.clone().sub(this.stationExitVelocity);
+        const length = change.length();
+        const maximumChange = maximumAcceleration * delta;
+        if (length <= maximumChange) {
+          this.stationExitVelocity = null;
+          this.dynamics.brakeReference = null;
+        } else {
+          this.stationExitVelocity.addScaledVector(
+            change,
+            maximumChange / length,
+          );
+          this.dynamics.brakeReference = this.stationExitVelocity
+            .clone()
+            .sub(baseVelocity);
+        }
+      }
+      return;
+    }
+    const previous = getStationDestination(record, nearest.station, previousTime);
+    if (!previous) {
+      this.resetStationVelocityAssist();
+      return;
+    }
+    this.stationAssistActive = true;
+    this.stationAssistId = nearest.station.id;
+    this.stationExitVelocity = null;
+    const stationVelocity = nearest.destination.position
+      .relativeTo(previous.position)
+      .divideScalar(delta);
     const targetDrift = stationVelocity
       .sub(frameVelocity)
       .sub(this.dynamics.gravityVelocity);
-
     const correction = targetDrift.sub(this.dynamics.frameDrift);
     const correctionLength = correction.length();
-
-    if (correctionLength < 0.001) return;
-
-    // Limit acceleration so entering the area doesn't instantly snap
-    // the ship to the station's velocity.
-    const maximumAcceleration = 80;
-    const maximumChange = maximumAcceleration * delta;
-
-    this.dynamics.frameDrift.addScaledVector(
-      correction,
-      Math.min(1, maximumChange / correctionLength),
-    );
+    if (correctionLength >= 0.001) {
+      const maximumChange = maximumAcceleration * delta;
+      this.dynamics.frameDrift.addScaledVector(
+        correction,
+        Math.min(1, maximumChange / correctionLength),
+      );
+    }
+    this.dynamics.brakeReference = this.dynamics.frameDrift.clone();
   }
 
   updateBodyMotion(delta) {
@@ -864,7 +865,6 @@ export class PlanetaryExplorationEnvironment {
     }
 
     this.starterStation?.updateColliders();
-    this.updateStationVelocityAssist(delta);
   }
 
   getObserverPosition(bodyId) {
@@ -1132,6 +1132,7 @@ export class PlanetaryExplorationEnvironment {
     ) {
       throw new Error('The saved star system is unavailable.');
     }
+    this.resetStationVelocityAssist();
     this.releasePlanetFrame();
     this.activeSystemId = this.travel.navigation.currentSystemId;
     this.terrain.selectSystem(this.activeSystemId);
@@ -1213,12 +1214,17 @@ export class PlanetaryExplorationEnvironment {
     this.restoreStationState(gameState);
     this.restorePlayerMultiTool(gameState.playerMultiTool);
     this.terrain.clearRockStream();
+    this.resetStationVelocityAssist();
     this.releasePlanetFrame();
     this.frameBodyId = null;
     this.frameBodyPosition = null;
     this.frameBodyElapsed = null;
     this.activeSystemId = saved.systemId;
     this.terrain.selectSystem(saved.systemId);
+    this.stationVisuals?.setActiveSystem(
+      saved.systemId,
+      this.travel.currentPresentation.solarSystem,
+    );
     if (
       saved.selectedBodyId &&
       !this.terrain.bodyById.has(saved.selectedBodyId)
@@ -1249,15 +1255,43 @@ export class PlanetaryExplorationEnvironment {
     let rotation;
     let body = null;
     const dock = saved.docking;
+    let dockStation = null;
     if (dock) {
-      const station = this.starterStation;
+      const station =
+        this.starterStation.id === dock.stationId
+          ? this.starterStation
+          : this.stationVisuals?.visuals.find(
+              (visual) => visual.id === dock.stationId,
+            );
       if (
-        station.id !== dock.stationId ||
+        !station ||
         station.systemId !== saved.systemId ||
         station.bodyId !== dock.bodyId ||
-        station.primaryPortId !== dock.portId
+        station.primaryPortId !== dock.portId ||
+        (station === this.starterStation &&
+          saved.selectedBodyId !== station.bodyId) ||
+        (station !== this.starterStation && dock.onFoot)
       ) {
         throw new Error('The saved station or docking port is unavailable.');
+      }
+      dockStation = station;
+      if (station !== this.starterStation) {
+        const collision = world.getComponent(ship, VehicleCollisionComponent);
+        if (!collision) {
+          throw new Error('Saved ship collision bounds are unavailable.');
+        }
+        const expected = station.dockingOffset
+          .clone()
+          .add(new THREE.Vector3(0, collision.halfExtents.y + 2, 0))
+          .applyQuaternion(station.group.quaternion);
+        if (
+          expected.distanceTo(new THREE.Vector3(...dock.ship.position)) > 0.01 ||
+          station.group.quaternion.angleTo(
+            new THREE.Quaternion(...dock.ship.rotation),
+          ) > 0.001
+        ) {
+          throw new Error('Saved docking position is unsafe.');
+        }
       }
     }
     if (saved.referenceFrame.type === 'planet') {
@@ -1301,7 +1335,7 @@ export class PlanetaryExplorationEnvironment {
           dock.bodyId,
           time,
         );
-      const offset = this.starterStation.getOffsetAt(time);
+      const offset = dockStation.getOffsetAt(time);
       if (!destination || !offset) {
         throw new Error('The saved station position is unavailable.');
       }
@@ -1442,11 +1476,12 @@ export class PlanetaryExplorationEnvironment {
       world.getComponent(ship, TransformComponent).rotation,
     );
     if (dock) {
-      this.starterStation.updateColliders();
+      if (dockStation === this.starterStation) this.starterStation.updateColliders();
       this.physics.fixedUpdate(1 / 60);
       if (
-        this.starterStation.colliderEntities.size !==
-          this.starterStation.solidParts.length ||
+        (dockStation === this.starterStation &&
+          this.starterStation.colliderEntities.size !==
+            this.starterStation.solidParts.length) ||
         !this.physics.boxClear(
           ship,
           world.getComponent(ship, TransformComponent).position,
@@ -1460,7 +1495,7 @@ export class PlanetaryExplorationEnvironment {
       }
       const centre = this.getBodyPosition(dock.bodyId)
         .clone()
-        .add(this.starterStation.getOffsetAt(time));
+        .add(dockStation.getOffsetAt(time));
       const playerPose = {
         position: centre.add(new THREE.Vector3(...dock.player.position)),
         rotation: new THREE.Quaternion(...dock.player.rotation).normalize(),
@@ -1486,6 +1521,7 @@ export class PlanetaryExplorationEnvironment {
       }
       this.stationDocking.restoreDocked(
         new THREE.Vector3(...dock.ship.position),
+        dockStation,
       );
       if (dock.onFoot) {
         this.surface.exitToStation(playerPose.position, playerPose.rotation);
@@ -1659,11 +1695,18 @@ export class PlanetaryExplorationEnvironment {
 
   refreshSystem() {
     const systemId = this.travel.navigation.currentSystemId;
-    if (systemId === this.activeSystemId) return;
-    this.activeSystemId = systemId;
-    this.releasePlanetFrame();
-    this.terrain.selectSystem(systemId);
-    this.activeBodyId = this.terrain.selectedBody?.id ?? null;
+    if (systemId !== this.activeSystemId) {
+      this.activeSystemId = systemId;
+      this.releasePlanetFrame();
+      this.terrain.selectSystem(systemId);
+      this.activeBodyId = this.terrain.selectedBody?.id ?? null;
+    }
+    const record = this.travel.currentPresentation;
+    if (record?.system.id === systemId) {
+      this.stationVisuals.setActiveSystem(systemId, record.solarSystem);
+    } else {
+      this.stationVisuals.clear();
+    }
   }
 
   updateExploration() {
@@ -2052,6 +2095,7 @@ export class PlanetaryExplorationEnvironment {
     }
     this.releasePlanetFrame();
     this.terrain?.dispose();
+    this.stationVisuals?.dispose();
     this.starterStation?.dispose();
     if (this.physics) {
       this.physics.removeCollider(this.travel.flight.entity);

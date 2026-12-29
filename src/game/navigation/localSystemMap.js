@@ -10,7 +10,10 @@ export class LocalSystemMap extends SectorMap {
     navigation,
     getRecord,
     getShipPositionAu,
+    getStationDestination,
+    getSelectedDestinationId = () => null,
     setLocalDestination,
+    clearLocalDestination,
     onSectorMap,
     onClose,
   }) {
@@ -18,7 +21,10 @@ export class LocalSystemMap extends SectorMap {
 
     this.getRecord = getRecord;
     this.getShipPositionAu = getShipPositionAu;
+    this.getStationDestination = getStationDestination;
+    this.getSelectedDestinationId = getSelectedDestinationId;
     this.setLocalDestination = setLocalDestination;
+    this.clearLocalDestination = clearLocalDestination;
     this.onSectorMap = onSectorMap;
 
     this.record = null;
@@ -29,13 +35,12 @@ export class LocalSystemMap extends SectorMap {
     this.zoom = 1;
     this.pan = { x: 0, y: 0 };
     this.lastDrawTime = 0;
+    this.viewMode = '3d';
 
-    this.root.setAttribute(
-      'aria-label',
-      'Interactive three-dimensional local system map',
-    );
+    this.root.setAttribute('aria-label', 'Interactive local system map');
 
     this.root.querySelector('h2').textContent = 'LOCAL SYSTEM MAP';
+    this.root.querySelector('[data-action="local-map"]').remove();
 
     this.root.querySelector('.navigation-map__header p').textContent =
       'CURRENT ORBITAL POSITIONS / FLIGHT SIMULATION CONTINUES';
@@ -52,11 +57,14 @@ export class LocalSystemMap extends SectorMap {
       <p data-role="destination"></p>
 
       <label>
-        SELECT BODY
+        SELECT TARGET
         <select data-role="body-list"></select>
       </label>
 
       <div class="navigation-map__buttons">
+        <button type="button" data-action="toggle-view">
+          VIEW: 3D [T / RB]
+        </button>
         <button type="button" data-action="focus-selected">
           FOCUS SELECTED [F]
         </button>
@@ -64,7 +72,10 @@ export class LocalSystemMap extends SectorMap {
           FOCUS SYSTEM CENTRE [C]
         </button>
         <button type="button" data-action="select">
-          SET CRUISE DESTINATION [ENTER]
+          SET TARGET [ENTER]
+        </button>
+        <button type="button" data-action="clear">
+          CLEAR TARGET [X / WEST]
         </button>
         <button type="button" data-action="sector-map">
           SECTOR MAP
@@ -72,8 +83,11 @@ export class LocalSystemMap extends SectorMap {
       </div>
 
       <p class="navigation-map__help">
-        DRAG ROTATE / SHIFT-DRAG PAN / WHEEL ZOOM<br>
+        3D: DRAG ROTATE / SHIFT-DRAG PAN / WHEEL ZOOM<br>
+        2D: DRAG OR WHEEL SCROLL<br>
         ARROWS ROTATE / COMMA-PERIOD SELECT<br>
+        T / RB SWITCH VIEW / ENTER / SOUTH CONFIRM<br>
+        X / WEST CLEAR TARGET<br>
         F FOCUS BODY / C FOCUS CENTRE / ESC CLOSE
       </p>
 
@@ -90,6 +104,7 @@ export class LocalSystemMap extends SectorMap {
     this.bodyList.addEventListener('change', () => {
       this.selectedId = this.bodyList.value;
       this.focusSystem(this.selectedId);
+      this.confirmSelection();
     });
 
     this.setRecord(this.getRecord());
@@ -114,7 +129,14 @@ export class LocalSystemMap extends SectorMap {
         body,
         kind: 'MOON',
       })),
+      ...(this.universe.stations ?? [])
+        .filter((station) => station.systemId === record.system.id)
+        .map((body) => ({ body, kind: 'STATION' })),
     ];
+    this.bodies = this.schematicEntries().map(({ body, kind }) => ({
+      body,
+      kind,
+    }));
 
     this.orbitPaths.clear();
 
@@ -127,8 +149,7 @@ export class LocalSystemMap extends SectorMap {
       const sampleCount = 64;
 
       for (let index = 0; index <= sampleCount; index += 1) {
-        const time =
-          (body.orbit.periodSeconds * index) / sampleCount;
+        const time = (body.orbit.periodSeconds * index) / sampleCount;
 
         samples.push(calculateOrbitalPosition(body.orbit, time));
       }
@@ -145,8 +166,12 @@ export class LocalSystemMap extends SectorMap {
       this.bodyList.append(option);
     }
 
-    this.selectedId = this.bodies[0]?.body.id ?? null;
+    const destinationId = this.getSelectedDestinationId();
+    this.selectedId = this.bodies.some(({ body }) => body.id === destinationId)
+      ? destinationId
+      : (this.bodies[0]?.body.id ?? null);
     this.bodyList.value = this.selectedId ?? '';
+    this.destinationText.textContent = '';
     this.focusId = null;
     this.zoom = 1;
     this.pan = { x: 0, y: 0 };
@@ -155,26 +180,33 @@ export class LocalSystemMap extends SectorMap {
   fixedUpdate(delta, input) {
     const action = (name) => input.getAction(`map${name}`);
 
-    this.yaw -= action('RotateX').value * delta * 1.8;
+    if (action('View').pressed) this.toggleView();
+    if (this.viewMode === '2d') {
+      this.pan.y -=
+        (action('PanY').value + action('RotateY').value) * delta * 180;
+    } else {
+      this.yaw -= action('RotateX').value * delta * 1.8;
 
-    this.pitch = clamp(
-      this.pitch + action('RotateY').value * delta * 1.8,
-      -1.35,
-      1.35,
-    );
+      this.pitch = clamp(
+        this.pitch + action('RotateY').value * delta * 1.8,
+        -1.35,
+        1.35,
+      );
 
-    this.zoom = clamp(
-      this.zoom * Math.exp(action('Zoom').value * delta * 1.5),
-      0.2,
-      100_000,
-    );
+      this.zoom = clamp(
+        this.zoom * Math.exp(action('Zoom').value * delta * 1.5),
+        0.2,
+        100_000,
+      );
 
-    this.pan.x += (action('PanX').value * delta * 180) / this.zoom;
-    this.pan.y += (action('PanY').value * delta * 180) / this.zoom;
+      this.pan.x += (action('PanX').value * delta * 180) / this.zoom;
+      this.pan.y += (action('PanY').value * delta * 180) / this.zoom;
+    }
 
     if (action('Previous').pressed) this.stepSelection(-1);
     if (action('Next').pressed) this.stepSelection(1);
     if (action('Confirm').pressed) this.confirmSelection();
+    if (action('Clear').pressed) this.clearSelection();
     if (action('Focus').pressed) this.focusSystem(this.selectedId);
 
     if (action('Current').pressed) {
@@ -202,23 +234,30 @@ export class LocalSystemMap extends SectorMap {
       this.system,
       record.elapsed,
     );
+    for (const { body, kind } of this.bodies) {
+      if (kind !== 'STATION') continue;
+      const destination = this.getStationDestination(body.id);
+      if (destination) positions.set(body.id, destination.positionAu);
+    }
+
+    if (this.viewMode === '2d') {
+      this.drawSchematic(width, height);
+      return;
+    }
 
     const focus = this.focusId
       ? (positions.get(this.focusId) ?? [0, 0, 0])
       : [0, 0, 0];
 
-    const orbitExtents = this.bodies
-      .map(({ body }) =>
-        body.orbit && !body.parentPlanetId
-          ? body.orbit.semiMajorAxisAu *
-          (1 + body.orbit.eccentricity)
-          : 0,
-      );
+    const orbitExtents = this.bodies.map(({ body }) =>
+      body.orbit && !body.parentPlanetId
+        ? body.orbit.semiMajorAxisAu * (1 + body.orbit.eccentricity)
+        : 0,
+    );
 
     const extentAu = Math.max(1, ...orbitExtents);
 
-    const scale =
-      (Math.min(width, height) * 0.4 * this.zoom) / extentAu;
+    const scale = (Math.min(width, height) * 0.4 * this.zoom) / extentAu;
 
     const project = (position) => {
       const x = position[0] - focus[0];
@@ -233,8 +272,7 @@ export class LocalSystemMap extends SectorMap {
       const horizontalX = x * cosYaw - z * sinYaw;
       const horizontalZ = x * sinYaw + z * cosYaw;
 
-      const vertical =
-        y * cosPitch - horizontalZ * sinPitch;
+      const vertical = y * cosPitch - horizontalZ * sinPitch;
 
       return {
         x: width / 2 + this.pan.x + horizontalX * scale,
@@ -299,7 +337,9 @@ export class LocalSystemMap extends SectorMap {
           ? '#ffcf79'
           : kind === 'PLANET'
             ? '#71f6dc'
-            : '#a9bdca';
+            : kind === 'STATION'
+              ? '#ffffff'
+              : '#a9bdca';
 
       context.beginPath();
       context.arc(
@@ -310,6 +350,10 @@ export class LocalSystemMap extends SectorMap {
         Math.PI * 2,
       );
       context.fill();
+      if (kind === 'STATION') {
+        context.strokeStyle = '#71f6dc';
+        context.strokeRect(point.x - 5, point.y - 5, 10, 10);
+      }
 
       if (selected) {
         context.strokeStyle = '#ffffff';
@@ -331,6 +375,74 @@ export class LocalSystemMap extends SectorMap {
     }
   }
 
+  schematicEntries() {
+    const entries = [];
+    const stationsFor = (id) =>
+      this.bodies.filter(
+        ({ body, kind }) => kind === 'STATION' && body.bodyId === id,
+      );
+    const append = (body, kind, depth) => {
+      entries.push({ body, kind, depth });
+      for (const station of stationsFor(body.id)) {
+        entries.push({ ...station, depth: depth + 1 });
+      }
+    };
+    for (const star of this.system.stars) append(star, 'STAR', 0);
+    for (const planet of this.system.planets) {
+      append(planet, 'PLANET', 1);
+      for (const moon of this.system.moons.filter(
+        (body) => body.parentPlanetId === planet.id,
+      ))
+        append(moon, 'MOON', 2);
+    }
+    return entries;
+  }
+
+  drawSchematic(width, height) {
+    const context = this.context;
+    const entries = this.schematicEntries();
+    const top = this.schematicTop();
+    this.pan.y = clamp(
+      this.pan.y,
+      Math.min(0, height - top - 10 - entries.length * 28),
+      0,
+    );
+    this.projected = [];
+    context.font = '12px monospace';
+    for (let index = 0; index < entries.length; index += 1) {
+      const { body, kind, depth } = entries[index];
+      const y = top + index * 28 + this.pan.y;
+      if (y < top - 5 || y > height - 5) continue;
+      const x = 25 + depth * 24;
+      const selected = body.id === this.selectedId;
+      if (selected) {
+        context.fillStyle = '#153b48';
+        context.fillRect(10, y - 14, Math.max(0, width - 20), 25);
+      }
+      context.fillStyle = selected ? '#ffffff' : '#71f6dc';
+      context.fillText(
+        `${depth ? '|- ' : ''}${kind} / ${body.name ?? body.id}`,
+        x,
+        y,
+      );
+      this.projected.push({ system: body, x, y: y - 5, row: true });
+    }
+  }
+
+  toggleView() {
+    this.viewMode = this.viewMode === '3d' ? '2d' : '3d';
+    this.pan = { x: 0, y: 0 };
+    this.root.querySelector('[data-action="toggle-view"]').textContent =
+      `VIEW: ${this.viewMode.toUpperCase()} [T / RB]`;
+    this.canvas.setAttribute(
+      'aria-label',
+      this.viewMode === '2d'
+        ? 'Schematic hierarchy of the current star system'
+        : 'Rotatable map of the current star system',
+    );
+    if (this.viewMode === '2d') this.scrollSelectionIntoView();
+  }
+
   updateLabels() {
     const selected = this.bodies.find(
       ({ body }) => body.id === this.selectedId,
@@ -349,6 +461,7 @@ export class LocalSystemMap extends SectorMap {
 
     this.focusId = id;
     this.pan = { x: 0, y: 0 };
+    if (this.viewMode === '2d') this.scrollSelectionIntoView();
   }
 
   stepSelection(direction) {
@@ -359,11 +472,36 @@ export class LocalSystemMap extends SectorMap {
     );
 
     const next =
-      (index + direction + this.bodies.length) %
-      this.bodies.length;
+      index < 0
+        ? direction < 0
+          ? this.bodies.length - 1
+          : 0
+        : (index + direction + this.bodies.length) % this.bodies.length;
 
     this.selectedId = this.bodies[next].body.id;
     this.bodyList.value = this.selectedId;
+    if (this.viewMode === '2d') this.scrollSelectionIntoView();
+  }
+
+  scrollSelectionIntoView() {
+    const index = this.schematicEntries().findIndex(
+      ({ body }) => body.id === this.selectedId,
+    );
+    if (index < 0) return;
+    const height = this.canvas.getBoundingClientRect().height;
+    const top = this.schematicTop();
+    const y = top + index * 28 + this.pan.y;
+    if (y < top) this.pan.y += top - y;
+    if (y > height - 10) this.pan.y -= y - (height - 10);
+  }
+
+  schematicTop() {
+    const header = this.root.querySelector('.navigation-map__header');
+    return (
+      header.getBoundingClientRect().bottom -
+      this.canvas.getBoundingClientRect().top +
+      24
+    );
   }
 
   selectAt(clientX, clientY) {
@@ -375,7 +513,11 @@ export class LocalSystemMap extends SectorMap {
     let nearestDistance = 13;
 
     for (const entry of this.projected) {
-      const distance = Math.hypot(entry.x - x, entry.y - y);
+      const distance = entry.row
+        ? x >= 10 && x <= bounds.width - 10
+          ? Math.abs(entry.y - y)
+          : Infinity
+        : Math.hypot(entry.x - x, entry.y - y);
 
       if (distance < nearestDistance) {
         nearest = entry.system;
@@ -386,6 +528,7 @@ export class LocalSystemMap extends SectorMap {
     if (nearest) {
       this.selectedId = nearest.id;
       this.bodyList.value = nearest.id;
+      this.confirmSelection();
     }
   }
 
@@ -394,13 +537,37 @@ export class LocalSystemMap extends SectorMap {
 
     const success = this.setLocalDestination(this.selectedId);
 
+    const station =
+      this.bodies.find(({ body }) => body.id === this.selectedId)?.kind ===
+      'STATION';
     this.destinationText.textContent = success
-      ? 'CRUISE DESTINATION SET'
+      ? station
+        ? 'TARGET SET / STATION CRUISE UNAVAILABLE'
+        : 'TARGET SET / CRUISE AVAILABLE'
       : 'DESTINATION UNAVAILABLE';
+  }
+
+  clearSelection() {
+    if (!this.clearLocalDestination()) {
+      this.destinationText.textContent = 'TARGET LOCKED / CANCEL DRIVE FIRST';
+      return;
+    }
+    this.selectedId = null;
+    this.bodyList.value = '';
+    this.destinationText.textContent = 'TARGET CLEARED';
+  }
+
+  pointerMove(event) {
+    if (this.viewMode === '2d' && this.drag) this.drag.pan = true;
+    super.pointerMove(event);
   }
 
   wheel(event) {
     event.preventDefault();
+    if (this.viewMode === '2d') {
+      this.pan.y -= event.deltaY;
+      return;
+    }
 
     this.zoom = clamp(
       this.zoom * (event.deltaY > 0 ? 0.88 : 1.14),
@@ -429,6 +596,14 @@ export class LocalSystemMap extends SectorMap {
 
       case 'select':
         this.confirmSelection();
+        break;
+
+      case 'clear':
+        this.clearSelection();
+        break;
+
+      case 'toggle-view':
+        this.toggleView();
         break;
 
       case 'sector-map':

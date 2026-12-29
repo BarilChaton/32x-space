@@ -101,6 +101,10 @@ export class CruiseDriveSystem {
       drive.warning = 'CRUISE DESTINATION UNAVAILABLE';
       return false;
     }
+    if (target?.cruiseSupported === false) {
+      drive.warning = 'CRUISE TO STATIONS NOT SUPPORTED';
+      return false;
+    }
     if (direction && !direction.isVector3) {
       throw new TypeError('Cruise direction must be a Vector3.');
     }
@@ -164,8 +168,6 @@ export class CruiseDriveSystem {
       drive.state = PROPULSION_STATES.CONVENTIONAL;
       drive.progress = 0;
       drive.warning = warning ?? 'CRUISE CHARGE CANCELLED';
-      drive.destinationId = null;
-      drive.destinationName = null;
       drive.cruiseSpeed = 0;
       drive.cruiseInfluenceName = null;
       drive.cruiseLockName = null;

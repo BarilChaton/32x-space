@@ -11,6 +11,7 @@ export class NavigationHud {
     jumpRangeLy,
     getTravelStatus = () => null,
     getLocalTargets = () => [],
+    onClearTarget = () => {},
   }) {
     if (!container || !universe || !navigation || !coordinates) {
       throw new TypeError('NavigationHud requires navigation display data.');
@@ -35,7 +36,8 @@ export class NavigationHud {
         <output class="navigation-hud__readout" aria-live="polite"></output>
         <output class="navigation-hud__scale" aria-live="polite"></output>
         <output class="navigation-hud__device"></output>
-        <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / Q CANCEL / M SECTOR MAP</output>
+        <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / Q CANCEL / M SECTOR MAP / X OR R3 CLEAR TARGET</output>
+        <button type="button" class="navigation-hud__clear">CLEAR TARGET [X / R3]</button>
         <details class="navigation-hud__diagnostics">
           <summary>DIAGNOSTICS</summary>
           <output class="navigation-hud__debug" aria-live="polite"></output>
@@ -51,6 +53,12 @@ export class NavigationHud {
     this.destinationMarker = this.root.querySelector(
       '[data-marker="destination"]',
     );
+    this.root
+      .querySelector('.navigation-hud__clear')
+      .addEventListener('click', (event) => {
+        onClearTarget();
+        if (event.detail > 0) event.currentTarget.blur();
+      });
     container.append(this.root);
   }
 
@@ -62,12 +70,12 @@ export class NavigationHud {
     const stars = target?.stars ?? [];
     const classification = stars.length
       ? [
-        ...new Set(
-          stars.map(
-            (star) => star.spectralClassification ?? star.evolutionaryState,
+          ...new Set(
+            stars.map(
+              (star) => star.spectralClassification ?? star.evolutionaryState,
+            ),
           ),
-        ),
-      ].join('/')
+        ].join('/')
       : '--';
     const discovered =
       target && this.navigation.isDiscovered(target.id)
@@ -79,8 +87,8 @@ export class NavigationHud {
         : 'OUTSIDE JUMP RANGE';
     const candidateAngle = candidate
       ? `${THREE.MathUtils.radToDeg(
-        targeting.getAngle(candidate.id, shipRotation),
-      ).toFixed(1)} DEG`
+          targeting.getAngle(candidate.id, shipRotation),
+        ).toFixed(1)} DEG`
       : 'ALIGN RETICLE TO NAVIGABLE STAR';
     const destinationReadout =
       destination && destination.id !== candidate?.id
@@ -91,15 +99,25 @@ export class NavigationHud {
       : 'NO DESTINATION SELECTED\nAIM AT A STAR TO INSPECT';
     this.device.textContent = `INPUT ${activeDevice.toUpperCase()}`;
     this.updateTravelReadout();
-    this.positionMarker(this.candidateMarker, candidate, camera);
-    this.positionMarker(this.destinationMarker, destination, camera);
-    this.updateLocalMarkers(camera);
+    const travel = this.getTravelStatus();
+    const cruising = travel?.state?.startsWith('Cruise') ?? false;
+    this.positionMarker(
+      this.candidateMarker,
+      cruising ? candidate : null,
+      camera,
+    );
+    this.positionMarker(
+      this.destinationMarker,
+      cruising || !travel?.localDestination ? destination : null,
+      camera,
+    );
+    this.updateLocalMarkers(camera, travel);
   }
 
-  updateLocalMarkers(camera) {
+  updateLocalMarkers(camera, travel = this.getTravelStatus()) {
     const targets = this.getLocalTargets(camera);
-    const destinationId =
-      this.getTravelStatus()?.localDestination?.id ?? null;
+    const destinationId = travel?.localDestination?.id ?? null;
+    const cruising = travel?.state?.startsWith('Cruise') ?? false;
     const ids = new Set(targets.map((target) => target.id));
     for (const [id, marker] of this.localMarkers) {
       if (ids.has(id)) continue;
@@ -128,7 +146,8 @@ export class NavigationHud {
         this.root.clientHeight,
       );
       marker.hidden =
-        !projection.onScreen && !target.primary && !isDestination;
+        (!cruising && !isDestination) ||
+        (!projection.onScreen && !target.primary && !isDestination);
       marker.style.left = `${projection.x}px`;
       marker.style.top = `${projection.y}px`;
       marker.classList.toggle('is-offscreen', !projection.onScreen);
@@ -192,13 +211,13 @@ export class NavigationHud {
     const scale = travel.scaleDiagnostic;
     this.scaleReadout.textContent = scale
       ? [
-        `SHIP ${scale.shipLengthMetres}M L / ${scale.shipWidthMetres}M W / ${scale.shipHeightMetres}M H`,
-        `BODY RADIUS ${Number.isFinite(scale.bodyRadiusKm) ? `${formatNumber(scale.bodyRadiusKm)} KM` : '--'}`,
-        `CENTER DISTANCE ${Number.isFinite(scale.distanceToCenterMetres) ? formatDistance(scale.distanceToCenterMetres) : '--'}`,
-        `SURFACE ALTITUDE ${Number.isFinite(scale.altitudeMetres) ? formatDistance(scale.altitudeMetres) : '--'}`,
-        `ANGULAR DIAMETER ${Number.isFinite(scale.angularDiameterDegrees) ? formatAngularDiameter(scale.angularDiameterDegrees) : '--'}`,
-        `RENDER FRAME ${scale.referenceFrame ?? '--'}`,
-      ].join('\n')
+          `SHIP ${scale.shipLengthMetres}M L / ${scale.shipWidthMetres}M W / ${scale.shipHeightMetres}M H`,
+          `BODY RADIUS ${Number.isFinite(scale.bodyRadiusKm) ? `${formatNumber(scale.bodyRadiusKm)} KM` : '--'}`,
+          `CENTER DISTANCE ${Number.isFinite(scale.distanceToCenterMetres) ? formatDistance(scale.distanceToCenterMetres) : '--'}`,
+          `SURFACE ALTITUDE ${Number.isFinite(scale.altitudeMetres) ? formatDistance(scale.altitudeMetres) : '--'}`,
+          `ANGULAR DIAMETER ${Number.isFinite(scale.angularDiameterDegrees) ? formatAngularDiameter(scale.angularDiameterDegrees) : '--'}`,
+          `RENDER FRAME ${scale.referenceFrame ?? '--'}`,
+        ].join('\n')
       : '';
   }
 
@@ -324,9 +343,9 @@ export function projectNavigationMarker(
     if (Math.hypot(directionX, directionY) < 0.001) directionY = -1;
     const edgeScale = Math.min(
       Math.max(1, halfWidth - horizontalPadding) /
-      Math.max(Math.abs(directionX), 0.001),
+        Math.max(Math.abs(directionX), 0.001),
       Math.max(1, halfHeight - verticalPadding) /
-      Math.max(Math.abs(directionY), 0.001),
+        Math.max(Math.abs(directionY), 0.001),
     );
     x = halfWidth + directionX * edgeScale;
     y = halfHeight + directionY * edgeScale;

@@ -52,7 +52,7 @@ export const FLIGHT_BINDINGS = {
   fire: [],
   scan: [],
   confirmTarget: [key('Enter'), button(0)],
-  clearTarget: [key('Backspace'), key('KeyX')],
+  clearTarget: [key('Backspace'), key('KeyX'), button(11)],
   sectorMap: [key('KeyM'), button(3)],
   debugNextSystem: [key('F6')],
 };

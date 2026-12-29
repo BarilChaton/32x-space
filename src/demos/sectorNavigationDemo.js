@@ -9,6 +9,7 @@ import {
   SegmentedPosition,
 } from '../engine/coordinates/astronomicalCoordinates.js';
 import { FloatingOriginSystem } from '../engine/coordinates/floatingOriginSystem.js';
+import { ENVIRONMENT_STATES } from '../engine/environments/environmentManager.js';
 import {
   PROPULSION_STATES,
   PropulsionStateComponent,
@@ -37,6 +38,7 @@ import {
 } from '../game/navigation/starTargetingSystem.js';
 import { SectorMap } from '../game/navigation/sectorMap.js';
 import { LocalSystemMap } from '../game/navigation/localSystemMap.js';
+import { getStationDestination } from '../game/stations/stationPositions.js';
 import {
   apparentAngularDiameterRadians,
   METRES_PER_AU,
@@ -74,6 +76,7 @@ const MAP_BINDINGS = {
   mapCurrent: [key('KeyC'), button(9)],
   mapDiscovered: [key('KeyD'), button(3)],
   mapRange: [key('KeyR'), button(4)],
+  mapView: [key('KeyT'), button(5)],
   mapClose: [key('Escape'), button(1)],
 };
 
@@ -213,11 +216,10 @@ export class SectorNavigationDemo {
       coordinates: engine.coordinates,
       jumpRangeLy: this.jumpRangeLy,
       getTravelStatus: () => this.getTravelStatus(),
-      getLocalTargets: (camera) =>
-        this.currentPresentation?.localTargeting.getTargets(
-          camera.getWorldPosition(new THREE.Vector3()),
-          this.currentPresentation.elapsed,
-        ) ?? [],
+      getLocalTargets: (camera) => this.getLocalTargets(camera),
+      onClearTarget: () => {
+        this.clearTargetRequested = true;
+      },
     });
     this.effects = new RetroTravelEffects(engine.scene, {
       intensity: travelEffectIntensity,
@@ -301,6 +303,28 @@ export class SectorNavigationDemo {
         },
       }),
     );
+    // Registered once, ahead of every later gameplay system that reads time.
+    this.addSystemClock();
+  }
+
+  /**
+   * Advances active star systems from a stable position in the World order.
+   * Per-environment systems would be appended after flight and station motion
+   * whenever a destination system is prepared by a jump.
+   */
+  addSystemClock() {
+    this.systemClock = this.world.addSystem({
+      fixedUpdate: (delta) => {
+        for (const [systemId, record] of this.systemEnvironments) {
+          const environment = this.engine.environments.get(
+            this.environmentIds.get(systemId),
+          );
+          if (environment.state === ENVIRONMENT_STATES.ACTIVE) {
+            record.elapsed += delta * this.simulationRate;
+          }
+        }
+      },
+    });
   }
 
   async initialize() {
@@ -396,9 +420,6 @@ export class SectorNavigationDemo {
             initialEntitiesOwned = true;
           }
           scope.addSystem({
-            fixedUpdate: (delta) => {
-              record.elapsed += delta * this.simulationRate;
-            },
             update: () => presentation.update(record.elapsed),
           });
         },
@@ -524,10 +545,50 @@ export class SectorNavigationDemo {
   }
 
   getCruiseDestination(id) {
-    return this.currentPresentation?.presentation.destination(
-      id,
-      this.currentPresentation.elapsed,
+    const record = this.currentPresentation;
+    if (!record || !id) return null;
+    const body = record.presentation.destination(id, record.elapsed);
+    if (body) return body;
+    const station = (this.universe.stations ?? []).find(
+      (item) => item.id === id && item.systemId === record.system.id,
     );
+    return station
+      ? getStationDestination(record, station, record.elapsed)
+      : null;
+  }
+
+  getLocalTargets(camera) {
+    const record = this.currentPresentation;
+    if (!record) return [];
+    const observer = camera.getWorldPosition(new THREE.Vector3());
+    const targets = record.localTargeting.getTargets(observer, record.elapsed);
+    for (const station of this.universe.stations ?? []) {
+      if (station.systemId !== record.system.id) continue;
+      const destination = getStationDestination(
+        record,
+        station,
+        record.elapsed,
+      );
+      if (!destination) continue;
+      const parent = record.presentation.destination(
+        station.bodyId,
+        record.elapsed,
+      );
+      const offset = destination.position.relativeTo(parent.position);
+      const direction = record.presentation
+        .renderPosition(station.bodyId, record.elapsed)
+        .add(offset)
+        .sub(observer);
+      targets.push({
+        id: station.id,
+        name: station.name,
+        kind: 'STATION',
+        primary: false,
+        distanceMetres: direction.length(),
+        direction: direction.normalize(),
+      });
+    }
+    return targets;
   }
 
   getCruiseSafetyBodies(delta) {
@@ -550,6 +611,55 @@ export class SectorNavigationDemo {
       this.currentPresentation.elapsed,
     );
     return this.localCandidate;
+  }
+
+  setLocalDestination(bodyId) {
+    const selected = this.cruise.setDestination(this.flight.entity, bodyId);
+    if (selected) {
+      this.localMapDestinationId = bodyId;
+      this.pendingInterstellarHandoff = false;
+    }
+    return selected;
+  }
+
+  clearLocalDestination({ warnIfLocked = true } = {}) {
+    const drive = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    if (
+      ![PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+        drive.state,
+      )
+    ) {
+      if (warnIfLocked) drive.warning = 'CANCEL DRIVE BEFORE CLEARING TARGET';
+      return false;
+    }
+    this.suppressedLocalCandidateId = this.updateLocalTargeting()?.id ?? null;
+    if (
+      drive.destinationId &&
+      (drive.destinationId === this.localMapDestinationId ||
+        this.getCruiseDestination(drive.destinationId))
+    ) {
+      drive.destinationId = null;
+      drive.destinationName = null;
+    }
+    drive.warning = null;
+    this.localMapDestinationId = null;
+    return true;
+  }
+
+  clearTarget() {
+    if (!this.clearLocalDestination()) return false;
+    this.navigation.clearDestination();
+    this.pendingInterstellarHandoff = false;
+    return true;
+  }
+
+  selectInterstellarDestination() {
+    this.pendingInterstellarHandoff = !this.clearLocalDestination({
+      warnIfLocked: false,
+    });
   }
 
   getTravelStatus() {
@@ -585,8 +695,8 @@ export class SectorNavigationDemo {
         distanceMetres === null
           ? null
           : THREE.MathUtils.radToDeg(
-            apparentAngularDiameterRadians(radiusMetres, distanceMetres),
-          ),
+              apparentAngularDiameterRadians(radiusMetres, distanceMetres),
+            ),
       referenceFrame: astronomicalPosition.frameId,
     };
     const environmentStats = this.engine.environments.getStats();
@@ -637,6 +747,13 @@ export class SectorNavigationDemo {
 
   fixedUpdate(delta, input) {
     this.syncCurrentSystem();
+    if (this.pendingInterstellarHandoff) {
+      if (!this.navigation.destinationId) {
+        this.pendingInterstellarHandoff = false;
+      } else if (this.clearLocalDestination({ warnIfLocked: false })) {
+        this.pendingInterstellarHandoff = false;
+      }
+    }
     if (this.mapOpen) {
       this.map.fixedUpdate(delta, input);
       if (input.getAction('mapDiscovered').pressed)
@@ -650,27 +767,10 @@ export class SectorNavigationDemo {
       this.openMap();
       return;
     }
-    if (actions('clearTarget').pressed) {
-      this.navigation.clearDestination();
-
-      const drive = this.world.getComponent(
-        this.flight.entity,
-        PropulsionStateComponent,
-      );
-
-      if (
-        this.localMapDestinationId &&
-        drive &&
-        !isCruiseState(drive.state) &&
-        drive.destinationId === this.localMapDestinationId
-      ) {
-        drive.destinationId = null;
-        drive.destinationName = null;
-      }
-
-      this.localMapDestinationId = null;
+    if (actions('clearTarget').pressed || this.clearTargetRequested) {
+      this.clearTargetRequested = false;
+      this.clearTarget();
     }
-    if (actions('confirmTarget').pressed) this.navigation.confirmCandidate();
     if (actions('debugNextSystem').pressed) this.debugNextSystem();
 
     const transform = this.world.getComponent(
@@ -678,6 +778,12 @@ export class SectorNavigationDemo {
       TransformComponent,
     );
     this.targeting.update(transform.rotation);
+    if (
+      actions('confirmTarget').pressed &&
+      this.navigation.confirmCandidate()
+    ) {
+      this.selectInterstellarDestination();
+    }
     const propulsion = this.world.getComponent(
       this.flight.entity,
       PropulsionStateComponent,
@@ -691,10 +797,17 @@ export class SectorNavigationDemo {
     }
 
     const localCandidate = this.updateLocalTargeting();
+    if (
+      this.suppressedLocalCandidateId &&
+      localCandidate?.id !== this.suppressedLocalCandidateId
+    ) {
+      this.suppressedLocalCandidateId = null;
+    }
 
     if (
       propulsion.state === PROPULSION_STATES.CONVENTIONAL &&
       localCandidate &&
+      localCandidate.id !== this.suppressedLocalCandidateId &&
       !this.localMapDestinationId
     ) {
       this.cruise.setDestination(this.flight.entity, localCandidate.id);
@@ -748,6 +861,7 @@ export class SectorNavigationDemo {
       navigation: this.navigation,
       onClose: () => this.closeMap(),
       onLocalMap: () => this.openLocalMap(),
+      onDestinationSelected: () => this.selectInterstellarDestination(),
     });
     this.engine.input.activateContext('demo.sector-map');
     if (document.pointerLockElement === this.engine.input.canvas) {
@@ -765,6 +879,10 @@ export class SectorNavigationDemo {
       navigation: this.navigation,
 
       getRecord: () => this.currentPresentation,
+      getStationDestination: (id) => this.getCruiseDestination(id),
+      getSelectedDestinationId: () =>
+        this.world.getComponent(this.flight.entity, PropulsionStateComponent)
+          .destinationId,
 
       getShipPositionAu: () => {
         const position = this.world.getComponent(
@@ -781,18 +899,8 @@ export class SectorNavigationDemo {
           .toArray();
       },
 
-      setLocalDestination: (bodyId) => {
-        const selected = this.cruise.setDestination(
-          this.flight.entity,
-          bodyId,
-        );
-
-        if (selected) {
-          this.localMapDestinationId = bodyId;
-        }
-
-        return selected;
-      },
+      setLocalDestination: (bodyId) => this.setLocalDestination(bodyId),
+      clearLocalDestination: () => this.clearLocalDestination(),
 
       onSectorMap: () => {
         this.map.dispose();
@@ -844,6 +952,20 @@ export class SectorNavigationDemo {
   syncCurrentSystem() {
     const systemId = this.navigation.currentSystemId;
     if (systemId === this.observedCurrentSystemId) return;
+    const drive = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    if (
+      drive?.destinationId &&
+      this.getCruiseDestination(drive.destinationId)
+    ) {
+      drive.destinationId = null;
+      drive.destinationName = null;
+    }
+    this.localMapDestinationId = null;
+    this.suppressedLocalCandidateId = null;
+    this.pendingInterstellarHandoff = false;
     this.observedCurrentSystemId = systemId;
     this.targeting.refresh();
     this.navigation.setCandidate(null);
@@ -893,6 +1015,7 @@ export class SectorNavigationDemo {
     this.closeMap();
     this.world.removeSystem(this.system);
     this.world.removeSystem(this.jump);
+    this.world.removeSystem(this.systemClock);
     this.world.removeSystem(this.cruise);
     this.world.removeSystem(this.astronomicalSync);
     this.world.removeSystem(this.floatingOrigin);
@@ -978,17 +1101,17 @@ export class SectorNavigationDemo {
       if (
         drive.destinationId &&
         !this.navigation.systemsById.has(drive.destinationId) &&
-        !this.currentPresentation.solarSystem.stars
-          .concat(
-            this.currentPresentation.solarSystem.planets,
-            this.currentPresentation.solarSystem.moons,
-          )
-          .some((body) => body.id === drive.destinationId)
+        !this.getCruiseDestination(drive.destinationId)
       ) {
         drive.destinationId = null;
         drive.destinationName = null;
         drive.warning = 'SAVED DESTINATION NO LONGER EXISTS';
       }
+      this.localMapDestinationId = this.getCruiseDestination(
+        drive.destinationId,
+      )
+        ? drive.destinationId
+        : null;
     }
     return true;
   }

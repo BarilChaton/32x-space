@@ -677,6 +677,10 @@ export class PlanetaryShipSurface {
   }
 
   requestStationExit() {
+    if (this.demo.stationDocking?.reservedStation !== this.demo.starterStation) {
+      this.demo.landing.notify('NO INTERIOR OR SERVICES AT THIS STATION');
+      return;
+    }
     const station = this.demo.starterStation;
     const record = this.demo.travel.currentPresentation;
 

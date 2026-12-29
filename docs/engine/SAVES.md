@@ -41,12 +41,16 @@ stable selected body ID into the same field; generated bodies and their render
 resources are regenerated rather than serialized.
 
 Exploration flight snapshots optionally include `planetaryExploration.docking`
-(version 1) for the starter station: stable station/body/port IDs, ship and
+(version 1) for a docked station: stable station/body/port IDs, ship and
 player poses relative to the station centre in system axes, on-foot status,
-character pitch and crouch. The station currently has no rotation. Port
-reservations, collision cover and moving-frame attachments are rebuilt while
+character pitch and crouch. Generated stations use a fixed orientation in system
+axes; their saved ship pose is checked against the regenerated external berth.
+Port reservations, starter-station collision cover and moving-frame attachments are rebuilt while
 paused. Snapshots without this optional field retain their original flight
 or surface load behavior; no envelope migration is required.
+Settled station records are regenerated from the seed and station configuration;
+older manifests without station settings use version 1 defaults. Existing
+starter station IDs and the player and economy state keyed by them are retained.
 
 `world.entities` contains only entities with a `PersistentEntityComponent`.
 Every entity and relationship uses its stable string ID, never the transient

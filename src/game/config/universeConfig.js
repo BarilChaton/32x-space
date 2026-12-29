@@ -1,4 +1,8 @@
 export const UNIVERSE_GENERATOR_VERSION = '1';
+export const DEFAULT_STATION_GENERATION = Object.freeze({
+  minimumCount: 1,
+  maximumCount: 3,
+});
 
 export class UniverseConfig {
   constructor(overrides = {}) {
@@ -11,6 +15,14 @@ export class UniverseConfig {
         Array.isArray(overrides.solarSystem))
     ) {
       throw new TypeError('Solar-system configuration must be a plain object.');
+    }
+    if (
+      overrides.stationGeneration !== undefined &&
+      (!overrides.stationGeneration ||
+        typeof overrides.stationGeneration !== 'object' ||
+        Array.isArray(overrides.stationGeneration))
+    ) {
+      throw new TypeError('Station configuration must be a plain object.');
     }
     const defaults = {
       starSystemCount: 2500,
@@ -109,6 +121,10 @@ export class UniverseConfig {
         ...overrides.solarSystem?.planetCategoryWeights,
       },
     };
+    this.stationGeneration = {
+      ...DEFAULT_STATION_GENERATION,
+      ...overrides.stationGeneration,
+    };
     this.naming = {
       prefixes: [...(overrides.naming?.prefixes ?? defaults.naming.prefixes)],
       syllables: [
@@ -150,6 +166,16 @@ export class UniverseConfig {
     }
     if (!Number.isInteger(this.starSystemCount))
       throw new RangeError('starSystemCount must be an integer.');
+    const { minimumCount, maximumCount } = this.stationGeneration;
+    if (
+      !Number.isInteger(minimumCount) ||
+      !Number.isInteger(maximumCount) ||
+      minimumCount < 1 ||
+      maximumCount > 32 ||
+      minimumCount > maximumCount
+    ) {
+      throw new RangeError('Station counts must be between 1 and 32.');
+    }
     if (this.clusterDensity < 0 || this.clusterDensity > 1)
       throw new RangeError('clusterDensity must be between zero and one.');
     if (!['uniform', 'clustered', 'sparse'].includes(this.spatialDistribution))
@@ -210,6 +236,7 @@ export class UniverseConfig {
         planetCountWeights: [...this.solarSystem.planetCountWeights],
         planetCategoryWeights: { ...this.solarSystem.planetCategoryWeights },
       },
+      stationGeneration: { ...this.stationGeneration },
       naming: {
         prefixes: [...(this.naming.prefixes ?? [])],
         syllables: [...(this.naming.syllables ?? [])],

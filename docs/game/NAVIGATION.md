@@ -95,7 +95,7 @@ engages/disengages local cruise; J or button 9 charges a jump; Q or button 10
 cancels charging or begins cruise deceleration.
 
 - Aim the central reticle at a generated star to acquire a candidate.
-- Enter or gamepad south confirms; X/Backspace or gamepad east clears the
+- Enter or gamepad south confirms; X/Backspace or right-stick click clears the
   confirmed destination.
 - The HUD identifies the candidate and confirmed destination, projects their
   markers into view, and places an arrow at the screen edge for offscreen
@@ -137,6 +137,34 @@ pointer lock. The fixed-step flight simulation **continues** while the map is
 open; flight controls are neutralized so the ship coasts. Closing the map
 restores the flight context. Input context activation clears stale action edges
 and mouse deltas, preventing stuck flight controls.
+
+## Local system map
+
+Open LOCAL SYSTEM from the sector map. T or the right bumper switches between
+the rotatable 3D orbital view and a 2D schematic hierarchy of stars, planets,
+moons and generated stations. The schematic is not to scale; drag or use the
+wheel or sticks to scroll it. In either view, click a marker or row, or use
+comma/period or the D-pad and confirm with Enter or the south button. The
+target list provides the same selection. The selected local target stays on the
+flight HUD even when offscreen or outside cruise; other local and interstellar
+markers are shown during cruise. An interstellar destination remains visible
+outside cruise when no local target is selected.
+
+Clear targets in flight with X, Backspace, right-stick click (R3), or the HUD
+button (release mouse capture with Alt first). In the local map, use the clear
+button, X, or the gamepad west button. Clearing does not immediately reacquire
+the body currently under the reticle: aim away and back to acquire it again.
+Confirming an interstellar star also releases an inactive local target; a
+local cruise already in progress is not interrupted; the star takes priority
+after cruise ends. Cancel an active drive before clearing its target.
+
+Station targets use the same moving positions as their visuals, including the
+starter station. Their IDs are saved with the existing propulsion state and
+are cleared when changing systems or when no longer available. Cruise to a
+station is not supported: selecting one does not engage cruise, and attempting
+to engage it reports a warning. Fly conventionally or select a celestial
+body for existing cruise behavior. Target changes are unavailable while a
+cruise or jump is already active. No docking functionality is added by the map.
 
 ## Rendering and public APIs
 
