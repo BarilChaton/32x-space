@@ -22,12 +22,14 @@ export class StationTradeRouteVisual {
     {
       holdingAltitudeMetres = DEFAULT_HOLDING_ALTITUDE_METRES,
       safetyMarginMetres = DEFAULT_ROUTE_SAFETY_MARGIN_METRES,
+      getTrader = () => demo.stationTradeRoute,
     } = {},
   ) {
     if (!Number.isFinite(safetyMarginMetres) || safetyMarginMetres < 0) {
       throw new TypeError('Route safety margin must be non-negative metres');
     }
     this.demo = demo;
+    this.getTrader = getTrader;
     this.scene = demo.engine.scene;
     this.holdingAltitudeMetres = holdingAltitudeMetres;
     this.safetyMarginMetres = safetyMarginMetres;
@@ -37,7 +39,7 @@ export class StationTradeRouteVisual {
 
   /** Call after the station visuals have been positioned for this frame. */
   update(alpha = 1) {
-    const trader = this.demo.stationTradeRoute;
+    const trader = this.getTrader();
     const systemId = this.demo.travel.navigation.currentSystemId;
     if (
       !trader ||
@@ -194,8 +196,8 @@ export class StationTradeRouteVisual {
       this.demo.starterStation?.id === stationId
         ? this.demo.starterStation
         : this.demo.stationVisuals?.visuals.find(
-            (visual) => visual.id === stationId,
-          );
+          (visual) => visual.id === stationId,
+        );
     if (!station) return null;
     const centre = this.demo.getRenderBodyPosition(station.bodyId, alpha);
     if (!centre) return null;

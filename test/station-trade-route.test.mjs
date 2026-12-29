@@ -10,6 +10,7 @@ import {
   StationTradeRoute,
   ROUTE_DOCKING_SECONDS,
 } from '../src/game/economy/stationTradeRoute.js';
+import { StationTradeFleet } from '../src/game/economy/stationTradeFleet.js';
 
 const route = {
   systemId: 'settled',
@@ -264,7 +265,7 @@ test('fractional fixed steps and a batched delta produce the same route and econ
   }
   assert.ok(
     Math.abs(stepped.trader.elapsedSeconds - batched.trader.elapsedSeconds) <
-      1e-9,
+    1e-9,
   );
   assert.ok(
     Math.abs(
@@ -443,4 +444,292 @@ test('malformed saves and deltas fail without replacing live trader state', () =
     assert.throws(() => trader.fixedUpdate(delta), TypeError);
     assert.deepEqual(trader.serialize(), before);
   }
+});
+
+test('a different traded good survives save and load', () => {
+  const original = setup();
+  original.trader.goodId = 'iron';
+
+  // Dock at the source and complete the purchase.
+  dock(original.trader);
+  finishService(original.trader);
+
+  assert.equal(original.trader.dockingPhase, 'departure');
+  assert.equal(count(original.trader.account.inventory, 'iron'), 1);
+
+  const saved = original.trader.serialize();
+  assert.equal(saved.goodId, 'iron');
+
+  // Restore into a separate simulation with its own reservations.
+  const restored = setup();
+  restored.trader.restore(saved);
+
+  assert.equal(restored.trader.goodId, 'iron');
+  assert.equal(count(restored.trader.account.inventory, 'iron'), 1);
+  assert.equal(restored.trader.dockingPhase, 'departure');
+});
+
+test('an opted-in trader buys a profitable good', () => {
+  const { trader, source, destination } = setup({
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    chooseProfitableGoods: true,
+  });
+
+  // Make iron plentiful at the source and scarce at the destination.
+  source.inventory.add('iron', 100);
+  destination.inventory.slots = destination.inventory.slots.map((slot) =>
+    slot?.resource === 'iron' ? null : slot,
+  );
+
+  dock(trader);
+  finishService(trader);
+
+  assert.equal(trader.goodId, 'iron');
+  assert.equal(count(trader.account.inventory, 'iron'), 1);
+  assert.equal(trader.dockingPhase, 'departure');
+});
+
+test('profitable-good selection survives save and load', () => {
+  const original = setup({
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    chooseProfitableGoods: true,
+  });
+
+  original.source.inventory.add('iron', 100);
+  original.destination.inventory.slots =
+    original.destination.inventory.slots.map((slot) =>
+      slot?.resource === 'iron' ? null : slot,
+    );
+
+  dock(original.trader);
+  finishService(original.trader);
+
+  const saved = original.trader.serialize();
+  const restored = setup();
+  restored.trader.restore(saved);
+
+  assert.equal(restored.trader.chooseProfitableGoods, true);
+  assert.equal(restored.trader.goodId, 'iron');
+  assert.equal(count(restored.trader.account.inventory, 'iron'), 1);
+});
+
+test('an opted-in trader waits if no profitable trade exists', () => {
+  const { trader } = setup({
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    chooseProfitableGoods: true,
+  });
+
+  // Equal starting stock at both stations makes the spread unprofitable.
+  dock(trader);
+
+  const creditsBefore = trader.account.credits;
+  finishService(trader);
+
+  assert.equal(trader.dockingPhase, 'docked');
+  assert.equal(trader.lastTradeResult.reason, 'no-profitable-opportunity');
+  assert.equal(trader.account.credits, creditsBefore);
+  assert.equal(trader.account.inventory.slots.filter(Boolean).length, 0);
+  assert.equal(trader.serviceRemaining, 10);
+});
+
+test('two traders on one route reserve different bays', () => {
+  const { market, trader: first } = setup();
+
+  const second = new StationTradeRoute(market, route, {
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    getReservations: first.getReservations,
+    traderId: 'second-trader',
+  });
+
+  dock(first);
+  dock(second);
+
+  assert.notEqual(first.id, second.id);
+  assert.notEqual(first.bayId, second.bayId);
+  assert.equal(second.serialize().traderId, 'second-trader');
+});
+
+test('a second trader restores its identity and bay', () => {
+  const original = setup();
+
+  const second = new StationTradeRoute(original.market, route, {
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    getReservations: original.trader.getReservations,
+    traderId: 'second-trader',
+    chooseProfitableGoods: true,
+  });
+
+  dock(original.trader);
+  dock(second);
+
+  const saved = second.serialize();
+
+  // Restore in a separate simulation with fresh bay reservations.
+  const restored = setup();
+  const restoredSecond = new StationTradeRoute(restored.market, route, {
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    getReservations: restored.trader.getReservations,
+    traderId: 'second-trader',
+  });
+
+  restoredSecond.restore(saved);
+
+  assert.equal(restoredSecond.id, second.id);
+  assert.equal(restoredSecond.bayId, second.bayId);
+  assert.equal(restoredSecond.dockingPhase, 'docked');
+  assert.equal(restoredSecond.chooseProfitableGoods, true);
+});
+
+test('a fleet advances and serializes two distinct traders', () => {
+  const { market, trader: first } = setup();
+
+  const second = new StationTradeRoute(market, route, {
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    getReservations: first.getReservations,
+    traderId: 'second-trader',
+  });
+
+  const fleet = new StationTradeFleet([first, second]);
+
+  fleet.fixedUpdate(ROUTE_DOCKING_SECONDS);
+
+  assert.equal(first.dockingPhase, 'docked');
+  assert.equal(second.dockingPhase, 'docked');
+  assert.notEqual(first.bayId, second.bayId);
+
+  const saved = fleet.serialize();
+
+  assert.equal(saved.version, 1);
+  assert.equal(saved.traders.length, 2);
+  assert.equal(saved.traders[1].traderId, 'second-trader');
+});
+
+test('a saved fleet rebuilds both traders without claiming bays', () => {
+  const original = setup();
+
+  const second = new StationTradeRoute(original.market, route, {
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    getReservations: original.trader.getReservations,
+    traderId: 'second-trader',
+  });
+
+  const fleet = new StationTradeFleet([original.trader, second]);
+  fleet.fixedUpdate(ROUTE_DOCKING_SECONDS);
+
+  const saved = fleet.serialize();
+  const restored = setup();
+
+  const loadedFleet = StationTradeFleet.fromSaved(saved, (entry) =>
+    new StationTradeRoute(restored.market, route, {
+      travelSeconds: 20,
+      intervalSeconds: 10,
+      getReservations: restored.trader.getReservations,
+      traderId: entry.traderId ?? null,
+    }),
+  );
+
+  assert.equal(loadedFleet.traders.length, 2);
+  assert.deepEqual(loadedFleet.serialize(), saved);
+
+  // The saved bay IDs are present, but ownership has not yet been claimed.
+  // Reservation activation will be handled when the game loads the fleet.
+});
+
+test('fleet reservation swap preserves a player bay', () => {
+  const { market, trader: first } = setup();
+
+  const second = new StationTradeRoute(market, route, {
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    getReservations: first.getReservations,
+    traderId: 'second-trader',
+  });
+
+  const previous = new StationTradeFleet([first, second]);
+  previous.fixedUpdate(ROUTE_DOCKING_SECONDS);
+
+  const reservations = first.getReservations('source');
+  const playerBay = [...reservations.ports.values()].find(
+    (port) =>
+      port.id !== first.bayId &&
+      port.id !== second.bayId &&
+      reservations.reserve(port.id, 'player', [10, 5, 10]),
+  );
+
+  assert.ok(playerBay);
+
+  const saved = previous.serialize();
+
+  const next = StationTradeFleet.fromSaved(saved, (entry) =>
+    new StationTradeRoute(market, route, {
+      travelSeconds: 20,
+      intervalSeconds: 10,
+      getReservations: first.getReservations,
+      traderId: entry.traderId ?? null,
+    }),
+  );
+
+  StationTradeFleet.replaceReservations(previous, next);
+
+  assert.equal(reservations.owner(first.bayId), first.id);
+  assert.equal(reservations.owner(second.bayId), second.id);
+  assert.equal(reservations.owner(playerBay.id), 'player');
+});
+
+test('a failed fleet swap leaves all live reservations unchanged', () => {
+  const { market, trader: first } = setup();
+
+  const second = new StationTradeRoute(market, route, {
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    getReservations: first.getReservations,
+    traderId: 'second-trader',
+  });
+
+  const previous = new StationTradeFleet([first, second]);
+  previous.fixedUpdate(ROUTE_DOCKING_SECONDS);
+
+  const reservations = first.getReservations('source');
+  const playerBay = [...reservations.ports.values()].find(
+    (port) =>
+      port.id !== first.bayId &&
+      port.id !== second.bayId &&
+      reservations.reserve(port.id, 'player', [10, 5, 10]),
+  );
+
+  assert.ok(playerBay);
+
+  const saved = previous.serialize();
+
+  // Simulate a save trying to place the second trader in the player's bay.
+  saved.traders[1].bayId = playerBay.id;
+
+  const next = StationTradeFleet.fromSaved(saved, (entry) =>
+    new StationTradeRoute(market, route, {
+      travelSeconds: 20,
+      intervalSeconds: 10,
+      getReservations: first.getReservations,
+      traderId: entry.traderId ?? null,
+    }),
+  );
+
+  const before = [...reservations.owners];
+
+  assert.throws(
+    () => StationTradeFleet.replaceReservations(previous, next),
+    /Saved fleet bay is unavailable/,
+  );
+
+  assert.deepEqual([...reservations.owners], before);
+  assert.equal(reservations.owner(first.bayId), first.id);
+  assert.equal(reservations.owner(second.bayId), second.id);
+  assert.equal(reservations.owner(playerBay.id), 'player');
 });

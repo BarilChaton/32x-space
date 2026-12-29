@@ -58,7 +58,15 @@ function removeGoods(inventory, goodId, quantity) {
 }
 
 export class StationMarket {
-  constructor() {
+  constructor({ initialStockForStation = null } = {}) {
+    if (
+      initialStockForStation !== null &&
+      typeof initialStockForStation !== 'function'
+    ) {
+      throw new TypeError('Invalid station stock generator');
+    }
+
+    this.initialStockForStation = initialStockForStation;
     this.playerCredits = STARTING_CREDITS;
     this.stations = new Map();
   }
@@ -74,7 +82,9 @@ export class StationMarket {
         stackSize: 25,
       });
 
-      for (const [id, quantity] of Object.entries(INITIAL_STOCK)) {
+      const initialStock = this.initialStockForStation?.(stationId) ?? INITIAL_STOCK;
+
+      for (const [id, quantity] of Object.entries(initialStock)) {
         if (inventory.add(id, quantity) !== quantity) {
           throw new Error('Initial market stock does not fit');
         }

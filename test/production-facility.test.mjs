@@ -304,7 +304,7 @@ function explorationFixture(options = {}) {
     restoreGameState: async () => true,
   };
   demo.initializeStarterStationProduction();
-  demo.traffic = { serialize: () => ({}), restore() {} };
+  demo.traffic = { serialize: () => ({}), restore() { } };
   demo.playerMultiTool = { stats: {} };
   demo.shipFrame = { parent: null };
   demo.planetEntity = 1;
@@ -597,6 +597,17 @@ test('route survives environment unloading and save/load during travel without r
   try {
     await environments.prepare('home');
     await environments.activate('home');
+    // Make refined metal profitable to carry from source to destination.
+    const sourceInventory = source.stationMarket.forStation('route-source').inventory;
+    const destinationInventory =
+      source.stationMarket.forStation('route-destination').inventory;
+
+    sourceInventory.add('refined_metal', 50);
+    destinationInventory.slots = destinationInventory.slots.map((slot) =>
+      slot?.resource === 'refined_metal' ? null : slot,
+    );
+    // Keep the second trader from buying while this test follows the first.
+    source.secondStationTradeRoute.account.credits = 0;
     world.fixedUpdate(30);
     world.fixedUpdate(source.stationTradeRoute.serviceRemaining);
     world.fixedUpdate(30);
@@ -633,11 +644,11 @@ test('route survives environment unloading and save/load during travel without r
     assert.equal(source.stationTradeRoute.dockingPhase, 'departure');
     assert.equal(
       count(source.stationMarket.forStation('route-source').inventory, 'refined_metal'),
-      49,
+      99,
     );
     assert.equal(
       count(source.stationMarket.forStation('route-destination').inventory, 'refined_metal'),
-      51,
+      1,
     );
     assert.deepEqual(
       destination.stationTradeRoute.serialize(),
@@ -684,6 +695,7 @@ test('route survives environment unloading and save/load during travel without r
     );
     assert.deepEqual(destination.stationMarket.serialize(), savedMarket);
     delete state.stationMarket;
+    delete state.secondStationTradeRoute;
     destination.restoreStationState(state);
     assert.equal(destination.marketTrader.elapsedSeconds, 0);
   } finally {
@@ -705,10 +717,10 @@ test('pausing the engine freezes route service even while rendering continues', 
     previousTimestamp: 0,
     debugTimeScale: 1,
     config: { fixedTimeStep: 1, maximumFrameDelta: 1 },
-    input: { beginStep() {}, endStep() {} },
-    renderer: { render() {} },
-    fpsCounter: { update() {} },
-    update() {},
+    input: { beginStep() { }, endStep() { } },
+    renderer: { render() { } },
+    fpsCounter: { update() { } },
+    update() { },
   });
   try {
     globalThis.requestAnimationFrame = () => 1;
@@ -760,6 +772,7 @@ test('older saves without market data start a fresh market and timers', () => {
     const state = demo.captureSaveState().gameState;
     delete state.stationMarket;
     delete state.stationTradeRoute;
+    delete state.secondStationTradeRoute;
     demo.restoreStationState(state);
     assert.equal(demo.stationMarket.quote(demo.starterStation.id, 'electronics').stock, 10);
     assert.deepEqual(demo.marketConsumption.serialize().elapsedSeconds, {
@@ -1096,5 +1109,83 @@ test('station docking transitions still prevent saving', () => {
     assert.throws(() => demo.captureSaveState(), /Wait for docking or undocking/);
   } finally {
     demo.engine.world.dispose();
+  }
+});
+
+test('both route traders survive an environment save and restore', () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+
+  try {
+    source.engine.world.fixedUpdate(30);
+
+    const first = source.stationTradeRoute;
+    const second = source.secondStationTradeRoute;
+
+    assert.ok(first);
+    assert.ok(second);
+    assert.notEqual(first.id, second.id);
+    assert.notEqual(first.bayId, second.bayId);
+
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+
+    destination.restoreStationState(state);
+
+    assert.deepEqual(
+      destination.stationTradeRoute.serialize(),
+      state.stationTradeRoute,
+    );
+    assert.deepEqual(
+      destination.secondStationTradeRoute.serialize(),
+      state.secondStationTradeRoute,
+    );
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('generated station stock uses its role and survives save/load', () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+
+  try {
+    for (const demo of [source, destination]) {
+      demo.travel.universe.seed = 'stock-test';
+      demo.travel.universe.stations.push({
+        id: 'test-mining-station',
+        systemId: 'system',
+        role: 'mining',
+      });
+    }
+
+    const stationId = 'test-mining-station';
+
+    const ironBefore = source.stationMarket.quote(stationId, 'iron').stock;
+    const metalBefore =
+      source.stationMarket.quote(stationId, 'refined_metal').stock;
+
+    // Mining stations start with more raw iron than refined metal.
+    assert.ok(ironBefore > metalBefore);
+
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+
+    destination.restoreStationState(state);
+
+    assert.equal(
+      destination.stationMarket.quote(stationId, 'iron').stock,
+      ironBefore,
+    );
+    assert.equal(
+      destination.stationMarket.quote(stationId, 'refined_metal').stock,
+      metalBefore,
+    );
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
   }
 });

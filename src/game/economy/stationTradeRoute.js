@@ -1,5 +1,7 @@
 import { SeededRandom } from '../../engine/procedural/index.js';
 import { SuitInventory } from '../resources/suitInventory.js';
+import { MARKET_GOODS } from './stationMarketPrices.js';
+import { findTradeOpportunity } from './tradeOpportunity.js';
 
 export const DEFAULT_ROUTE_TRAVEL_SECONDS = 180;
 export const DEFAULT_ROUTE_TRADE_INTERVAL_SECONDS = 120;
@@ -68,6 +70,8 @@ export class StationTradeRoute {
       travelSeconds = DEFAULT_ROUTE_TRAVEL_SECONDS,
       intervalSeconds = DEFAULT_ROUTE_TRADE_INTERVAL_SECONDS,
       getReservations,
+      chooseProfitableGoods = false,
+      traderId = null,
     } = {},
   ) {
     if (
@@ -82,11 +86,16 @@ export class StationTradeRoute {
     ) {
       throw new TypeError('Invalid station trade route');
     }
+    if (traderId !== null && (typeof traderId !== 'string' || !traderId)) {
+      throw new TypeError('Invalid route trader ID');
+    }
     this.market = market;
     this.route = { ...route };
     this.initialTravelSeconds = travelSeconds;
     this.initialIntervalSeconds = intervalSeconds;
     this.getReservations = getReservations;
+    this.chooseProfitableGoods = chooseProfitableGoods;
+    this.traderId = traderId;
     this.restore(null);
     this.market.forStation(this.route.sourceStationId);
     this.market.forStation(this.route.destinationStationId);
@@ -94,6 +103,7 @@ export class StationTradeRoute {
 
   /** Stable identity derived from the saved route, never from runtime entities. */
   get id() {
+    if (this.traderId !== null) return this.traderId;
     const { systemId, sourceStationId, destinationStationId } = this.route;
     return `route-trader:${systemId}:${sourceStationId}:${destinationStationId}`;
   }
@@ -112,11 +122,11 @@ export class StationTradeRoute {
       !Number.isSafeInteger(
         Math.floor(
           deltaSeconds /
-            Math.min(
-              this.travelSeconds,
-              this.intervalSeconds,
-              ROUTE_DOCKING_SECONDS,
-            ),
+          Math.min(
+            this.travelSeconds,
+            this.intervalSeconds,
+            ROUTE_DOCKING_SECONDS,
+          ),
         ),
       )
     ) {
@@ -154,10 +164,33 @@ export class StationTradeRoute {
         this.serviceSequence += 1;
       } else if (this.dockingPhase === 'docked') {
         const buying = this.phase === 'buying';
+        if (buying && this.chooseProfitableGoods) {
+          const source = this.market.forStation(this.route.sourceStationId);
+          const destination = this.market.forStation(
+            this.route.destinationStationId,
+          );
+
+          const opportunity = findTradeOpportunity(
+            source,
+            destination,
+            this.account,
+          );
+
+          if (!opportunity) {
+            this.lastTradeResult = {
+              success: false,
+              reason: 'no-profitable-opportunity',
+            };
+            this.serviceRemaining = this.intervalSeconds;
+            continue;
+          }
+
+          this.goodId = opportunity.goodId;
+        }
         this.lastTradeResult = this.market.tradeForAccount(
           this.stationId,
           this.account,
-          GOOD_ID,
+          this.goodId,
           1,
           buying ? 'buy' : 'sell',
         );
@@ -207,6 +240,8 @@ export class StationTradeRoute {
       travelSeconds: this.travelSeconds,
       intervalSeconds: this.intervalSeconds,
       phase: this.phase,
+      goodId: this.goodId,
+      chooseProfitableGoods: this.chooseProfitableGoods,
       dockingPhase: this.dockingPhase,
       elapsedSeconds: this.elapsedSeconds,
       serviceRemaining: this.serviceRemaining,
@@ -214,6 +249,7 @@ export class StationTradeRoute {
       bayId: this.bayId,
       credits: this.account.credits,
       inventory: this.account.inventory.serialize(),
+      traderId: this.traderId,
     };
   }
 
@@ -232,9 +268,24 @@ export class StationTradeRoute {
       this.bayId = null;
       this.account = { credits: STARTING_CREDITS, inventory };
       this.lastTradeResult = null;
+      this.goodId = GOOD_ID;
       return;
     }
     const legacy = data.version === 1;
+    const savedTraderId = data.traderId ?? null;
+
+    if (savedTraderId !== this.traderId) {
+      throw new TypeError('Saved route trader ID does not match');
+    }
+    const chooseProfitableGoods = data.chooseProfitableGoods ?? false;
+
+    if (typeof chooseProfitableGoods !== 'boolean') {
+      throw new TypeError('Invalid trader selection setting');
+    }
+    const goodId = data.goodId ?? GOOD_ID;
+    if (typeof goodId !== 'string' || !Object.hasOwn(MARKET_GOODS, goodId)) {
+      throw new TypeError('Invalid station trade route good');
+    }
     const travelling = data.phase === 'outbound' || data.phase === 'returning';
     const dockingPhase = legacy
       ? travelling
@@ -262,7 +313,7 @@ export class StationTradeRoute {
       data.elapsedSeconds < 0 ||
       (legacy &&
         data.elapsedSeconds >=
-          (travelling ? data.travelSeconds : data.intervalSeconds)) ||
+        (travelling ? data.travelSeconds : data.intervalSeconds)) ||
       !Number.isFinite(elapsedSeconds) ||
       elapsedSeconds < 0 ||
       (['travel', 'approach', 'departure'].includes(dockingPhase)
@@ -271,7 +322,7 @@ export class StationTradeRoute {
       !Number.isFinite(serviceRemaining) ||
       (dockingPhase === 'docked'
         ? serviceRemaining <= 0 ||
-          serviceRemaining > Math.max(300, data.intervalSeconds)
+        serviceRemaining > Math.max(300, data.intervalSeconds)
         : serviceRemaining !== 0) ||
       !Number.isSafeInteger(serviceSequence) ||
       serviceSequence < 0 ||
@@ -292,8 +343,8 @@ export class StationTradeRoute {
       inventory.depletedRocks.size !== 0 ||
       (carrying
         ? cargo.length !== 1 ||
-          cargo[0].resource !== GOOD_ID ||
-          cargo[0].quantity !== 1
+        cargo[0].resource !== goodId ||
+        cargo[0].quantity !== 1
         : cargo.length !== 0)
     ) {
       throw new TypeError('Invalid station trade route cargo');
@@ -314,6 +365,8 @@ export class StationTradeRoute {
     if (reserve)
       replaceReservation(this.getReservations, this.id, stationId, bayId, this);
     Object.assign(this, {
+      goodId,
+      chooseProfitableGoods,
       travelSeconds: data.travelSeconds,
       intervalSeconds: data.intervalSeconds,
       phase: data.phase,
