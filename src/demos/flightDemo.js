@@ -41,7 +41,7 @@ export const FLIGHT_BINDINGS = {
   lookY: [axis(3)],
   freeLook: [key('AltLeft'), key('AltRight')],
   camera: [key('KeyV')],
-  releaseMouse: [key('Escape')],
+  releaseMouse: [key('AltLeft')],
   cruiseDrive: [key('KeyC'), button(8)],
   jumpDrive: [key('KeyJ'), button(9)],
   cancelDrive: [key('KeyQ'), button(10)],

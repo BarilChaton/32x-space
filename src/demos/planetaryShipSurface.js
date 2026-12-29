@@ -40,7 +40,7 @@ const CONTEXT = 'demo.planetary-walk';
 
 export const PLANETARY_WALK_BINDINGS = {
   ...CHARACTER_BINDINGS,
-  releaseMouse: [{ type: 'key', code: 'Escape' }],
+  releaseMouse: [{ type: 'key', code: 'AltLeft' }],
   mine: [
     { type: 'mouse', button: 0 },
     { type: 'button', index: 7 },
@@ -460,7 +460,6 @@ export class PlanetaryShipSurface {
         !input ||
         !available ||
         input.getAction('inventory').pressed ||
-        input.getAction('releaseMouse').pressed ||
         input.getAction('uiBack').pressed
       ) {
         this.stationStorageOpen = false;

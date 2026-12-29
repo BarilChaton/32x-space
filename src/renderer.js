@@ -19,6 +19,7 @@ import { validatePlanetaryExplorationSave } from './demos/planetaryExplorationPe
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 import { isUiControl } from './engine/input/inputManager.js';
 import { MainMenuBackground } from './game/mainMenuBackground.js';
+import { GamePauseMenu } from './game/ui/gamePauseMenu.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
@@ -292,6 +293,13 @@ let solarSystemDemo;
 let planetaryTerrainDemo;
 let planetaryExplorationDemo;
 let isGameMode = false;
+const pauseMenu = new GamePauseMenu({
+  engine,
+  controls: document.querySelector('.hud-controls'),
+  isGameMode: () => isGameMode,
+  getGame: () => planetaryExplorationDemo,
+  isBusy: () => gameButton.disabled,
+});
 let resourceReturnMode = 'flight';
 let disposed = false;
 const toggleAstronomical = async () => {
@@ -1040,6 +1048,8 @@ const configureGameUi = (active) => {
     planetaryTerrainMinimize.setAttribute('aria-expanded', 'true');
     planetaryTerrainMinimize.textContent = 'MINIMIZE';
   }
+
+  pauseMenu.setGameMode(active);
 };
 const togglePlanetaryExploration = async (options = {}) => {
   const game = options.game === true;
@@ -1058,6 +1068,7 @@ const togglePlanetaryExploration = async (options = {}) => {
     proceduralButton,
   ];
   if (planetaryExplorationDemo) {
+    pauseMenu.close(true);
     planetaryExplorationDemo.dispose();
     planetaryExplorationDemo = null;
     isGameMode = false;
@@ -1194,6 +1205,10 @@ const withPlanetarySaveControls = async (operation) => {
     gameButton.disabled = false;
     document.querySelector('#new-game-button').disabled = false;
     demoMenu.inert = false;
+    // Loading resumes the engine internally. Keep the menu paused.
+    if (pauseMenu.open && isGameMode) {
+      engine.pauseSimulation();
+    }
   }
 };
 const handlePlanetarySave = () =>
@@ -1393,6 +1408,7 @@ const handleKeyDown = (event) => {
 };
 const dispose = () => {
   disposed = true;
+  pauseMenu.dispose();
   fullscreenButton.removeEventListener('click', toggleFullscreen);
   gameButton.removeEventListener('click', startGame);
   document
