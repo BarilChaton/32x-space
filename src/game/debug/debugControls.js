@@ -1,0 +1,454 @@
+import * as THREE from 'three';
+
+import {
+  TransformComponent,
+} from '../../engine/ecs/components.js';
+
+import {
+  SpaceshipFlightComponent,
+  SpaceshipStateComponent,
+  VehicleCollisionComponent,
+} from '../../engine/controllers/flightSystem.js';
+
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../travel/propulsionState.js';
+
+import {
+  isKnownGood,
+} from '../resources/goodsCatalogue.js';
+
+import {
+  supportsSolidTerrain,
+  createPlanetTerrainDescriptor,
+  terrainReliefBound,
+} from '../planets/planetaryTerrain.js';
+
+/**
+ * Available destinations in the currently active star system.
+ */
+export function debugDestinations(demo) {
+  const record = demo.travel.currentPresentation;
+
+  if (!record) return [];
+
+  const bodies = record.solarSystem.planets
+    .concat(record.solarSystem.moons)
+    .map((body) => ({
+      kind: 'body',
+      id: body.id,
+      label: body.name ?? body.id,
+    }));
+
+  if (
+    demo.starterStation &&
+    demo.starterStation.systemId ===
+    demo.travel.navigation.currentSystemId
+  ) {
+    bodies.push({
+      kind: 'station',
+      id: demo.starterStation.id,
+      label: demo.starterStation.name,
+    });
+  }
+
+  return bodies;
+}
+
+/**
+ * Teleport the ship near a destination in the current system.
+ */
+export function debugTeleport(demo, target) {
+  const { travel } = demo;
+  const record = travel.currentPresentation;
+  const world = demo.engine.world;
+  const ship = travel.flight.entity;
+
+  const transform = world.getComponent(
+    ship,
+    TransformComponent,
+  );
+
+  const flight = world.getComponent(
+    ship,
+    SpaceshipFlightComponent,
+  );
+
+  const state = world.getComponent(
+    ship,
+    SpaceshipStateComponent,
+  );
+
+  const propulsion = world.getComponent(
+    ship,
+    PropulsionStateComponent,
+  );
+
+  const collision = world.getComponent(
+    ship,
+    VehicleCollisionComponent,
+  );
+
+  if (
+    demo.surface?.onFoot ||
+    state?.state !== SpaceshipStateComponent.IN_FLIGHT ||
+    demo.stationDocking?.busy ||
+    travel.jump.pending ||
+    flight?.externalMovement ||
+    flight?.motionLocked ||
+    propulsion?.state !== PROPULSION_STATES.CONVENTIONAL
+  ) {
+    throw new Error(
+      'Board and undock the ship, and finish any drive manoeuvre first.',
+    );
+  }
+
+  if (!record || !transform || !flight || !collision || !target) {
+    throw new Error('Teleport destination unavailable.');
+  }
+
+  const station =
+    target.kind === 'station'
+      ? demo.starterStation
+      : null;
+
+  if (
+    station &&
+    (
+      target.id !== station.id ||
+      station.systemId !== travel.navigation.currentSystemId
+    )
+  ) {
+    throw new Error('Station is not in this system.');
+  }
+
+  if (target.kind !== 'body' && !station) {
+    throw new Error('Unknown destination.');
+  }
+
+  const bodyId = station ? station.bodyId : target.id;
+
+  const generatedBody = record.solarSystem.planets
+    .concat(record.solarSystem.moons)
+    .find((body) => body.id === bodyId);
+
+  if (!generatedBody) {
+    throw new Error('Body is not in this system.');
+  }
+
+  const time = record.elapsed;
+
+  const body = record.presentation.destination(
+    bodyId,
+    time,
+  );
+
+  const previous = record.presentation.destination(
+    bodyId,
+    time - 1 / 60,
+  );
+
+  if (
+    !body ||
+    !previous ||
+    !Number.isFinite(body.radiusMetres)
+  ) {
+    throw new Error('Body position unavailable.');
+  }
+
+  // Match the body's orbital velocity at the destination.
+  const velocity = body.position
+    .relativeTo(previous.position)
+    .multiplyScalar(60);
+
+  let position;
+  let direction;
+
+  if (station) {
+    const offset = station.getOffsetAt(time);
+
+    const oldOffset = station.getOffsetAt(
+      time - 1 / 60,
+    );
+
+    if (!offset || !oldOffset) {
+      throw new Error('Station position unavailable.');
+    }
+
+    velocity.add(
+      offset
+        .clone()
+        .sub(oldOffset)
+        .multiplyScalar(60),
+    );
+
+    const radius = collision.halfExtents.length() + 10;
+
+    // Look for a clear point above the docking gate.
+    for (const height of [500, 1000, 2000, 4000]) {
+      const local = station.dockingOffset
+        .clone()
+        .add(
+          new THREE.Vector3(
+            0,
+            station.dockingGateHeight + height,
+            0,
+          ),
+        );
+
+      const blocked = station.solidParts.some((part) => {
+        const relative = local.clone().sub(part.position);
+
+        return (
+          Math.abs(relative.x) <= part.halfExtents.x + radius &&
+          Math.abs(relative.y) <= part.halfExtents.y + radius &&
+          Math.abs(relative.z) <= part.halfExtents.z + radius
+        );
+      });
+
+      if (!blocked) {
+        position = body.position
+          .clone()
+          .addMeters(offset.clone().add(local));
+
+        direction = new THREE.Vector3(0, -1, 0);
+        break;
+      }
+    }
+  } else {
+    const relief = supportsSolidTerrain(generatedBody)
+      ? terrainReliefBound(
+        createPlanetTerrainDescriptor(generatedBody, {
+          isMoon: Boolean(generatedBody.parentPlanetId),
+
+          version:
+            travel.universe?.generatorVersions?.planetaryTerrain,
+        }),
+      )
+      : 0;
+
+    const distance = Math.max(
+      body.radiusMetres * 1.5,
+      body.radiusMetres + relief + 200_000,
+    );
+
+    const safety = record.presentation.safetyBodies(
+      time,
+      time,
+    );
+
+    const directions = [
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(0, -1, 0),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, -1),
+    ];
+
+    for (const candidateDirection of directions) {
+      const candidate = body.position
+        .clone()
+        .addMeters(
+          candidateDirection.clone().multiplyScalar(distance),
+        );
+
+      const clear = safety.every(
+        (other) =>
+          other.id === bodyId ||
+          candidate.distanceTo(other.position) >
+          other.radiusMetres + 100_000,
+      );
+
+      if (clear) {
+        position = candidate;
+        direction = candidateDirection.clone().negate();
+        break;
+      }
+    }
+  }
+
+  if (!position || !direction) {
+    throw new Error('No safe arrival position found.');
+  }
+
+  const rotation = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 0, -1),
+    direction,
+  );
+
+  demo.releasePlanetFrame();
+
+  demo.dynamics.gravityVelocity.set(0, 0, 0);
+  demo.dynamics.frameDrift.copy(velocity);
+
+  travel.flight.throttle = 0;
+  flight.speed = 0;
+  flight.steering.set(0, 0, 0);
+
+  Object.assign(flight.controls, {
+    pitch: 0,
+    yaw: 0,
+    roll: 0,
+    thrust: 0,
+    brake: 0,
+    boost: false,
+  });
+
+  demo.frameBodyId = null;
+  demo.frameBodyPosition = null;
+  demo.frameBodyElapsed = null;
+
+  if (
+    demo.terrain.bodyById?.has(bodyId) &&
+    demo.terrain.selectedBody?.id !== bodyId
+  ) {
+    demo.terrain.selectBody(bodyId);
+    demo.activeBodyId = bodyId;
+  }
+
+  travel.applyArrival(ship, {
+    position: position.toVector3(),
+    astronomicalPosition: position,
+    rotation,
+  });
+
+  travel.floatingOrigin.rebaseObserver(
+    world.getComponent(ship, TransformComponent).position,
+  );
+
+  demo.physics.setPose(
+    ship,
+    transform.position,
+    transform.rotation,
+  );
+
+  return `Teleported near ${target.label}.`;
+}
+
+/**
+ * Explicit debug commands. This does not evaluate JavaScript.
+ */
+export function debugCommand(demo, line) {
+  const parts = line
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const command = (parts.shift() ?? '').toLowerCase();
+
+  const count = (expected) => {
+    if (parts.length !== expected) {
+      throw new Error(
+        'Wrong number of arguments. Type help.',
+      );
+    }
+  };
+
+  if (command === 'help') {
+    count(0);
+
+    return (
+      'Commands: help; list; goto <number>; ' +
+      'time <1|2|5|10>; credits <amount>; ' +
+      'give <good_id> <quantity>.'
+    );
+  }
+
+  if (command === 'list') {
+    count(0);
+
+    return (
+      debugDestinations(demo)
+        .map(
+          (item, index) =>
+            `${index + 1}. ${item.label} (${item.kind})`,
+        )
+        .join('\n') ||
+      'No destinations in this system.'
+    );
+  }
+
+  if (command === 'goto') {
+    count(1);
+
+    if (!/^\d+$/.test(parts[0])) {
+      throw new Error(
+        'Use goto followed by a list number.',
+      );
+    }
+
+    const number = Number(parts[0]);
+
+    return debugTeleport(
+      demo,
+      debugDestinations(demo)[number - 1],
+    );
+  }
+
+  if (command === 'time') {
+    count(1);
+
+    if (!['1', '2', '5', '10'].includes(parts[0])) {
+      throw new Error(
+        'Time speed must be 1, 2, 5 or 10.',
+      );
+    }
+
+    const speed = Number(parts[0]);
+    demo.engine.debugTimeScale = speed;
+
+    return (
+      `Simulation speed: ${speed}x. ` +
+      'Closing the debug menu resets it to 1x.'
+    );
+  }
+
+  if (command === 'credits') {
+    count(1);
+
+    if (
+      !/^\d+$/.test(parts[0]) ||
+      !Number.isSafeInteger(Number(parts[0]))
+    ) {
+      throw new Error(
+        'Use a non-negative whole number.',
+      );
+    }
+
+    demo.stationMarket.playerCredits = Number(parts[0]);
+
+    return `Credits set to ${parts[0]}.`;
+  }
+
+  if (command === 'give') {
+    count(2);
+
+    const [id, raw] = parts;
+    const amount = Number(raw);
+
+    if (
+      !isKnownGood(id) ||
+      !/^\d+$/.test(raw) ||
+      !Number.isSafeInteger(amount) ||
+      amount < 1
+    ) {
+      throw new Error(
+        'Use give <known_good_id> <positive_quantity>.',
+      );
+    }
+
+    if (demo.shipCargo.availableSpace(id) < amount) {
+      throw new Error('Not enough ship cargo space.');
+    }
+
+    demo.shipCargo.add(id, amount);
+
+    return `Added ${amount} ${id} to ship cargo.`;
+  }
+
+  if (!command) return '';
+
+  throw new Error('Unknown command. Type help.');
+}

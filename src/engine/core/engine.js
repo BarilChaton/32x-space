@@ -57,11 +57,11 @@ export class Engine {
     this.serialization = createDefaultSerializationRegistry();
     this.saveManager = globalThis.window?.saveSlots
       ? new SaveManager({
-          storage: globalThis.window.saveSlots,
-          serializationRegistry: this.serialization,
-          world: this.world,
-          coordinates: this.coordinates,
-        })
+        storage: globalThis.window.saveSlots,
+        serializationRegistry: this.serialization,
+        world: this.world,
+        coordinates: this.coordinates,
+      })
       : null;
     this.resourceManager = new ResourceManager();
     this.environments = new EnvironmentManager({
@@ -96,6 +96,7 @@ export class Engine {
 
     this.isRunning = false;
     this.simulationPaused = false;
+    this.debugTimeScale = 1;
     this.isDisposed = false;
     this.accumulator = 0;
     this.previousTimestamp = null;
@@ -122,7 +123,7 @@ export class Engine {
     }
 
     this.world.initialize();
-    this.update = update ?? this.update ?? (() => {});
+    this.update = update ?? this.update ?? (() => { });
     this.isRunning = true;
     this.frameRequest = requestAnimationFrame(this.frame);
   }
@@ -185,11 +186,11 @@ export class Engine {
       this.previousTimestamp === null
         ? 0
         : Math.min(
-            (timestamp - this.previousTimestamp) / 1000,
-            this.config.maximumFrameDelta,
-          );
+          (timestamp - this.previousTimestamp) / 1000,
+          this.config.maximumFrameDelta,
+        );
     this.previousTimestamp = timestamp;
-    this.accumulator += elapsed;
+    this.accumulator += elapsed * this.debugTimeScale;
 
     while (
       !this.simulationPaused &&

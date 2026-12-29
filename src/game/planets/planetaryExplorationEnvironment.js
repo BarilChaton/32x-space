@@ -44,6 +44,7 @@ import {
   PROPULSION_STATES,
   PropulsionStateComponent,
 } from '../travel/propulsionState.js';
+import { DebugMenu } from '../debug/debugMenu.js';
 import { TrafficSimulation } from '../simulation/trafficSimulation.js';
 import { TrafficVisuals } from '../simulation/trafficVisuals.js';
 import { ProductionFacility } from '../economy/productionFacility.js';
@@ -414,6 +415,7 @@ export class PlanetaryExplorationEnvironment {
       },
     });
     this.surface = new PlanetaryShipSurface(this);
+    this.debugMenu = new DebugMenu(this);
     this.previousObserver = this.travel.floatingOrigin.getObserverPosition;
     this.travel.floatingOrigin.getObserverPosition = () =>
       this.engine.world.getComponent(
@@ -1910,6 +1912,7 @@ export class PlanetaryExplorationEnvironment {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.debugMenu?.dispose();
     if (this.surface) {
       this.travel.floatingOrigin.getObserverPosition = this.previousObserver;
       this.surface.dispose();

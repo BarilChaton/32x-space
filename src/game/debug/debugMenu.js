@@ -1,0 +1,368 @@
+import {
+  debugCommand,
+  debugDestinations,
+  debugTeleport,
+} from './debugControls.js';
+
+const CONTEXT = 'debug.overlay';
+
+export class DebugMenu {
+  constructor(demo) {
+    this.demo = demo;
+    this.input = demo.engine.input;
+
+    this.open = false;
+    this.disposed = false;
+    this.savedContext = null;
+
+    this.input.registerContext(CONTEXT, {});
+
+    this.root = document.createElement('section');
+
+    this.root.setAttribute(
+      'aria-label',
+      'Debug menu',
+    );
+
+    this.root.hidden = true;
+
+    this.root.innerHTML = `
+      <style>
+        .debug-overlay {
+          position: fixed;
+          inset: 0;
+          z-index: 1000;
+          box-sizing: border-box;
+          overflow: auto;
+          padding: 24px;
+          background: rgba(3, 12, 21, 0.94);
+          color: #d7f4f4;
+          font: 14px monospace;
+        }
+
+        .debug-overlay button,
+        .debug-overlay select,
+        .debug-overlay input {
+          background: #102b35;
+          color: #d7f4f4;
+          border: 1px solid #527a85;
+          font: inherit;
+          padding: 10px;
+        }
+
+        .debug-overlay button:hover,
+        .debug-overlay button:focus-visible {
+          outline: 2px solid #8ef4de;
+          background: #245c64;
+        }
+
+        .debug-overlay label {
+          display: block;
+          margin: 16px 0 6px;
+        }
+
+        .debug-overlay .debug-row {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          align-items: center;
+        }
+
+        .debug-overlay .debug-log {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          max-height: 220px;
+          overflow: auto;
+          border: 1px solid #527a85;
+          padding: 12px;
+        }
+
+        .debug-overlay .debug-diagnostics
+        #planetary-terrain-panel {
+          position: static;
+          width: auto;
+          max-width: none;
+          max-height: none;
+          margin: 12px 0;
+        }
+
+        .debug-overlay .debug-diagnostics #fps-counter {
+          position: static;
+          display: block;
+        }
+      </style>
+
+      <h1>DEBUG MENU</h1>
+
+      <p>
+        Press the key below Esc to close.
+        Fast-forward resets to 1x when closed.
+      </p>
+
+      <label for="debug-destination">
+        CURRENT SYSTEM DESTINATIONS
+      </label>
+
+      <div class="debug-row">
+        <select id="debug-destination"></select>
+
+        <button type="button" data-action="teleport">
+          TELEPORT NEAR
+        </button>
+      </div>
+
+      <label for="debug-speed">
+        SIMULATION SPEED
+      </label>
+
+      <div class="debug-row">
+        <select id="debug-speed">
+          <option value="1">1x NORMAL</option>
+          <option value="2">2x</option>
+          <option value="5">5x</option>
+          <option value="10">10x</option>
+        </select>
+      </div>
+
+      <label for="debug-command">
+        COMMAND CONSOLE
+      </label>
+
+      <form class="debug-row">
+        <input
+          id="debug-command"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="help"
+        />
+
+        <button type="submit">RUN</button>
+      </form>
+
+      <pre class="debug-log" aria-live="polite">Type help to see commands.</pre>
+
+      <h2>DIAGNOSTICS</h2>
+
+      <div class="debug-diagnostics"></div>
+    `;
+
+    this.root.className = 'debug-overlay';
+
+    document.body.append(this.root);
+
+    this.destination = this.root.querySelector(
+      '#debug-destination',
+    );
+
+    this.speed = this.root.querySelector(
+      '#debug-speed',
+    );
+
+    this.command = this.root.querySelector(
+      '#debug-command',
+    );
+
+    this.log = this.root.querySelector(
+      '.debug-log',
+    );
+
+    this.diagnostics = this.root.querySelector(
+      '.debug-diagnostics',
+    );
+
+    // Move existing diagnostic controls into this menu.
+    // Markers let dispose() return them to their original places.
+    this.relocated = [];
+
+    const diagnosticElements = [
+      document.querySelector('#fps-counter'),
+
+      demo.travel.hud.root.querySelector(
+        '.navigation-hud__diagnostics',
+      ),
+
+      document.querySelector(
+        '#planetary-terrain-panel',
+      ),
+    ];
+
+    for (const element of diagnosticElements) {
+      if (!element?.parentNode) continue;
+
+      const marker = document.createComment(
+        'debug diagnostics original position',
+      );
+
+      element.parentNode.insertBefore(
+        marker,
+        element,
+      );
+
+      this.relocated.push({
+        element,
+        marker,
+      });
+
+      this.diagnostics.append(element);
+    }
+
+    this.onKeyDown = (event) => {
+      if (
+        event.code !== 'Backquote' ||
+        event.isComposing
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+
+      if (event.repeat) return;
+
+      this.setOpen(!this.open);
+    };
+
+    window.addEventListener(
+      'keydown',
+      this.onKeyDown,
+      true,
+    );
+
+    this.root
+      .querySelector('[data-action="teleport"]')
+      .addEventListener('click', () => {
+        try {
+          const targets = debugDestinations(this.demo);
+
+          const target =
+            targets[Number(this.destination.value)];
+
+          this.write(
+            debugTeleport(this.demo, target),
+          );
+        } catch (error) {
+          this.write(`ERROR: ${error.message}`);
+        }
+      });
+
+    this.speed.addEventListener('change', () => {
+      this.run(`time ${this.speed.value}`);
+    });
+
+    this.root
+      .querySelector('form')
+      .addEventListener('submit', (event) => {
+        event.preventDefault();
+
+        const text = this.command.value;
+
+        this.command.value = '';
+
+        this.run(text);
+      });
+  }
+
+  write(message) {
+    if (!message) return;
+
+    this.log.textContent += `\n${message}`;
+    this.log.scrollTop = this.log.scrollHeight;
+  }
+
+  run(line) {
+    try {
+      this.write(`> ${line}`);
+
+      this.write(
+        debugCommand(this.demo, line),
+      );
+
+      this.speed.value = String(
+        this.demo.engine.debugTimeScale ?? 1,
+      );
+    } catch (error) {
+      this.write(`ERROR: ${error.message}`);
+    }
+  }
+
+  setOpen(open) {
+    if (this.disposed || this.open === open) return;
+
+    this.open = open;
+
+    if (open) {
+      this.savedContext = this.input.activeContext;
+
+      this.input.activateContext(CONTEXT);
+
+      if (
+        document.pointerLockElement === this.input.canvas
+      ) {
+        document.exitPointerLock?.();
+      }
+
+      this.destination.replaceChildren();
+
+      debugDestinations(this.demo).forEach(
+        (item, index) => {
+          const option = document.createElement('option');
+
+          option.value = String(index);
+          option.textContent =
+            `${item.label} (${item.kind})`;
+
+          this.destination.append(option);
+        },
+      );
+
+      this.root.hidden = false;
+      this.command.focus();
+    } else {
+      this.root.hidden = true;
+
+      this.demo.engine.debugTimeScale = 1;
+      this.speed.value = '1';
+
+      this.command.blur();
+      this.input.handleBlur();
+
+      if (
+        this.savedContext &&
+        this.input.contexts.has(this.savedContext)
+      ) {
+        this.input.activateContext(this.savedContext);
+      } else {
+        this.input.deactivateContext();
+      }
+
+      this.savedContext = null;
+    }
+  }
+
+  dispose() {
+    if (this.open) {
+      this.setOpen(false);
+    }
+
+    this.disposed = true;
+
+    window.removeEventListener(
+      'keydown',
+      this.onKeyDown,
+      true,
+    );
+
+    this.input.unregisterContext(CONTEXT);
+
+    for (const { element, marker } of this.relocated) {
+      marker.parentNode?.insertBefore(
+        element,
+        marker,
+      );
+
+      marker.remove();
+    }
+
+    this.root.remove();
+  }
+}
