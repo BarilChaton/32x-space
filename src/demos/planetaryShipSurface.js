@@ -25,6 +25,7 @@ import {
 } from '../game/planets/planetaryReferenceFrame.js';
 import { isSurfaceReplacementSafe } from './planetarySurfaceSession.js';
 import { SuitToolHud } from './suitToolHud.js';
+import { PlanetCompassHud } from './planetCompassHud.js';
 import { SuitMultiTool } from './suitMultiTool.js';
 import { getGood } from '../game/resources/goodsCatalogue.js';
 import { MARKET_GOODS } from '../game/economy/stationMarketPrices.js';
@@ -162,6 +163,7 @@ export class PlanetaryShipSurface {
     this.hud.setAttribute('aria-live', 'polite');
     document.querySelector('.navigation-hud__rail').prepend(this.hud);
     this.hud.hidden = true;
+    this.planetCompass = new PlanetCompassHud();
 
     this.suitToolHud = new SuitToolHud();
     this.stationStorageHud = new StationStorageHud();
@@ -221,6 +223,7 @@ export class PlanetaryShipSurface {
       update: (delta) => {
         this.updateRockInspection(this.miningRockId ? 0.25 : delta);
         this.updateHud();
+        this.updatePlanetCompass();
 
         const stationInventory = this.stationStorageOpen
           ? this.demo.stationStorage.forStation(this.demo.starterStation.id)
@@ -1119,6 +1122,47 @@ export class PlanetaryShipSurface {
     this.rockHit = null;
   }
 
+  updatePlanetCompass() {
+    const visible = Boolean(
+      this.onFoot &&
+      !this.stationOnFoot &&
+      !this.inventoryVisible &&
+      !this.stationStorageOpen &&
+      !this.demo.travel.mapOpen &&
+      !this.demo.debugMenu?.open
+    );
+
+    const player = this.world.getComponent(
+      this.player,
+      TransformComponent,
+    );
+
+    const ship = this.world.getComponent(
+      this.ship,
+      TransformComponent,
+    );
+
+    this.planetCompass.update({
+      visible,
+      camera: this.demo.engine.camera,
+      playerPosition: player?.position,
+
+      body: visible
+        ? this.demo.getDynamicsBody()
+        : null,
+
+      markers: ship
+        ? [
+          {
+            id: 'ship',
+            label: 'SHIP',
+            position: ship.position,
+          },
+        ]
+        : [],
+    });
+  }
+
   updateHud() {
     if (this.onFoot) {
       const ship = this.world.getComponent(this.ship, TransformComponent);
@@ -1135,7 +1179,11 @@ export class PlanetaryShipSurface {
             : local.x > 2
               ? 'RIGHT'
               : 'AHEAD';
-      this.hud.textContent = `SHIP ${Math.round(relative.length())} M / ${bearing}${this.prompt ? '  [E / WEST] ENTER SHIP' : ''}`;
+      this.hud.textContent = this.stationOnFoot
+        ? `SHIP ${Math.round(relative.length())} M / ${bearing}${this.prompt ? '  [E / WEST] ENTER SHIP' : ''}`
+        : this.prompt
+          ? '[E / WEST] ENTER SHIP'
+          : '';
       if (this.rockInspection) {
         this.hud.textContent +=
           ` / ROCK: ${getGood(this.rockInspection.resource).name.toUpperCase()}` +
@@ -1160,7 +1208,9 @@ export class PlanetaryShipSurface {
         this.hud.textContent += ' / [E / WEST] STATION STORAGE';
       }
 
-      this.hud.textContent += ' / [I / Y] INVENTORY';
+      if (this.stationOnFoot) {
+        this.hud.textContent += ' / [I / Y] INVENTORY';
+      }
       if (this.inventoryVisible) {
         const stats = this.demo.playerMultiTool.stats;
 
@@ -1187,6 +1237,10 @@ export class PlanetaryShipSurface {
             : '[E / WEST] EXIT SHIP'
           : '';
     }
+    this.hud.textContent = this.hud.textContent.replace(
+      /^\s*\/\s*/,
+      '',
+    );
     this.hud.hidden = !this.hud.textContent;
   }
 
@@ -1204,6 +1258,7 @@ export class PlanetaryShipSurface {
     this.stationStorageHud.dispose();
     this.suitMultiTool.dispose();
     this.hud.remove();
+    this.planetCompass.dispose();
     this.flight.characterCamera.walkingMotion = this.previousWalkingMotion;
   }
 }
