@@ -145,6 +145,37 @@ Older saves start with a fresh trader. Set `traderIntervalSeconds` in the
 exploration options to configure the interval for a new trader; saves retain
 their configured interval.
 
+One additional background route carries one refined metal from a source market
+to a destination market in the same settled system, then returns empty. The
+deterministic selection prefers two non-starter stations, falling back to a
+pair including the starter only if necessary. Universes without a settled
+two-station system have no route; no stations are added.
+
+The route trader starts with 250 credits and four cargo slots (25 units per
+stack). Both markets use their normal initial stock and credits. Each purchase
+and sale uses the existing atomic market transaction and stock-dependent prices:
+goods and credits move between the station and trader, never the player.
+Blocked purchases wait at the source; blocked sales retain their cargo at the
+destination. There is no guaranteed profit, subsidy, replenishment or alternate
+route, so exhausted funds or markets can stall trading indefinitely.
+
+New routes use `routeTradeIntervalSeconds` (default 120) for dockside attempts
+and `routeTravelSeconds` (default 180) for each travel leg in exploration options.
+Arrival attempts the sale immediately; a successful sale starts the empty return
+leg. Credits, cargo, route IDs, phase, timers and configured durations are saved.
+Simulation continues across unloaded environments and other systems, but not
+during rendering alone, pauses or offline time. Older saves initialize a fresh
+route without changing the existing starter trader, facilities or saved markets.
+
+While you are in the route's system, the trader appears as one flat-shaded
+hauler whose design is fixed by the universe seed and route. Its pose is derived
+from the saved phase and travel timer and from the moving station visuals, so
+nothing extra is saved. Dockside phases hold 500 m above the current station.
+Travel is eased near each end; stations around the same body are joined by an
+arc above it. The visual only reads the trader: there is no physical docking,
+collision, combat, marker or new control. Paths between different bodies do not
+avoid obstacles, and the mid-leg ship is usually too fast and distant to see.
+
 In the exploration panel, select an **EXPLORATION SAVE SLOT** and use **SAVE
 FLIGHT/SHIP** or **LOAD FLIGHT/SHIP**. Saves require the Electron application.
 Saving is available during conventional space or planetary flight, and while

@@ -60,6 +60,14 @@ station's facility jobs separately; it is optional in older saves, which restore
 generated facilities idle. Jobs reconnect to their own restored storage and
 advance only during fixed simulation steps, not while the application is closed.
 
+The optional `gameState.stationTradeRoute` version 1 snapshot stores the single
+background trader's stable system/source/destination station IDs, credits,
+inventory, phase, elapsed phase time and trade/travel durations. It is restored
+alongside `stationMarket` before replacing live station state. Invalid routes,
+cargo/phase combinations or timers reject the restore. Missing route snapshots
+start a fresh route; configurations without a settled two-station system write
+`null`. There is no wall-clock timestamp or offline catch-up.
+
 `world.entities` contains only entities with a `PersistentEntityComponent`.
 Every entity and relationship uses its stable string ID, never the transient
 numeric `World` entity number. Each registered component is encoded as a

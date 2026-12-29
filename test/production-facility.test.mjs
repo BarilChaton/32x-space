@@ -254,7 +254,7 @@ test('a station refinery with missing inputs leaves station storage unchanged', 
   assert.equal(facility.isRunning, false);
 });
 
-function explorationFixture() {
+function explorationFixture(options = {}) {
   const world = new World();
   const ship = world.createEntity('ship');
   const player = world.createEntity('player');
@@ -274,9 +274,8 @@ function explorationFixture() {
     ship,
     new SpaceshipStateComponent({ state: SpaceshipStateComponent.LANDED }),
   );
-  const demo = new PlanetaryExplorationEnvironment({ world }, {});
+  const demo = new PlanetaryExplorationEnvironment({ world }, {}, options);
   demo.starterStation = { id: 'starter-station:test' };
-  demo.initializeStarterStationProduction();
   demo.travel = {
     jump: { pending: false },
     flight: {
@@ -286,7 +285,15 @@ function explorationFixture() {
       shipDesign: {},
     },
     navigation: { currentSystemId: 'system' },
-    universe: { manifest: {} },
+    universe: {
+      manifest: {},
+      settledSystemIds: ['system'],
+      stations: [
+        { id: demo.starterStation.id, systemId: 'system' },
+        { id: 'route-source', systemId: 'system' },
+        { id: 'route-destination', systemId: 'system' },
+      ],
+    },
     saveGameState: (state) => ({
       ...state,
       travel: { solarTimeSeconds: 0 },
@@ -294,6 +301,7 @@ function explorationFixture() {
     }),
     restoreGameState: async () => true,
   };
+  demo.initializeStarterStationProduction();
   demo.traffic = { serialize: () => ({}), restore() {} };
   demo.playerMultiTool = { stats: {} };
   demo.shipFrame = { parent: null };
@@ -564,6 +572,118 @@ test('starter market trader runs while away and restores with no offline or rend
   }
 });
 
+test('route survives environment unloading and save/load during travel without render or offline progress', async () => {
+  const options = { routeTravelSeconds: 20, routeTradeIntervalSeconds: 10 };
+  const source = explorationFixture(options);
+  const destination = explorationFixture();
+  const world = source.engine.world;
+  const resources = new ResourceManager();
+  const environments = new EnvironmentManager({
+    world,
+    resourceManager: resources,
+  });
+  const transitions = new TransitionManager(environments);
+  const entities = [source.travel.flight.entity, source.travel.flight.player];
+  environments.register('home', {
+    prepare(scope) {
+      for (const entity of entities) {
+        scope.ownEntity(entity, { persistent: true });
+      }
+    },
+  });
+  environments.register('away');
+  try {
+    await environments.prepare('home');
+    await environments.activate('home');
+    world.fixedUpdate(10);
+    assert.equal(source.stationTradeRoute.phase, 'outbound');
+    await transitions.transition({
+      source: 'home',
+      destination: 'away',
+      entities,
+    });
+    environments.unload('home');
+    source.travel.navigation.currentSystemId = 'away';
+    world.fixedUpdate(7);
+    const state = JSON.parse(JSON.stringify(source.captureSaveState().gameState));
+    assert.equal(state.stationTradeRoute.elapsedSeconds, 7);
+    await restoreStationThroughExploration(destination, state);
+    assert.deepEqual(
+      destination.stationTradeRoute.serialize(),
+      state.stationTradeRoute,
+    );
+    assert.deepEqual(destination.stationMarket.serialize(), state.stationMarket);
+    destination.engine.world.update(10000);
+    assert.deepEqual(
+      destination.stationTradeRoute.serialize(),
+      state.stationTradeRoute,
+    );
+    world.fixedUpdate(13);
+    destination.engine.world.fixedUpdate(13);
+    assert.equal(source.stationTradeRoute.phase, 'returning');
+    assert.equal(
+      count(source.stationMarket.forStation('route-source').inventory, 'refined_metal'),
+      49,
+    );
+    assert.equal(
+      count(source.stationMarket.forStation('route-destination').inventory, 'refined_metal'),
+      51,
+    );
+    assert.deepEqual(
+      destination.stationTradeRoute.serialize(),
+      source.stationTradeRoute.serialize(),
+    );
+    assert.deepEqual(
+      destination.stationMarket.serialize(),
+      source.stationMarket.serialize(),
+    );
+    assert.equal(
+      source.stationMarket.quote(source.starterStation.id, 'refined_metal').stock,
+      50,
+    );
+
+    const market = destination.stationMarket;
+    const trader = destination.stationTradeRoute;
+    state.stationTradeRoute.credits = -1;
+    assert.throws(() => destination.restoreStationState(state), TypeError);
+    assert.strictEqual(destination.stationMarket, market);
+    assert.strictEqual(destination.stationTradeRoute, trader);
+    state.stationTradeRoute = trader.serialize();
+    const savedMarket = state.stationMarket;
+    state.stationMarket = {
+      ...savedMarket,
+      stations: savedMarket.stations.filter(
+        (entry) => entry.stationId !== 'route-source',
+      ),
+    };
+    assert.throws(() => destination.restoreStationState(state), TypeError);
+    assert.strictEqual(destination.stationMarket, market);
+    assert.strictEqual(destination.stationTradeRoute, trader);
+    delete state.stationMarket;
+    assert.throws(() => destination.restoreStationState(state), TypeError);
+
+    state.stationMarket = savedMarket;
+    delete state.stationTradeRoute;
+    destination.restoreStationState(state);
+    assert.equal(destination.stationTradeRoute.phase, 'buying');
+    assert.equal(destination.stationTradeRoute.elapsedSeconds, 0);
+    assert.equal(destination.stationTradeRoute.account.credits, 250);
+    assert.equal(
+      count(destination.stationTradeRoute.account.inventory, 'refined_metal'),
+      0,
+    );
+    assert.deepEqual(destination.stationMarket.serialize(), savedMarket);
+    delete state.stationMarket;
+    destination.restoreStationState(state);
+    assert.equal(destination.marketTrader.elapsedSeconds, 0);
+  } finally {
+    environments.dispose();
+    resources.dispose();
+    world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
 test('older station saves start consumption timers at zero', async () => {
   const source = explorationFixture();
   const destination = explorationFixture();
@@ -596,6 +716,7 @@ test('older saves without market data start a fresh market and timers', () => {
     demo.engine.world.fixedUpdate(100);
     const state = demo.captureSaveState().gameState;
     delete state.stationMarket;
+    delete state.stationTradeRoute;
     demo.restoreStationState(state);
     assert.equal(demo.stationMarket.quote(demo.starterStation.id, 'electronics').stock, 10);
     assert.deepEqual(demo.marketConsumption.serialize().elapsedSeconds, {

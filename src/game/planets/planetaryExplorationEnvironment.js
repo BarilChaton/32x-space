@@ -47,6 +47,7 @@ import {
 import { DebugMenu } from '../debug/debugMenu.js';
 import { TrafficSimulation } from '../simulation/trafficSimulation.js';
 import { TrafficVisuals } from '../simulation/trafficVisuals.js';
+import { StationTradeRouteVisual } from '../simulation/stationTradeRouteVisual.js';
 import { ProductionFacility } from '../economy/productionFacility.js';
 import { SuitInventory } from '../resources/suitInventory.js';
 import { FACILITY_TYPES } from '../resources/productionRecipes.js';
@@ -62,6 +63,10 @@ import { StationMarket } from '../economy/stationMarket.js';
 import { MarketProduction } from '../economy/marketProduction.js';
 import { MarketConsumption } from '../economy/marketConsumption.js';
 import { MarketTrader } from '../economy/marketTrader.js';
+import {
+  selectStationTradeRoute,
+  StationTradeRoute,
+} from '../economy/stationTradeRoute.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -252,6 +257,7 @@ export class PlanetaryExplorationEnvironment {
       this.travel.currentPresentation?.solarSystem,
     );
     this.initializeStarterStationProduction();
+    this.stationTradeRouteVisual = new StationTradeRouteVisual(this);
     if (!this.options.startAtSystemArrival) this.placeShipNearBody();
     this.engine.world.addComponent(
       flight.entity,
@@ -411,6 +417,7 @@ export class PlanetaryExplorationEnvironment {
               frameAlpha,
             ),
         );
+        this.stationTradeRouteVisual.update(alpha);
       },
     });
     this.surface = new PlanetaryShipSurface(this);
@@ -445,6 +452,7 @@ export class PlanetaryExplorationEnvironment {
       this.starterStation.id,
       { intervalSeconds: this.options.traderIntervalSeconds },
     );
+    this.stationTradeRoute = this.createStationTradeRoute(this.stationMarket);
     this.productionFacility = new ProductionFacility({
       id: `${this.starterStation.id}:refinery`,
       type: FACILITY_TYPES.REFINERY,
@@ -469,8 +477,36 @@ export class PlanetaryExplorationEnvironment {
         this.marketProduction.fixedUpdate(delta);
         this.marketConsumption.fixedUpdate(delta);
         this.marketTrader.fixedUpdate(delta);
+        this.stationTradeRoute?.fixedUpdate(delta);
       },
     });
+  }
+
+  /** Creates the single background route against the current universe's stable IDs. */
+  createStationTradeRoute(market, saved = null) {
+    const route = selectStationTradeRoute(
+      this.travel?.universe,
+      this.starterStation.id,
+    );
+    if (!route) {
+      if (saved != null)
+        throw new TypeError('Saved station trade route is unavailable');
+      return null;
+    }
+    if (
+      saved != null &&
+      [route.sourceStationId, route.destinationStationId].some(
+        (id) => !market.stations.has(id),
+      )
+    ) {
+      throw new TypeError('Saved station trade route markets are unavailable');
+    }
+    const trader = new StationTradeRoute(market, route, {
+      travelSeconds: this.options.routeTravelSeconds,
+      intervalSeconds: this.options.routeTradeIntervalSeconds,
+    });
+    trader.restore(saved);
+    return trader;
   }
 
   /** Returns the facilities belonging to the selected stable station ID. */
@@ -1019,6 +1055,7 @@ export class PlanetaryExplorationEnvironment {
     gameState.marketProduction = this.marketProduction.serialize();
     gameState.marketConsumption = this.marketConsumption.serialize();
     gameState.marketTrader = this.marketTrader.serialize();
+    gameState.stationTradeRoute = this.stationTradeRoute?.serialize() ?? null;
     gameState.starterStationFacilities = {
       version: 1,
       facilities: this.productionFacilities.map((facility) => ({
@@ -1079,6 +1116,13 @@ export class PlanetaryExplorationEnvironment {
     restoredMarketTrader.restore(
       gameState.stationMarket == null ? null : gameState.marketTrader ?? null,
     );
+    if (gameState.stationTradeRoute != null && gameState.stationMarket == null) {
+      throw new TypeError('Saved station trade route requires station markets');
+    }
+    const restoredStationTradeRoute = this.createStationTradeRoute(
+      restoredMarket,
+      gameState.stationTradeRoute ?? null,
+    );
 
     let jobs;
     const saved = gameState.starterStationFacilities;
@@ -1128,6 +1172,7 @@ export class PlanetaryExplorationEnvironment {
     this.marketProduction = restoredMarketProduction;
     this.marketConsumption = restoredMarketConsumption;
     this.marketTrader = restoredMarketTrader;
+    this.stationTradeRoute = restoredStationTradeRoute;
     const inventory = this.stationStorage.forStation(this.starterStation.id);
     this.productionFacilities.forEach((facility, index) => {
       facility.setInventory(inventory);
@@ -2173,6 +2218,7 @@ export class PlanetaryExplorationEnvironment {
     }
     this.starterStation?.dispose();
     this.trafficVisuals?.dispose();
+    this.stationTradeRouteVisual?.dispose();
     this.travel?.dispose();
   }
 }

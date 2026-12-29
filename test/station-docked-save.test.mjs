@@ -1237,6 +1237,7 @@ for (const referenceFrame of ['system', 'planet']) {
           'marketProduction',
           'marketConsumption',
           'marketTrader',
+          'stationTradeRoute',
           'starterStationFacilities',
         ]) {
           assert.deepEqual(
@@ -1369,6 +1370,7 @@ test('older flight and surface snapshots without docking state still load', asyn
       'marketProduction',
       'marketConsumption',
       'marketTrader',
+      'stationTradeRoute',
     ])
       delete state[field];
     let waited = false;
