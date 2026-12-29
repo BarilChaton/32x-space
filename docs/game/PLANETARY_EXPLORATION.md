@@ -159,22 +159,32 @@ Blocked purchases wait at the source; blocked sales retain their cargo at the
 destination. There is no guaranteed profit, subsidy, replenishment or alternate
 route, so exhausted funds or markets can stall trading indefinitely.
 
-New routes use `routeTradeIntervalSeconds` (default 120) for dockside attempts
-and `routeTravelSeconds` (default 180) for each travel leg in exploration options.
-Arrival attempts the sale immediately; a successful sale starts the empty return
-leg. Credits, cargo, route IDs, phase, timers and configured durations are saved.
+The trader reserves an operational bay through the same reservation system as
+the player, waits above the station if all bays are occupied, then approaches
+and docks. Loading or unloading takes a deterministic 120–300 simulated seconds.
+Blocked transactions retry while docked using `routeTradeIntervalSeconds`
+(default 120); successful transactions are followed by departure before the bay
+is released. `routeTravelSeconds` (default 180) sets each travel leg. Credits,
+cargo, route IDs, docking phase, reservation, timers and durations are saved.
 Simulation continues across unloaded environments and other systems, but not
 during rendering alone, pauses or offline time. Older saves initialize a fresh
 route without changing the existing starter trader, facilities or saved markets.
 
 While you are in the route's system, the trader appears as one flat-shaded
 hauler whose design is fixed by the universe seed and route. Its pose is derived
-from the saved phase and travel timer and from the moving station visuals, so
-nothing extra is saved. Dockside phases hold 500 m above the current station.
-Travel is eased near each end; stations around the same body are joined by an
-arc above it. The visual only reads the trader: there is no physical docking,
-collision, combat, marker or new control. Paths between different bodies do not
-avoid obstacles, and the mid-leg ship is usually too fast and distant to see.
+from the saved phase and timers and from the moving station visuals. Waiting
+ships hold 500 m above the station in its local up direction.
+Travel is eased near each end. The rendered path is replanned around the current
+physical radii of stars, planets and moons, including the docking approaches.
+Set `routeSafetyMarginMetres` in the exploration options to change the default
+20,000-metre celestial clearance; the planner adds a small numerical buffer.
+The visual only reads the trader and has no
+physics collider. It does not avoid ships, stations, rings or other small
+obstacles, predict future body motion, or guarantee a continuous swept path
+between frames. Detour changes can cause a visible jump. If a station or its
+docking path lies inside the margin, or the bounded planner cannot find a route,
+the trader visual is hidden and a warning is logged; trading continues normally.
+The mid-leg ship is usually too fast and distant to see.
 
 In the exploration panel, select an **EXPLORATION SAVE SLOT** and use **SAVE
 FLIGHT/SHIP** or **LOAD FLIGHT/SHIP**. Saves require the Electron application.

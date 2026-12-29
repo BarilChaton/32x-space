@@ -832,6 +832,51 @@ test('starter station still captures and undocks using its existing port', async
   }
 });
 
+test('route service shares generated bays with player docking and survives visual reload and save/load', async () => {
+  const source = await fixture();
+  const target = await fixture();
+  const enableRoute = (f) => {
+    f.demo.travel.universe.stations.push({
+      id: f.demo.starterStation.id, systemId: 'system', bodyId: 'planet',
+    });
+    f.demo.travel.universe.settledSystemIds = ['system'];
+    f.demo.stationTradeRoute = f.demo.createStationTradeRoute(f.demo.stationMarket);
+  };
+  try {
+    enableRoute(source);
+    enableRoute(target);
+    const trader = source.demo.stationTradeRoute;
+    trader.fixedUpdate(30);
+    trader.fixedUpdate(25);
+    const station = source.demo.stationVisuals.visuals[0];
+    const bayId = trader.bayId;
+    assert.strictEqual(station.portReservations, trader.getReservations(station.id));
+    assert.throws(
+      () => source.demo.stationDocking.restoreDocked(new THREE.Vector3(), station, bayId),
+      /unavailable/,
+    );
+    source.demo.stationVisuals.clear();
+    source.demo.stationVisuals.setActiveSystem('system', source.demo.travel.currentPresentation.solarSystem);
+    assert.equal(source.demo.stationVisuals.visuals[0].portReservations.owner(bayId), trader.id);
+    const playerBay = dockGenerated(source, 1).bay.id;
+    const saved = structuredClone(source.demo.captureSaveState().gameState);
+    await target.demo.restorePlanetaryExplorationGameState(saved);
+    const restored = target.demo.stationTradeRoute;
+    assert.deepEqual(restored.serialize(), trader.serialize());
+    assert.equal(target.demo.stationVisuals.visuals[0].portReservations.owner(bayId), restored.id);
+    assert.equal(target.demo.stationDocking.mode, 'docked');
+    assert.equal(target.demo.stationDocking.reservedPortId, playerBay);
+    assert.equal(target.demo.stationVisuals.visuals[0].portReservations.owner(playerBay), String(target.ship));
+    trader.fixedUpdate(trader.serviceRemaining);
+    restored.fixedUpdate(restored.serviceRemaining);
+    assert.deepEqual(restored.serialize(), trader.serialize());
+    assert.deepEqual(target.demo.stationMarket.serialize(), source.demo.stationMarket.serialize());
+  } finally {
+    source.close();
+    target.close();
+  }
+});
+
 test('each generated bay has collision clearance and supports docking and release', async () => {
   const f = await fixture();
   try {

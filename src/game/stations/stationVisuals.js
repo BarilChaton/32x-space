@@ -58,7 +58,11 @@ export class StationVisuals {
           `Station ${station.id} references an unknown body: ${station.bodyId}`,
         );
       }
-      this.visuals.push(createStationVisual(station, system, body));
+      const visual = createStationVisual(station, system, body);
+      if (this.demo?.getStationPortReservations) {
+        visual.portReservations = this.demo.getStationPortReservations(station.id);
+      }
+      this.visuals.push(visual);
       this.scene.add(this.visuals.at(-1).group);
     }
 

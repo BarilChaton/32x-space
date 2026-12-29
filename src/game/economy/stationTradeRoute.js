@@ -1,10 +1,14 @@
+import { SeededRandom } from '../../engine/procedural/index.js';
 import { SuitInventory } from '../resources/suitInventory.js';
 
 export const DEFAULT_ROUTE_TRAVEL_SECONDS = 180;
 export const DEFAULT_ROUTE_TRADE_INTERVAL_SECONDS = 120;
+export const ROUTE_DOCKING_SECONDS = 30;
+export const ROUTE_SHIP_SIZE = Object.freeze([24, 12, 24]);
 const STARTING_CREDITS = 250;
 const GOOD_ID = 'refined_metal';
 const PHASES = ['buying', 'outbound', 'selling', 'returning'];
+const DOCKING_PHASES = ['waiting', 'approach', 'docked', 'departure', 'travel'];
 
 /** Selects one settled, same-system pair, preferring to leave the starter alone. */
 export function selectStationTradeRoute(universe, starterStationId) {
@@ -31,6 +35,30 @@ function validDuration(value) {
   return Number.isFinite(value) && value > 0;
 }
 
+function replaceReservation(getReservations, id, stationId, bayId, previous) {
+  const oldStation = previous?.bayId ? previous.stationId : null;
+  const oldBay = previous?.bayId ?? null;
+  if (oldBay) previous.releaseReservation();
+  if (
+    bayId &&
+    !getReservations(stationId).reserve(bayId, id, ROUTE_SHIP_SIZE)
+  ) {
+    if (oldBay) {
+      if (
+        !previous
+          .getReservations(oldStation)
+          .reserve(oldBay, previous.id, ROUTE_SHIP_SIZE)
+      ) {
+        throw new Error(
+          'Could not restore the previous route trader reservation',
+        );
+      }
+      previous.bayId = oldBay;
+    }
+    throw new Error('Saved route trader bay is unavailable');
+  }
+}
+
 /** A finite-account trader carrying one unit per round trip on simulation time. */
 export class StationTradeRoute {
   constructor(
@@ -39,6 +67,7 @@ export class StationTradeRoute {
     {
       travelSeconds = DEFAULT_ROUTE_TRAVEL_SECONDS,
       intervalSeconds = DEFAULT_ROUTE_TRADE_INTERVAL_SECONDS,
+      getReservations,
     } = {},
   ) {
     if (
@@ -48,7 +77,8 @@ export class StationTradeRoute {
       ) ||
       route.sourceStationId === route.destinationStationId ||
       !validDuration(travelSeconds) ||
-      !validDuration(intervalSeconds)
+      !validDuration(intervalSeconds) ||
+      typeof getReservations !== 'function'
     ) {
       throw new TypeError('Invalid station trade route');
     }
@@ -56,6 +86,7 @@ export class StationTradeRoute {
     this.route = { ...route };
     this.initialTravelSeconds = travelSeconds;
     this.initialIntervalSeconds = intervalSeconds;
+    this.getReservations = getReservations;
     this.restore(null);
     this.market.forStation(this.route.sourceStationId);
     this.market.forStation(this.route.destinationStationId);
@@ -67,92 +98,184 @@ export class StationTradeRoute {
     return `route-trader:${systemId}:${sourceStationId}:${destinationStationId}`;
   }
 
-  /** Advances dockside retries and both travel legs, never using wall-clock time. */
+  get stationId() {
+    return this.phase === 'buying'
+      ? this.route.sourceStationId
+      : this.route.destinationStationId;
+  }
+
+  /** Advances travel, bay manoeuvres and service exclusively on simulation time. */
   fixedUpdate(deltaSeconds) {
-    if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) {
-      throw new TypeError('Invalid route trader delta');
-    }
-    let remaining = this.elapsedSeconds + deltaSeconds;
     if (
+      !Number.isFinite(deltaSeconds) ||
+      deltaSeconds < 0 ||
       !Number.isSafeInteger(
         Math.floor(
-          remaining / Math.min(this.travelSeconds, this.intervalSeconds),
+          deltaSeconds /
+            Math.min(
+              this.travelSeconds,
+              this.intervalSeconds,
+              ROUTE_DOCKING_SECONDS,
+            ),
         ),
       )
     ) {
-      throw new TypeError('Route trader delta is too large');
+      throw new TypeError('Invalid route trader delta');
     }
-    while (true) {
+    let remaining = deltaSeconds;
+    while (remaining > 0) {
+      if (this.dockingPhase === 'waiting') {
+        const reservations = this.getReservations(this.stationId);
+        const port = [...reservations.ports.values()].find((candidate) =>
+          reservations.reserve(candidate.id, this.id, ROUTE_SHIP_SIZE),
+        );
+        if (!port) return;
+        this.bayId = port.id;
+        this.dockingPhase = 'approach';
+        this.elapsedSeconds = 0;
+      }
       const duration =
-        this.phase === 'outbound' || this.phase === 'returning'
-          ? this.travelSeconds
-          : this.intervalSeconds;
-      if (remaining < duration - Math.min(1e-9, duration * 1e-9)) break;
-      remaining = Math.max(0, remaining - duration);
-      this.advance();
+        this.dockingPhase === 'travel'
+          ? this.travelSeconds - this.elapsedSeconds
+          : this.dockingPhase === 'docked'
+            ? this.serviceRemaining
+            : ROUTE_DOCKING_SECONDS - this.elapsedSeconds;
+      const step = Math.min(remaining, duration);
+      remaining = Math.max(0, remaining - step);
+      if (this.dockingPhase === 'docked') this.serviceRemaining -= step;
+      else this.elapsedSeconds += step;
+      if (duration - step > 1e-9) break;
+      if (this.dockingPhase === 'approach') {
+        this.dockingPhase = 'docked';
+        this.elapsedSeconds = 0;
+        this.serviceRemaining = new SeededRandom(
+          `${this.id}:service:${this.serviceSequence}`,
+        ).integer(120, 300);
+        this.serviceSequence += 1;
+      } else if (this.dockingPhase === 'docked') {
+        const buying = this.phase === 'buying';
+        this.lastTradeResult = this.market.tradeForAccount(
+          this.stationId,
+          this.account,
+          GOOD_ID,
+          1,
+          buying ? 'buy' : 'sell',
+        );
+        if (this.lastTradeResult.success) {
+          this.dockingPhase = 'departure';
+          this.serviceRemaining = 0;
+        } else {
+          this.serviceRemaining = this.intervalSeconds;
+        }
+      } else if (this.dockingPhase === 'departure') {
+        this.releaseReservation();
+        this.phase = this.phase === 'buying' ? 'outbound' : 'returning';
+        this.dockingPhase = 'travel';
+        this.elapsedSeconds = 0;
+      } else {
+        this.phase = this.phase === 'outbound' ? 'selling' : 'buying';
+        this.dockingPhase = 'waiting';
+        this.elapsedSeconds = 0;
+      }
     }
-    this.elapsedSeconds = remaining;
   }
 
-  advance() {
-    if (this.phase === 'returning') {
-      this.phase = 'buying';
-      return;
+  releaseReservation() {
+    if (this.bayId !== null) {
+      if (!this.getReservations(this.stationId).release(this.bayId, this.id)) {
+        throw new Error('Route trader bay reservation was lost');
+      }
+      this.bayId = null;
     }
-    if (this.phase === 'outbound') this.phase = 'selling';
-    const buying = this.phase === 'buying';
-    this.lastTradeResult = this.market.tradeForAccount(
-      buying ? this.route.sourceStationId : this.route.destinationStationId,
-      this.account,
-      GOOD_ID,
-      1,
-      buying ? 'buy' : 'sell',
+  }
+
+  /** Rebuilds the saved reservation, optionally replacing an existing trader. */
+  activateReservation(previous = null) {
+    replaceReservation(
+      this.getReservations,
+      this.id,
+      this.stationId,
+      this.bayId,
+      previous,
     );
-    if (this.lastTradeResult.success) {
-      this.phase = buying ? 'outbound' : 'returning';
-    }
   }
 
   serialize() {
     return {
-      version: 1,
+      version: 2,
       route: { ...this.route },
       travelSeconds: this.travelSeconds,
       intervalSeconds: this.intervalSeconds,
       phase: this.phase,
+      dockingPhase: this.dockingPhase,
       elapsedSeconds: this.elapsedSeconds,
+      serviceRemaining: this.serviceRemaining,
+      serviceSequence: this.serviceSequence,
+      bayId: this.bayId,
       credits: this.account.credits,
       inventory: this.account.inventory.serialize(),
     };
   }
 
   /** Validates the complete snapshot before replacing any trader state. */
-  restore(data) {
+  restore(data, { reserve = true } = {}) {
     const inventory = new SuitInventory({ slots: 4, stackSize: 25 });
     if (data == null) {
+      if (this.bayId) this.releaseReservation();
       this.travelSeconds = this.initialTravelSeconds;
       this.intervalSeconds = this.initialIntervalSeconds;
       this.phase = 'buying';
+      this.dockingPhase = 'waiting';
       this.elapsedSeconds = 0;
+      this.serviceRemaining = 0;
+      this.serviceSequence = 0;
+      this.bayId = null;
       this.account = { credits: STARTING_CREDITS, inventory };
       this.lastTradeResult = null;
       return;
     }
+    const legacy = data.version === 1;
+    const travelling = data.phase === 'outbound' || data.phase === 'returning';
+    const dockingPhase = legacy
+      ? travelling
+        ? 'travel'
+        : 'waiting'
+      : data.dockingPhase;
+    const elapsedSeconds = legacy && !travelling ? 0 : data.elapsedSeconds;
+    const serviceRemaining = legacy ? 0 : data.serviceRemaining;
+    const serviceSequence = legacy ? 0 : data.serviceSequence;
+    const bayId = legacy ? null : data.bayId;
     const duration =
-      data.phase === 'outbound' || data.phase === 'returning'
-        ? data.travelSeconds
-        : data.intervalSeconds;
+      dockingPhase === 'travel' ? data.travelSeconds : ROUTE_DOCKING_SECONDS;
+    const needsBay = ['approach', 'docked', 'departure'].includes(dockingPhase);
     if (
-      data.version !== 1 ||
+      ![1, 2].includes(data.version) ||
       !Object.keys(this.route).every(
         (key) => data.route?.[key] === this.route[key],
       ) ||
       !validDuration(data.travelSeconds) ||
       !validDuration(data.intervalSeconds) ||
       !PHASES.includes(data.phase) ||
+      !DOCKING_PHASES.includes(dockingPhase) ||
+      travelling !== (dockingPhase === 'travel') ||
       !Number.isFinite(data.elapsedSeconds) ||
       data.elapsedSeconds < 0 ||
-      data.elapsedSeconds >= duration ||
+      (legacy &&
+        data.elapsedSeconds >=
+          (travelling ? data.travelSeconds : data.intervalSeconds)) ||
+      !Number.isFinite(elapsedSeconds) ||
+      elapsedSeconds < 0 ||
+      (['travel', 'approach', 'departure'].includes(dockingPhase)
+        ? elapsedSeconds >= duration
+        : elapsedSeconds !== 0) ||
+      !Number.isFinite(serviceRemaining) ||
+      (dockingPhase === 'docked'
+        ? serviceRemaining <= 0 ||
+          serviceRemaining > Math.max(300, data.intervalSeconds)
+        : serviceRemaining !== 0) ||
+      !Number.isSafeInteger(serviceSequence) ||
+      serviceSequence < 0 ||
+      (needsBay ? typeof bayId !== 'string' || !bayId : bayId !== null) ||
       !Number.isSafeInteger(data.credits) ||
       data.credits < 0 ||
       data.inventory == null
@@ -161,7 +284,10 @@ export class StationTradeRoute {
     }
     inventory.restore(data.inventory);
     const cargo = inventory.slots.filter(Boolean);
-    const carrying = data.phase === 'outbound' || data.phase === 'selling';
+    const carrying =
+      data.phase === 'outbound' ||
+      (data.phase === 'selling' && dockingPhase !== 'departure') ||
+      (data.phase === 'buying' && dockingPhase === 'departure');
     if (
       inventory.depletedRocks.size !== 0 ||
       (carrying
@@ -172,11 +298,32 @@ export class StationTradeRoute {
     ) {
       throw new TypeError('Invalid station trade route cargo');
     }
-    this.travelSeconds = data.travelSeconds;
-    this.intervalSeconds = data.intervalSeconds;
-    this.phase = data.phase;
-    this.elapsedSeconds = data.elapsedSeconds;
-    this.account = { credits: data.credits, inventory };
-    this.lastTradeResult = null;
+    const stationId =
+      data.phase === 'buying'
+        ? this.route.sourceStationId
+        : this.route.destinationStationId;
+    if (needsBay) {
+      const port = this.getReservations(stationId).ports.get(bayId);
+      if (
+        !port?.operational ||
+        ROUTE_SHIP_SIZE.some((size, index) => size > port.maxSize[index])
+      ) {
+        throw new TypeError('Invalid station trade route bay');
+      }
+    }
+    if (reserve)
+      replaceReservation(this.getReservations, this.id, stationId, bayId, this);
+    Object.assign(this, {
+      travelSeconds: data.travelSeconds,
+      intervalSeconds: data.intervalSeconds,
+      phase: data.phase,
+      dockingPhase,
+      elapsedSeconds,
+      serviceRemaining,
+      serviceSequence,
+      bayId,
+      account: { credits: data.credits, inventory },
+      lastTradeResult: null,
+    });
   }
 }

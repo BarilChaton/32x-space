@@ -60,11 +60,14 @@ station's facility jobs separately; it is optional in older saves, which restore
 generated facilities idle. Jobs reconnect to their own restored storage and
 advance only during fixed simulation steps, not while the application is closed.
 
-The optional `gameState.stationTradeRoute` version 1 snapshot stores the single
+The optional `gameState.stationTradeRoute` version 2 snapshot stores the single
 background trader's stable system/source/destination station IDs, credits,
-inventory, phase, elapsed phase time and trade/travel durations. It is restored
+inventory, route and docking phases, bay ID, service time and sequence, elapsed
+phase time and retry/travel durations. Its shared port reservation is rebuilt
+before the player's saved docking reservation. It is restored
 alongside `stationMarket` before replacing live station state. Invalid routes,
-cargo/phase combinations or timers reject the restore. Missing route snapshots
+cargo/phase combinations, bays or timers reject the restore. Version 1 dockside
+phases resume by approaching a bay; version 1 travel remains in progress. Missing route snapshots
 start a fresh route; configurations without a settled two-station system write
 `null`. There is no wall-clock timestamp or offline catch-up.
 

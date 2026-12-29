@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 
 import { World } from '../src/engine/ecs/world.js';
+import { Engine } from '../src/engine/core/engine.js';
 import { ResourceManager } from '../src/engine/assets/resourceManager.js';
 import { EnvironmentManager } from '../src/engine/environments/environmentManager.js';
 import { TransitionManager } from '../src/engine/environments/transitionManager.js';
@@ -288,6 +289,7 @@ function explorationFixture(options = {}) {
     universe: {
       manifest: {},
       settledSystemIds: ['system'],
+      query: { findByIdentifier: () => ({ seed: 'system-seed' }) },
       stations: [
         { id: demo.starterStation.id, systemId: 'system' },
         { id: 'route-source', systemId: 'system' },
@@ -595,7 +597,9 @@ test('route survives environment unloading and save/load during travel without r
   try {
     await environments.prepare('home');
     await environments.activate('home');
-    world.fixedUpdate(10);
+    world.fixedUpdate(30);
+    world.fixedUpdate(source.stationTradeRoute.serviceRemaining);
+    world.fixedUpdate(30);
     assert.equal(source.stationTradeRoute.phase, 'outbound');
     await transitions.transition({
       source: 'home',
@@ -620,7 +624,13 @@ test('route survives environment unloading and save/load during travel without r
     );
     world.fixedUpdate(13);
     destination.engine.world.fixedUpdate(13);
-    assert.equal(source.stationTradeRoute.phase, 'returning');
+    assert.equal(source.stationTradeRoute.phase, 'selling');
+    world.fixedUpdate(30);
+    destination.engine.world.fixedUpdate(30);
+    const serviceRemaining = source.stationTradeRoute.serviceRemaining;
+    world.fixedUpdate(serviceRemaining);
+    destination.engine.world.fixedUpdate(serviceRemaining);
+    assert.equal(source.stationTradeRoute.dockingPhase, 'departure');
     assert.equal(
       count(source.stationMarket.forStation('route-source').inventory, 'refined_metal'),
       49,
@@ -639,7 +649,7 @@ test('route survives environment unloading and save/load during travel without r
     );
     assert.equal(
       source.stationMarket.quote(source.starterStation.id, 'refined_metal').stock,
-      50,
+      destination.stationMarket.quote(destination.starterStation.id, 'refined_metal').stock,
     );
 
     const market = destination.stationMarket;
@@ -681,6 +691,39 @@ test('route survives environment unloading and save/load during travel without r
     resources.dispose();
     world.dispose();
     destination.engine.world.dispose();
+  }
+});
+
+test('pausing the engine freezes route service even while rendering continues', () => {
+  const demo = explorationFixture();
+  const originalRequest = globalThis.requestAnimationFrame;
+  const engine = Object.assign(Object.create(Engine.prototype), {
+    world: demo.engine.world,
+    isRunning: true,
+    simulationPaused: false,
+    accumulator: 0,
+    previousTimestamp: 0,
+    debugTimeScale: 1,
+    config: { fixedTimeStep: 1, maximumFrameDelta: 1 },
+    input: { beginStep() {}, endStep() {} },
+    renderer: { render() {} },
+    fpsCounter: { update() {} },
+    update() {},
+  });
+  try {
+    globalThis.requestAnimationFrame = () => 1;
+    demo.engine.world.fixedUpdate(30);
+    const saved = demo.stationTradeRoute.serialize();
+    engine.pauseSimulation();
+    engine.frame(1000);
+    engine.frame(2000);
+    assert.deepEqual(demo.stationTradeRoute.serialize(), saved);
+    engine.resumeSimulation();
+    engine.frame(3000);
+    assert.equal(demo.stationTradeRoute.serviceRemaining, saved.serviceRemaining - 1);
+  } finally {
+    globalThis.requestAnimationFrame = originalRequest;
+    demo.engine.world.dispose();
   }
 });
 

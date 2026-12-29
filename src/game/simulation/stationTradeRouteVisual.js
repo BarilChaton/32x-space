@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 import { createShipMesh, generateShipDesign } from '../ships/shipGenerator.js';
+import { ROUTE_DOCKING_SECONDS } from '../economy/stationTradeRoute.js';
+import {
+  planStationTradeRoute,
+  sampleStationTradeRoute,
+  stationRouteIsClear,
+  StationTradeRoutePathError,
+} from './stationTradeRoutePath.js';
 
 /** Keeps the waiting ship clear of the station structure and docking gates. */
 export const DEFAULT_HOLDING_ALTITUDE_METRES = 500;
-const HEADING_SAMPLE = 1e-4;
+export const DEFAULT_ROUTE_SAFETY_MARGIN_METRES = 20_000;
 
 /**
  * Draws the background route trader in its own system. This is a read-only view:
@@ -12,12 +19,20 @@ const HEADING_SAMPLE = 1e-4;
 export class StationTradeRouteVisual {
   constructor(
     demo,
-    { holdingAltitudeMetres = DEFAULT_HOLDING_ALTITUDE_METRES } = {},
+    {
+      holdingAltitudeMetres = DEFAULT_HOLDING_ALTITUDE_METRES,
+      safetyMarginMetres = DEFAULT_ROUTE_SAFETY_MARGIN_METRES,
+    } = {},
   ) {
+    if (!Number.isFinite(safetyMarginMetres) || safetyMarginMetres < 0) {
+      throw new TypeError('Route safety margin must be non-negative metres');
+    }
     this.demo = demo;
     this.scene = demo.engine.scene;
     this.holdingAltitudeMetres = holdingAltitudeMetres;
+    this.safetyMarginMetres = safetyMarginMetres;
     this.model = null;
+    this.pathError = null;
   }
 
   /** Call after the station visuals have been positioned for this frame. */
@@ -50,29 +65,128 @@ export class StationTradeRouteVisual {
 
     if (this.model?.name !== trader.id) this.createModel(trader.id);
 
-    // Dockside phases wait at the start of the next leg.
-    const progress =
-      trader.phase === 'outbound' || trader.phase === 'returning'
-        ? THREE.MathUtils.clamp(
-            trader.elapsedSeconds / trader.travelSeconds,
-            0,
-            1,
-          )
-        : 0;
-    const position = getRoutePoint(from, to, progress);
-    const sample = Math.min(progress, 1 - HEADING_SAMPLE);
-    const heading = getRoutePoint(from, to, sample + HEADING_SAMPLE, false).sub(
-      getRoutePoint(from, to, sample, false),
-    );
-    const up = position
-      .clone()
-      .sub(from.centre.clone().lerp(to.centre, progress));
+    const start = from.centre.clone().add(from.offset);
+    const end = to.centre.clone().add(to.offset);
+    let position = start.clone();
+    let heading = end.clone().sub(start).normalize();
+    if (heading.lengthSq() === 0) heading.set(0, 0, -1);
+    let docking = null;
+    let obstacles;
+    try {
+      obstacles = this.getObstacles(alpha);
+      if (trader.dockingPhase === 'travel') {
+        const path = planStationTradeRoute(start, end, obstacles);
+        const progress = THREE.MathUtils.smootherstep(
+          trader.elapsedSeconds / trader.travelSeconds,
+          0,
+          1,
+        );
+        ({ position, direction: heading } = sampleStationTradeRoute(
+          path,
+          progress,
+        ));
+      } else if (!stationRouteIsClear([position], obstacles)) {
+        throw new StationTradeRoutePathError(
+          'The station holding point is inside a celestial safety margin',
+        );
+      }
 
-    this.model.position.copy(position);
-    this.model.quaternion.setFromRotationMatrix(
-      new THREE.Matrix4().lookAt(new THREE.Vector3(), heading, up.normalize()),
+      if (['approach', 'docked', 'departure'].includes(trader.dockingPhase)) {
+        const station = from.station;
+        const bay =
+          station.bays?.find((item) => item.id === trader.bayId) ??
+          station.layout?.ports.find((item) => item.id === trader.bayId);
+        if (!bay)
+          throw new Error('Route trader bay is unavailable for rendering');
+        const pad = new THREE.Vector3(...bay.position);
+        const entry = pad
+          .clone()
+          .add(
+            new THREE.Vector3(
+              0,
+              (bay.gateHeight ?? station.dockingGateHeight) + 80,
+              0,
+            ),
+          );
+        const dock = pad.clone().add(new THREE.Vector3(0, this.dockHeight, 0));
+        entry
+          .applyQuaternion(station.group.quaternion)
+          .add(station.group.position);
+        dock
+          .applyQuaternion(station.group.quaternion)
+          .add(station.group.position);
+        if (!stationRouteIsClear([start, entry, dock], obstacles)) {
+          throw new StationTradeRoutePathError(
+            'The docking path intersects a celestial safety margin',
+          );
+        }
+        const progress =
+          trader.dockingPhase === 'docked'
+            ? 1
+            : trader.dockingPhase === 'approach'
+              ? trader.elapsedSeconds / ROUTE_DOCKING_SECONDS
+              : 1 - trader.elapsedSeconds / ROUTE_DOCKING_SECONDS;
+        const t = THREE.MathUtils.clamp(progress, 0, 1);
+        if (t < 0.5)
+          position.lerp(entry, THREE.MathUtils.smootherstep(t, 0, 0.5));
+        else
+          position
+            .copy(entry)
+            .lerp(dock, THREE.MathUtils.smootherstep(t, 0.5, 1));
+        docking = { station, t };
+      }
+    } catch (error) {
+      if (!(error instanceof StationTradeRoutePathError)) throw error;
+      if (this.pathError !== error.message) {
+        console.warn(`Route trader visual unavailable: ${error.message}`);
+        this.pathError = error.message;
+      }
+      this.model.visible = false;
+      return;
+    }
+    this.pathError = null;
+    const up = position.clone().sub(from.centre).normalize();
+    const rotation = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().lookAt(new THREE.Vector3(), heading, up),
     );
+    if (docking) {
+      rotation.slerp(
+        docking.station.group.quaternion,
+        THREE.MathUtils.smootherstep(docking.t, 0, 0.5),
+      );
+    }
+    this.model.position.copy(position);
+    this.model.quaternion.copy(rotation);
     this.model.visible = true;
+  }
+
+  getObstacles(alpha) {
+    const record = this.demo.travel.currentPresentation;
+    const time = record.elapsed ?? 0;
+    const bodies = record.presentation.safetyBodies(time, time);
+    return bodies.map((body) => {
+      const centre =
+        body.id === this.demo.activeBodyId && this.demo.planetEntity != null
+          ? this.demo.getRenderBodyPosition(body.id, alpha)
+          : body.position.toVector3().add(record.presentation.group.position);
+      const radius = body.radiusMetres + this.safetyMarginMetres;
+      if (
+        !centre ||
+        ![centre.x, centre.y, centre.z].every(Number.isFinite) ||
+        !Number.isFinite(body.radiusMetres) ||
+        body.radiusMetres <= 0 ||
+        !Number.isFinite(radius)
+      ) {
+        throw new StationTradeRoutePathError(
+          `Celestial body ${body.id} is unavailable`,
+        );
+      }
+      return {
+        id: body.id,
+        centre,
+        radius,
+      };
+    });
   }
 
   getEndpoint(stationId, alpha) {
@@ -86,8 +200,12 @@ export class StationTradeRouteVisual {
     const centre = this.demo.getRenderBodyPosition(station.bodyId, alpha);
     if (!centre) return null;
     const offset = station.group.position.clone().sub(centre);
-    offset.setLength(offset.length() + this.holdingAltitudeMetres);
-    return { centre, offset };
+    offset.add(
+      new THREE.Vector3(0, this.holdingAltitudeMetres, 0).applyQuaternion(
+        station.group.quaternion,
+      ),
+    );
+    return { centre, offset, station };
   }
 
   createModel(id) {
@@ -97,11 +215,13 @@ export class StationTradeRouteVisual {
         family: 'hauler',
       }),
     );
+    this.dockHeight = -new THREE.Box3().setFromObject(this.model).min.y + 0.1;
     this.model.name = id;
     this.scene.add(this.model);
   }
 
   clear() {
+    this.pathError = null;
     if (!this.model) return;
     const resources = new Set();
     this.model.traverse((object) => {
@@ -116,27 +236,4 @@ export class StationTradeRouteVisual {
   dispose() {
     this.clear();
   }
-}
-
-/**
- * Interpolates body centres and, separately, the offsets around them. Stations
- * sharing a body are therefore joined by an arc rather than a chord through it.
- */
-function getRoutePoint(from, to, progress, eased = true) {
-  // Smootherstep gives a slow, visible departure and arrival.
-  const t = eased ? THREE.MathUtils.smootherstep(progress, 0, 1) : progress;
-  const turn = new THREE.Quaternion().setFromUnitVectors(
-    from.offset.clone().normalize(),
-    to.offset.clone().normalize(),
-  );
-  const radius = THREE.MathUtils.lerp(
-    from.offset.length(),
-    to.offset.length(),
-    t,
-  );
-  return from.offset
-    .clone()
-    .applyQuaternion(new THREE.Quaternion().slerp(turn, t))
-    .setLength(radius)
-    .add(from.centre.clone().lerp(to.centre, t));
 }

@@ -56,6 +56,10 @@ import { initializeSettledStations } from '../stations/stationGenerator.js';
 import { StationVisuals } from '../stations/stationVisuals.js';
 import { getStationDestination } from '../stations/stationPositions.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
+import {
+  generateExteriorBays,
+  StationPortReservations,
+} from '../stations/stationLayout.js';
 import { isStationInteriorPosition } from '../stations/stationInterior.js';
 import { StationStorage } from '../stations/stationStorage.js';
 import { StationFacilities } from '../stations/stationFacilities.js';
@@ -88,6 +92,7 @@ export class PlanetaryExplorationEnvironment {
     this.suitInventory = new SuitInventory();
     this.stationStorage = new StationStorage();
     this.stationMarket = new StationMarket();
+    this.stationPortReservations = new Map();
     this.shipCargo = new SuitInventory({
       slots: 32,
       stackSize: 25,
@@ -257,7 +262,9 @@ export class PlanetaryExplorationEnvironment {
       this.travel.currentPresentation?.solarSystem,
     );
     this.initializeStarterStationProduction();
-    this.stationTradeRouteVisual = new StationTradeRouteVisual(this);
+    this.stationTradeRouteVisual = new StationTradeRouteVisual(this, {
+      safetyMarginMetres: this.options.routeSafetyMarginMetres,
+    });
     if (!this.options.startAtSystemArrival) this.placeShipNearBody();
     this.engine.world.addComponent(
       flight.entity,
@@ -482,6 +489,30 @@ export class PlanetaryExplorationEnvironment {
     });
   }
 
+  /** Keeps bay ownership independent of the currently loaded station visuals. */
+  getStationPortReservations(stationId) {
+    if (stationId === this.starterStation.id) {
+      return this.starterStation.portReservations;
+    }
+    let reservations = this.stationPortReservations.get(stationId);
+    if (!reservations) {
+      const station = this.travel.universe.stations.find(
+        (item) => item.id === stationId,
+      );
+      if (!station) throw new RangeError(`Unknown station: ${stationId}`);
+      const system = this.travel.universe.query.findByIdentifier(
+        station.systemId,
+      );
+      if (!system)
+        throw new RangeError(`Unknown station system: ${station.systemId}`);
+      reservations = new StationPortReservations(
+        generateExteriorBays({ seed: system.seed, stationId }),
+      );
+      this.stationPortReservations.set(stationId, reservations);
+    }
+    return reservations;
+  }
+
   /** Creates the single background route against the current universe's stable IDs. */
   createStationTradeRoute(market, saved = null) {
     const route = selectStationTradeRoute(
@@ -504,8 +535,9 @@ export class PlanetaryExplorationEnvironment {
     const trader = new StationTradeRoute(market, route, {
       travelSeconds: this.options.routeTravelSeconds,
       intervalSeconds: this.options.routeTradeIntervalSeconds,
+      getReservations: (stationId) => this.getStationPortReservations(stationId),
     });
-    trader.restore(saved);
+    trader.restore(saved, { reserve: false });
     return trader;
   }
 
@@ -1166,6 +1198,7 @@ export class PlanetaryExplorationEnvironment {
       this.starterStation.id,
     );
     restoredFacilities.restore(gameState.generatedStationFacilities ?? null);
+    restoredStationTradeRoute?.activateReservation(this.stationTradeRoute);
     this.stationStorage = restoredStorage;
     this.generatedStationFacilities = restoredFacilities;
     this.stationMarket = restoredMarket;
