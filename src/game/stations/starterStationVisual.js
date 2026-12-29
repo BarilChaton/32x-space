@@ -1007,6 +1007,161 @@ export class StarterStationVisual {
           lights,
         );
       }
+
+      // ── Seeded concourse finishing details ─────────────
+      // A separate stream keeps the existing layout and
+      // furnishings unchanged.
+      const finishRandom = new SeededRandom(
+        `${seed}:${this.id}:concourse-finish-v1`,
+      );
+
+      const finishPalettes = [
+        [0x385763, 0xd59a58, 0x567985],
+        [0x4a5b70, 0xc98b62, 0x69818a],
+        [0x405e59, 0xd0a76c, 0x668177],
+        [0x555569, 0xc49874, 0x777e8e],
+      ];
+
+      const finishColours = finishPalettes[
+        Math.floor(
+          finishRandom.float() * finishPalettes.length,
+        )
+      ];
+
+      const finishMaterials = finishColours.map(
+        (color) => new THREE.MeshBasicMaterial({ color }),
+      );
+
+      // Register the new materials for cleanup.
+      this.materials.push(...finishMaterials);
+
+      const [
+        ribMaterial,
+        accentMaterial,
+        floorPanelMaterial,
+      ] = finishMaterials;
+
+      // ── Side-wall ribs ─────────────────────────────────
+      // They sit slightly in front of the walls to avoid flicker.
+      for (const side of [-1, 1]) {
+        for (const z of [158, 170, 182, 198, 210, 222]) {
+          const ribHeight = finishRandom.float(13, 17);
+
+          addDetail(
+            [0.45, ribHeight, 0.8],
+            [side * 34.68, padY + ribHeight / 2, z],
+            ribMaterial,
+          );
+
+          // Two colored bands on each rib.
+          for (const y of [5.0, 5.55]) {
+            addDetail(
+              [0.09, 0.18, 0.82],
+              [side * 34.41, padY + y, z],
+              accentMaterial,
+            );
+          }
+        }
+      }
+
+      // ── Far-wall ribs ──────────────────────────────────
+      for (const x of [-27, -18, 0, 18, 27]) {
+        const ribHeight = finishRandom.float(13, 17);
+
+        addDetail(
+          [0.8, ribHeight, 0.45],
+          [x, padY + ribHeight / 2, 229.68],
+          ribMaterial,
+        );
+
+        for (const y of [5.0, 5.55]) {
+          addDetail(
+            [0.82, 0.18, 0.09],
+            [x, padY + y, 229.41],
+            accentMaterial,
+          );
+        }
+      }
+
+      // ── Floor plates ───────────────────────────────────
+      // Visual only; slightly above the floor to avoid flicker.
+      for (const x of [-8, 8]) {
+        for (const z of [165, 190, 215]) {
+          addDetail(
+            [4, 0.04, 2.4],
+            [x, padY + 0.06, z],
+            floorPanelMaterial,
+          );
+        }
+      }
+
+      // Direction markings leave the central route open.
+      for (const z of [160, 185, 210]) {
+        addDetail(
+          [0.65, 0.04, 2],
+          [-1.4, padY + 0.06, z],
+          accentMaterial,
+        );
+
+        addDetail(
+          [0.65, 0.04, 2],
+          [1.4, padY + 0.06, z],
+          accentMaterial,
+        );
+      }
+
+      // ── Market terminal canopy ─────────────────────────
+      // Frames the existing left-hand interactive console.
+      // Its position and interaction radius stay unchanged.
+      for (const x of [-28.3, -25.7]) {
+        addDetail(
+          [0.18, 2.7, 0.18],
+          [x, padY + 1.35, 190.48],
+          ribMaterial,
+        );
+      }
+
+      addDetail(
+        [3, 0.18, 1.05],
+        [-27, padY + 2.75, 190.1],
+        accentMaterial,
+      );
+
+      // Screen backing.
+      addDetail(
+        [1.3, 0.55, 0.15],
+        [-27, padY + 1.95, 190.48],
+        ribMaterial,
+      );
+
+      // Screen face.
+      addDetail(
+        [1.05, 0.3, 0.08],
+        [-27, padY + 1.98, 190.35],
+        lights,
+      );
+
+      // ── Corner cargo ───────────────────────────────────
+      // These crates are solid and stay away from the centre.
+      for (const side of [-1, 1]) {
+        const crateHeight = finishRandom.float(0.9, 1.4);
+
+        addBox(
+          [1.1, crateHeight, 1.1],
+          [
+            side * 32,
+            padY + crateHeight / 2,
+            225,
+          ],
+          ribMaterial,
+        );
+
+        addBox(
+          [0.8, 0.8, 0.8],
+          [side * 30.9, padY + 0.4, 225],
+          accentMaterial,
+        );
+      }
     }
 
     this.demo.engine.scene.add(this.group);
