@@ -56,6 +56,7 @@ import { StationStorage } from '../stations/stationStorage.js';
 import { StationMarket } from '../economy/stationMarket.js';
 import { MarketProduction } from '../economy/marketProduction.js';
 import { MarketConsumption } from '../economy/marketConsumption.js';
+import { MarketTrader } from '../economy/marketTrader.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -438,6 +439,11 @@ export class PlanetaryExplorationEnvironment {
       this.stationMarket,
       this.starterStation.id,
     );
+    this.marketTrader = new MarketTrader(
+      this.stationMarket,
+      this.starterStation.id,
+      { intervalSeconds: this.options.traderIntervalSeconds },
+    );
     this.productionFacility = new ProductionFacility({
       id: `${this.starterStation.id}:refinery`,
       type: FACILITY_TYPES.REFINERY,
@@ -460,6 +466,7 @@ export class PlanetaryExplorationEnvironment {
 
         this.marketProduction.fixedUpdate(delta);
         this.marketConsumption.fixedUpdate(delta);
+        this.marketTrader.fixedUpdate(delta);
       },
     });
   }
@@ -962,8 +969,8 @@ export class PlanetaryExplorationEnvironment {
 
   /** Captures stable exploration state; generated terrain and runtime frames are rebuilt. */
   captureSaveState() {
-    if (this.stationDocking?.busy) {
-      throw new Error('Undock before saving the game.');
+    if (this.stationDocking?.busy && this.stationDocking.mode !== 'docked') {
+      throw new Error('Wait for docking or undocking to finish before saving.');
     }
     if (this.travel.jump.pending) {
       throw new Error('Wait for interstellar travel to finish before saving.');
@@ -996,6 +1003,7 @@ export class PlanetaryExplorationEnvironment {
     gameState.stationMarket = this.stationMarket.serialize();
     gameState.marketProduction = this.marketProduction.serialize();
     gameState.marketConsumption = this.marketConsumption.serialize();
+    gameState.marketTrader = this.marketTrader.serialize();
     gameState.starterStationFacilities = {
       version: 1,
       facilities: this.productionFacilities.map((facility) => ({
@@ -1046,6 +1054,14 @@ export class PlanetaryExplorationEnvironment {
         ? null
         : gameState.marketConsumption ?? null,
     );
+    const restoredMarketTrader = new MarketTrader(
+      restoredMarket,
+      this.starterStation.id,
+      { intervalSeconds: this.options.traderIntervalSeconds },
+    );
+    restoredMarketTrader.restore(
+      gameState.stationMarket == null ? null : gameState.marketTrader ?? null,
+    );
 
     let jobs;
     const saved = gameState.starterStationFacilities;
@@ -1086,6 +1102,7 @@ export class PlanetaryExplorationEnvironment {
     this.stationMarket = restoredMarket;
     this.marketProduction = restoredMarketProduction;
     this.marketConsumption = restoredMarketConsumption;
+    this.marketTrader = restoredMarketTrader;
     const inventory = this.stationStorage.forStation(this.starterStation.id);
     this.productionFacilities.forEach((facility, index) => {
       facility.setInventory(inventory);
@@ -1176,7 +1193,7 @@ export class PlanetaryExplorationEnvironment {
     this.restoringSurface = false;
   }
 
-  /** Restores conventional flight in its saved system or moving planet frame. */
+  /** Restores flight or docking in its saved system or moving planet frame. */
   async restoreFlightGameState(gameState) {
     const saved = validatePlanetaryFlight(gameState?.planetaryExploration);
     const time = gameState?.travel?.solarTimeSeconds;
@@ -1231,6 +1248,18 @@ export class PlanetaryExplorationEnvironment {
     let astronomicalPosition;
     let rotation;
     let body = null;
+    const dock = saved.docking;
+    if (dock) {
+      const station = this.starterStation;
+      if (
+        station.id !== dock.stationId ||
+        station.systemId !== saved.systemId ||
+        station.bodyId !== dock.bodyId ||
+        station.primaryPortId !== dock.portId
+      ) {
+        throw new Error('The saved station or docking port is unavailable.');
+      }
+    }
     if (saved.referenceFrame.type === 'planet') {
       body = this.getDynamicsBody();
       if (!body || body.id !== saved.referenceFrame.bodyId) {
@@ -1265,6 +1294,23 @@ export class PlanetaryExplorationEnvironment {
         );
       }
       rotation = new THREE.Quaternion(...saved.rotation).normalize();
+    }
+    if (dock) {
+      const destination =
+        this.travel.currentPresentation.presentation.destination(
+          dock.bodyId,
+          time,
+        );
+      const offset = this.starterStation.getOffsetAt(time);
+      if (!destination || !offset) {
+        throw new Error('The saved station position is unavailable.');
+      }
+      astronomicalPosition = destination.position
+        .clone()
+        .addMeters(
+          offset.clone().add(new THREE.Vector3(...dock.ship.position)),
+        );
+      rotation = new THREE.Quaternion(...dock.ship.rotation).normalize();
     }
     const transformPosition = astronomicalPosition.toVector3();
     this.travel.applyArrival(ship, {
@@ -1368,6 +1414,7 @@ export class PlanetaryExplorationEnvironment {
         collision.halfExtents.length() + 20_000;
 
       if (
+        !dock &&
         localShipPosition.length() <= body.descriptor.radiusMetres * 8 &&
         !safelyAboveTerrain
       ) {
@@ -1394,6 +1441,60 @@ export class PlanetaryExplorationEnvironment {
       world.getComponent(ship, TransformComponent).position,
       world.getComponent(ship, TransformComponent).rotation,
     );
+    if (dock) {
+      this.starterStation.updateColliders();
+      this.physics.fixedUpdate(1 / 60);
+      if (
+        this.starterStation.colliderEntities.size !==
+          this.starterStation.solidParts.length ||
+        !this.physics.boxClear(
+          ship,
+          world.getComponent(ship, TransformComponent).position,
+          world.getComponent(ship, TransformComponent).rotation,
+          world.getComponent(ship, VehicleCollisionComponent).halfExtents,
+        )
+      ) {
+        throw new Error(
+          'Saved docking position is obstructed or station collision cover is incomplete.',
+        );
+      }
+      const centre = this.getBodyPosition(dock.bodyId)
+        .clone()
+        .add(this.starterStation.getOffsetAt(time));
+      const playerPose = {
+        position: centre.add(new THREE.Vector3(...dock.player.position)),
+        rotation: new THREE.Quaternion(...dock.player.rotation).normalize(),
+      };
+      if (dock.onFoot) {
+        const character = this.surface.character;
+        const halfHeight = dock.crouched
+          ? character.config.crouchingHalfHeight
+          : character.config.standingHalfHeight;
+        if (
+          !this.physics.capsuleClear(
+            player,
+            playerPose.position,
+            playerPose.rotation,
+            halfHeight,
+            character.config.radius,
+          )
+        ) {
+          throw new Error(
+            'Saved player position is obstructed inside the station.',
+          );
+        }
+      }
+      this.stationDocking.restoreDocked(
+        new THREE.Vector3(...dock.ship.position),
+      );
+      if (dock.onFoot) {
+        this.surface.exitToStation(playerPose.position, playerPose.rotation);
+      }
+      flight.frames.teleport(player, playerPose);
+      this.surface.character.pitch = dock.pitch;
+      this.surface.character.crouched = dock.crouched;
+      this.surface.character.velocity.set(0, 0, 0);
+    }
     this.engine.renderSystem.resetInterpolation(ship);
     this.engine.renderSystem.resetInterpolation(player);
   }

@@ -353,6 +353,7 @@ test('starter refinery keeps its original storage through system transitions', a
     world.update(50);
     assert.equal(demo.productionFacility.remainingSeconds, 50);
     assert.equal(demo.marketConsumption.serialize().elapsedSeconds.electronics, 10);
+    assert.equal(demo.marketTrader.elapsedSeconds, 10);
 
     await transitions.transition({
       source: 'home',
@@ -367,6 +368,7 @@ test('starter refinery keeps its original storage through system transitions', a
     assert.equal(localTicks, ticksAtDeparture);
     assert.equal(demo.productionFacility.remainingSeconds, 30);
     assert.equal(demo.marketConsumption.serialize().elapsedSeconds.electronics, 30);
+    assert.equal(demo.marketTrader.elapsedSeconds, 30);
     assert.strictEqual(demo.productionFacility.storage, inventory);
     assert.equal(count(inventory, 'iron'), 200);
     assert.equal(count(inventory, 'refined_metal'), 0);
@@ -432,7 +434,7 @@ test('market consumption continues while away and restores its timers and invent
     const playerCredits = source.stationMarket.playerCredits;
     const stationCredits = source.stationMarket.forStation(id).credits;
 
-    source.engine.world.fixedUpdate(125);
+    for (let i = 0; i < 125; i += 1) source.engine.world.fixedUpdate(1);
     source.travel.navigation.currentSystemId = 'away';
     source.engine.world.update(1000);
     source.engine.world.fixedUpdate(200);
@@ -456,6 +458,49 @@ test('market consumption continues while away and restores its timers and invent
     assert.equal(count(restored, 'hull_components'), 9);
     assert.equal(count(destination.stationStorage.forStation(id), 'electronics'), 5);
     assert.equal(count(destination.shipCargo, 'hull_components'), 5);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('starter market trader runs while away and restores with no offline or render-time progress', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    const id = source.starterStation.id;
+    const personal = source.stationStorage.forStation(id);
+    personal.add('iron', 5);
+    source.shipCargo.add('iron', 3);
+    source.travel.navigation.currentSystemId = 'away';
+    source.engine.world.fixedUpdate(125);
+    assert.equal(count(source.marketTrader.account.inventory, 'refined_metal'), 1);
+    assert.equal(source.marketTrader.elapsedSeconds, 5);
+    assert.equal(source.stationMarket.playerCredits, 1000);
+    const state = JSON.parse(JSON.stringify(source.captureSaveState().gameState));
+    await restoreStationThroughExploration(destination, state);
+    assert.deepEqual(destination.marketTrader.serialize(), source.marketTrader.serialize());
+    destination.engine.world.update(10000);
+    assert.deepEqual(destination.marketTrader.serialize(), source.marketTrader.serialize());
+    for (let i = 0; i < 114; i += 1) destination.engine.world.fixedUpdate(1);
+    assert.equal(count(destination.marketTrader.account.inventory, 'refined_metal'), 1);
+    destination.engine.world.fixedUpdate(1);
+    assert.equal(count(destination.marketTrader.account.inventory, 'refined_metal'), 0);
+    assert.equal(count(destination.stationStorage.forStation(id), 'iron'), 5);
+    assert.equal(count(destination.shipCargo, 'iron'), 3);
+    assert.equal(destination.stationMarket.playerCredits, 1000);
+
+    delete state.marketTrader;
+    await restoreStationThroughExploration(destination, state);
+    assert.equal(destination.marketTrader.elapsedSeconds, 0);
+    assert.equal(destination.marketTrader.account.credits, 250);
+    assert.equal(count(destination.marketTrader.account.inventory, 'refined_metal'), 0);
+    const market = destination.stationMarket;
+    const trader = destination.marketTrader;
+    state.marketTrader = { ...trader.serialize(), credits: -1 };
+    assert.throws(() => destination.restoreStationState(state), TypeError);
+    assert.strictEqual(destination.stationMarket, market);
+    assert.strictEqual(destination.marketTrader, trader);
   } finally {
     source.engine.world.dispose();
     destination.engine.world.dispose();
@@ -823,11 +868,11 @@ test('invalid saved jobs are rejected without replacing the current job', () => 
   }
 });
 
-test('station docking still prevents saving', () => {
+test('station docking transitions still prevent saving', () => {
   const demo = explorationFixture();
   try {
-    demo.stationDocking = { busy: true };
-    assert.throws(() => demo.captureSaveState(), /Undock before saving/);
+    demo.stationDocking = { busy: true, mode: 'approach' };
+    assert.throws(() => demo.captureSaveState(), /Wait for docking or undocking/);
   } finally {
     demo.engine.world.dispose();
   }

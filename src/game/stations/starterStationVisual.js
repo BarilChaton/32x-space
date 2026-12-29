@@ -1276,7 +1276,20 @@ export class StarterStationVisual {
       return;
     }
 
-    const shipRadius = shipCollision.halfExtents.length() + 2;
+    // Use oriented-box bounds, not a bounding sphere: a docked ship's
+    // sphere overlaps the pad even though its hull has clearance.
+    const shipBounds = new THREE.Box3()
+      .setFromCenterAndSize(
+        new THREE.Vector3(),
+        shipCollision.halfExtents.clone().multiplyScalar(2),
+      )
+      .applyMatrix4(
+        new THREE.Matrix4().compose(
+          ship.position,
+          ship.rotation,
+          new THREE.Vector3(1, 1, 1),
+        ),
+      );
     const identity = new THREE.Quaternion();
 
     for (let index = 0; index < this.solidParts.length; index += 1) {
@@ -1288,12 +1301,12 @@ export class StarterStationVisual {
       if (entity === undefined) {
         // Do not create a collider around a ship already inside the
         // visual station. It can be created once the ship moves clear.
-        const relative = ship.position.clone().sub(position);
-
-        const overlapsShip =
-          Math.abs(relative.x) <= part.halfExtents.x + shipRadius &&
-          Math.abs(relative.y) <= part.halfExtents.y + shipRadius &&
-          Math.abs(relative.z) <= part.halfExtents.z + shipRadius;
+        const overlapsShip = shipBounds.intersectsBox(
+          new THREE.Box3(
+            position.clone().sub(part.halfExtents),
+            position.clone().add(part.halfExtents),
+          ),
+        );
 
         if (overlapsShip) continue;
 

@@ -108,6 +108,21 @@ export class StationMarket {
       throw new TypeError('Invalid ship cargo');
     }
 
+    const account = { inventory: cargo, credits: this.playerCredits };
+    const result = this.tradeForAccount(
+      stationId, account, goodId, quantity, direction,
+    );
+    if (result.success) this.playerCredits = account.credits;
+    return result;
+  }
+
+  /** Trade with a separate account using the same stock and prices as the player. */
+  tradeForAccount(stationId, account, goodId, quantity, direction) {
+    if (!(account?.inventory instanceof SuitInventory)) {
+      throw new TypeError('Invalid trader inventory');
+    }
+    checkCredits(account.credits);
+
     if (!Number.isSafeInteger(quantity) || quantity <= 0) {
       throw new TypeError('Quantity must be a positive safe integer');
     }
@@ -117,10 +132,11 @@ export class StationMarket {
     }
 
     const station = this.forStation(stationId);
+    const cargo = account.inventory;
 
     if (cargo === station.inventory) {
       throw new TypeError(
-        'Market and ship inventory must differ',
+        'Market and trader inventory must differ',
       );
     }
 
@@ -185,7 +201,7 @@ export class StationMarket {
     }
 
     const payerCredits = buying
-      ? this.playerCredits
+      ? account.credits
       : station.credits;
 
     if (payerCredits < cost) {
@@ -197,7 +213,7 @@ export class StationMarket {
 
     const receiverCredits = buying
       ? station.credits
-      : this.playerCredits;
+      : account.credits;
 
     if (!Number.isSafeInteger(receiverCredits + cost)) {
       return {
@@ -210,7 +226,7 @@ export class StationMarket {
     destination.add(goodId, quantity);
     removeGoods(source, goodId, quantity);
 
-    this.playerCredits += buying ? -cost : cost;
+    account.credits += buying ? -cost : cost;
     station.credits += buying ? cost : -cost;
 
     return {

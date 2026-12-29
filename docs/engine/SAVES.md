@@ -40,6 +40,14 @@ The solar-system demo can merge its simulation time, selected system ID and
 stable selected body ID into the same field; generated bodies and their render
 resources are regenerated rather than serialized.
 
+Exploration flight snapshots optionally include `planetaryExploration.docking`
+(version 1) for the starter station: stable station/body/port IDs, ship and
+player poses relative to the station centre in system axes, on-foot status,
+character pitch and crouch. The station currently has no rotation. Port
+reservations, collision cover and moving-frame attachments are rebuilt while
+paused. Snapshots without this optional field retain their original flight
+or surface load behavior; no envelope migration is required.
+
 `world.entities` contains only entities with a `PersistentEntityComponent`.
 Every entity and relationship uses its stable string ID, never the transient
 numeric `World` entity number. Each registered component is encoded as a

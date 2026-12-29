@@ -40,6 +40,43 @@ export class StationDockingSystem {
     return this.mode !== 'idle';
   }
 
+  /** Rebuilds the runtime port reservation for a saved, fully docked ship. */
+  restoreDocked(relative) {
+    const d = this.demo;
+    const station = d.starterStation;
+    const ship = d.travel.flight.entity;
+    const collider = d.engine.world.getComponent(
+      ship,
+      VehicleCollisionComponent,
+    );
+    const shipId = String(ship);
+    if (
+      this.busy ||
+      !collider ||
+      !station.portReservations.reserve(
+        station.primaryPortId,
+        shipId,
+        collider.halfExtents.toArray().map((value) => value * 2),
+      )
+    ) {
+      throw new Error('The saved docking port is unavailable.');
+    }
+    this.reservedStation = station;
+    this.reservedShipId = shipId;
+    this.relative.copy(relative);
+    this.brakingVelocity.set(0, 0, 0);
+    this.mustClear = false;
+    this.mode = 'docked';
+    const flight = d.engine.world.getComponent(ship, SpaceshipFlightComponent);
+    flight.motionLocked = true;
+    flight.speed = 0;
+    flight.steering.set(0, 0, 0);
+    flight.bank = 0;
+    d.travel.flight.throttle = 0;
+    d.dynamics.gravityVelocity.set(0, 0, 0);
+    d.dynamics.frameDrift.set(0, 0, 0);
+  }
+
   get message() {
     if (
       this.mode === 'braking' ||

@@ -98,7 +98,7 @@ export function validatePlanetarySurface(data) {
   return data;
 }
 
-/** Captures a conventional flight without serializing runtime entities or resources. */
+/** Captures conventional flight or a stable dock without runtime resources. */
 export function capturePlanetaryFlight(demo) {
   const { world } = demo.engine;
   const { player, entity: ship, camera, ownership } = demo.travel.flight;
@@ -113,25 +113,36 @@ export function capturePlanetaryFlight(demo) {
   const body = demo.getDynamicsBody();
   const attached = demo.shipFrame.parent !== null;
   const input = demo.engine.input;
+  const docked = demo.stationDocking?.mode === 'docked';
+  const onFoot = docked && demo.surface.stationOnFoot;
+  const validOwnership = onFoot
+    ? controller?.seat === null &&
+      controller.target === player &&
+      seat?.occupant === null &&
+      shipTarget?.owner === null &&
+      playerTarget?.owner === player
+    : controller?.seat === ship &&
+      controller.target === ship &&
+      seat?.occupant === player &&
+      shipTarget?.owner === player &&
+      playerTarget?.owner === null;
   if (
     state?.state !== SpaceshipStateComponent.IN_FLIGHT ||
     propulsion?.state !== PROPULSION_STATES.CONVENTIONAL ||
     !flight ||
     flight.externalMovement ||
-    flight.motionLocked ||
+    (docked ? !flight.motionLocked : flight.motionLocked) ||
+    (demo.stationDocking?.busy && !docked) ||
     demo.surface.pending ||
     demo.travel.mapOpen ||
-    input.activeContext !== 'demo.flight' ||
-    controller?.seat !== ship ||
-    controller.target !== ship ||
-    seat?.occupant !== player ||
-    shipTarget?.owner !== player ||
-    playerTarget?.owner !== null ||
+    input.activeContext !==
+      (onFoot ? controller?.characterContext : 'demo.flight') ||
+    !validOwnership ||
     ownership.character !== player ||
     (attached && (!body || demo.planetFrameBodyId !== body.id))
   ) {
     throw new Error(
-      'Save only during conventional flight while piloting, outside the sector map.',
+      'Save only during conventional piloted flight or while fully docked, outside the sector map.',
     );
   }
   const position = attached
@@ -161,7 +172,7 @@ export function capturePlanetaryFlight(demo) {
     ).toArray();
   const persistentId = (entity) =>
     world.getComponent(entity, PersistentEntityComponent)?.id;
-  return {
+  const snapshot = {
     version: 2,
     mode: 'flight',
     systemId: demo.travel.navigation.currentSystemId,
@@ -191,9 +202,42 @@ export function capturePlanetaryFlight(demo) {
     },
     inputSettings: { ...demo.travel.flight.settings },
   };
+  if (docked) {
+    const station = demo.starterStation;
+    const centre = demo.getBodyPosition(station.bodyId)?.clone();
+    const offset = station.getOffsetAt(demo.travel.currentPresentation.elapsed);
+    if (
+      !centre ||
+      !offset ||
+      station.systemId !== snapshot.systemId ||
+      station.bodyId !== demo.activeBodyId
+    ) {
+      throw new Error('The docked station reference frame is unavailable.');
+    }
+    centre.add(offset);
+    const pose = (entity) => {
+      const transform = world.getComponent(entity, TransformComponent);
+      return {
+        position: transform.position.clone().sub(centre).toArray(),
+        rotation: transform.rotation.toArray(),
+      };
+    };
+    snapshot.docking = {
+      version: 1,
+      stationId: station.id,
+      bodyId: station.bodyId,
+      portId: station.primaryPortId,
+      ship: pose(ship),
+      player: pose(player),
+      onFoot,
+      pitch: demo.surface.character.pitch,
+      crouched: demo.surface.character.crouched,
+    };
+  }
+  return snapshot;
 }
 
-/** Validates a conventional-flight save before applying it to runtime state. */
+/** Validates a flight or docked save before applying it to runtime state. */
 export function validatePlanetaryFlight(data) {
   const validVector = (value) =>
     Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
@@ -215,6 +259,7 @@ export function validatePlanetaryFlight(data) {
     new THREE.Quaternion(...data.rotation).lengthSq() > 0.99 &&
     new THREE.Quaternion(...data.rotation).lengthSq() < 1.01;
   const settings = data?.inputSettings;
+  if (data?.docking !== undefined) validateStationDocking(data.docking);
   if (
     !data ||
     data.version !== 2 ||
@@ -242,7 +287,9 @@ export function validatePlanetaryFlight(data) {
     !validVector(data.velocity?.drift) ||
     !validVector(data.velocity?.frame) ||
     !validVector(data.velocity?.orbital) ||
-    data.pilot?.context !== 'demo.flight' ||
+    data.pilot?.context !==
+      (data.docking?.onFoot ? 'demo.planetary-walk' : 'demo.flight') ||
+    (data.docking && data.selectedBodyId !== data.docking.bodyId) ||
     !['keyboard/mouse', 'gamepad'].includes(data.pilot?.device) ||
     !['chase', 'cockpit'].includes(data.camera?.mode) ||
     !Number.isFinite(data.camera?.look?.yaw) ||
@@ -261,6 +308,31 @@ export function validatePlanetaryFlight(data) {
     throw new TypeError('Invalid planetary flight save.');
   }
   return data;
+}
+
+function validateStationDocking(data) {
+  const validPose = (pose) =>
+    Array.isArray(pose?.position) &&
+    pose.position.length === 3 &&
+    pose.position.every(Number.isFinite) &&
+    Array.isArray(pose.rotation) &&
+    pose.rotation.length === 4 &&
+    pose.rotation.every(Number.isFinite) &&
+    Math.abs(new THREE.Quaternion(...pose.rotation).lengthSq() - 1) < 0.01;
+  if (
+    !data ||
+    data.version !== 1 ||
+    ![data.stationId, data.bodyId, data.portId].every(
+      (id) => typeof id === 'string' && id.length > 0,
+    ) ||
+    !validPose(data.ship) ||
+    !validPose(data.player) ||
+    typeof data.onFoot !== 'boolean' ||
+    typeof data.crouched !== 'boolean' ||
+    !Number.isFinite(data.pitch)
+  ) {
+    throw new TypeError('Invalid station docking save.');
+  }
 }
 
 /** Accepts both the original surface format and the conventional-flight format. */

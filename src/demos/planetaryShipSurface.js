@@ -720,37 +720,38 @@ export class PlanetaryShipSurface {
       return;
     }
 
-    const attached = [];
-
     try {
-      // The docked ship and hangar move together. Sharing its frame
-      // prevents the station floor from carrying the player twice.
-      for (const entity of station.colliderEntities.values()) {
-        this.flight.frames.attach(entity, this.ship);
-
-        attached.push(entity);
-      }
-
-      this.flight.ownership.exitVehicle(this.player, {
-        position,
-        frame: this.ship,
-        isSafePosition: () => true,
-      });
-
-      this.stationOnFoot = true;
+      this.exitToStation(position, rotation);
 
       this.character.velocity.set(0, 0, 0);
       this.character.pitch = 0;
 
       this.demo.landing.notify('STATION HANGAR');
     } catch (error) {
-      for (const entity of attached) {
-        this.flight.frames.detach(entity);
-      }
-
       console.error('Station exit failed:', error);
 
       this.demo.landing.notify('STATION EXIT FAILED');
+    }
+  }
+
+  /** Shares the docked ship frame with the walking player and station colliders. */
+  exitToStation(position, rotation) {
+    const attached = [];
+    try {
+      for (const entity of this.demo.starterStation.colliderEntities.values()) {
+        this.flight.frames.attach(entity, this.ship);
+        attached.push(entity);
+      }
+      this.flight.ownership.exitVehicle(this.player, {
+        position,
+        frame: this.ship,
+        isSafePosition: () => true,
+      });
+      this.flight.frames.teleport(this.player, { position, rotation });
+      this.stationOnFoot = true;
+    } catch (error) {
+      for (const entity of attached) this.flight.frames.detach(entity);
+      throw error;
     }
   }
 

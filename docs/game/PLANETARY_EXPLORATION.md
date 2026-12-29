@@ -88,12 +88,25 @@ are skipped, not owed later. This does not use personal storage or ship cargo.
 Consumption continues while away, and its timers are saved; no time passes
 while the game is closed. Older saves start the timers from zero.
 
+One background trader alternates buying and selling one refined metal at that market
+every 120 simulation seconds, using its own limited credits and inventory.
+Blocked attempts are skipped. It uses the same prices and transaction rules as
+the player, without accessing player storage or cargo. Its account and timer
+are saved, continue while away, and do not advance while the game is closed.
+Older saves start with a fresh trader. Set `traderIntervalSeconds` in the
+exploration options to configure the interval for a new trader; saves retain
+their configured interval.
+
 In the exploration panel, select an **EXPLORATION SAVE SLOT** and use **SAVE
 FLIGHT/SHIP** or **LOAD FLIGHT/SHIP**. Saves require the Electron application.
 Saving is available during conventional space or planetary flight, and while
 landed whether piloting or on foot. Landing, takeoff, boarding/exiting, cruise
 or jump travel, and the sector map must be finished/closed before saving.
-Undock from the starter station before saving. Its storage and facility jobs
+Saving is also available fully docked at the starter station, aboard the ship
+or on foot in its hangar, corridor or concourse. Docking and undocking
+transitions must finish first. Loading restores station-relative ship and
+player poses, the reserved port, walking/pilot ownership and camera state;
+station colliders are rebuilt before simulation resumes. Its storage and facility jobs
 are saved together; a running job resumes with its remaining simulation time
 and does not advance while the game is closed. Older refinery jobs are restored;
 older saves without production jobs start with idle facilities.

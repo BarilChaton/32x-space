@@ -1213,7 +1213,7 @@ const withPlanetarySaveControls = async (operation) => {
 };
 const handlePlanetarySave = () =>
   withPlanetarySaveControls(async () => {
-    if (engine.simulationPaused)
+    if (engine.simulationPaused && !pauseMenu.open)
       throw new Error('Exit or reload the demo before saving.');
     const snapshot = planetaryExplorationDemo.captureSaveState();
     const id = planetarySaveSlot.value;
