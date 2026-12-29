@@ -68,6 +68,8 @@ export const PLANETARY_WALK_BINDINGS = {
     { type: 'key', code: 'KeyQ' },
     { type: 'button', index: 14 },
   ],
+  uiConfirm: [{ type: 'button', index: 0 }],
+  uiBack: [{ type: 'button', index: 1 }],
   toggleMarket: [
     { type: 'key', code: 'KeyV' },
     { type: 'button', index: 8 },
@@ -163,6 +165,13 @@ export class PlanetaryShipSurface {
 
     this.suitToolHud = new SuitToolHud();
     this.stationStorageHud = new StationStorageHud();
+    this.pendingStationAction = null;
+
+    this.stationStorageHud.setActionHandler((action) => {
+      if (this.stationStorageOpen) {
+        this.pendingStationAction = action;
+      }
+    });
     this.suitMultiTool = new SuitMultiTool(
       demo.engine.scene,
       demo.engine.camera,
@@ -234,6 +243,17 @@ export class PlanetaryShipSurface {
               quantity: [1, 10, 25][this.marketQuantityIndex],
             }
             : null,
+          {
+            facilities: this.demo.productionFacilities,
+            facilityIndex: this.stationFacilityIndex,
+            recipeIndex: this.stationRecipeIndex,
+          },
+        );
+
+        this.stationStorageHud.updatePointer(
+          this.stationStorageOpen,
+          this.input,
+          delta,
         );
 
         this.suitToolHud.update({
@@ -407,10 +427,116 @@ export class PlanetaryShipSurface {
     const available = this.canUseStationStorage();
 
     if (this.stationStorageOpen) {
-      if (!input || !available || input.getAction('inventory').pressed) {
+      if (
+        input?.activeDevice === 'gamepad' &&
+        input.getAction('uiConfirm').pressed
+      ) {
+        this.stationStorageHud?.activatePointer();
+      }
+
+      const queuedAction = this.pendingStationAction;
+      this.pendingStationAction = null;
+
+      const originalInput = input;
+
+      // Feed a clicked button into the same action handling used
+      // by the existing keyboard and controller shortcuts.
+      if (input && queuedAction) {
+        input = Object.create(originalInput);
+
+        input.getAction = (action) => {
+          const state = originalInput.getAction(action);
+
+          return queuedAction === action
+            ? { ...state, pressed: true }
+            : state;
+        };
+      }
+
+      if (
+        !input ||
+        !available ||
+        input.getAction('inventory').pressed ||
+        input.getAction('releaseMouse').pressed ||
+        input.getAction('uiBack').pressed
+      ) {
         this.stationStorageOpen = false;
         this.marketOpen = false;
         this.stationStorageMessage = '';
+
+        if (this.characterSystem) {
+          this.characterSystem.enabled =
+            this.previousCharacterEnabled ?? true;
+        }
+
+        if (originalInput?.mouseDelta) {
+          originalInput.mouseDelta.x = 0;
+          originalInput.mouseDelta.y = 0;
+        }
+
+        if (originalInput) {
+          originalInput.hasMousePosition = false;
+        }
+
+        return true;
+      }
+
+      // Handle a facility or recipe selected from the lists.
+      if (
+        !this.marketOpen &&
+        typeof queuedAction === 'string'
+      ) {
+        const match = /^(facility|recipe):(\d+)$/.exec(
+          queuedAction,
+        );
+
+        if (match) {
+          const index = Number(match[2]);
+          const facilities = this.demo.productionFacilities;
+
+          if (
+            match[1] === 'facility' &&
+            index < facilities.length
+          ) {
+            this.stationFacilityIndex = index;
+
+            // The new facility may have a different recipe list.
+            this.stationRecipeIndex = 0;
+            this.stationStorageMessage = '';
+          } else if (match[1] === 'recipe') {
+            const recipes = facilityRecipes(
+              facilities[this.stationFacilityIndex],
+            );
+
+            if (index < recipes.length) {
+              this.stationRecipeIndex = index;
+              this.stationStorageMessage = '';
+            }
+          }
+
+          return true;
+        }
+      }
+
+      // Select a good from the market list.
+      if (
+        this.marketOpen &&
+        typeof queuedAction === 'string' &&
+        queuedAction.startsWith('market:')
+      ) {
+        const goodId = queuedAction.slice(
+          'market:'.length,
+        );
+
+        const index = Object.keys(MARKET_GOODS).indexOf(
+          goodId,
+        );
+
+        if (index >= 0) {
+          this.marketGoodIndex = index;
+          this.stationStorageMessage = '';
+        }
+
         return true;
       }
 
@@ -519,6 +645,24 @@ export class PlanetaryShipSurface {
     if (available && input?.getAction('interact').pressed) {
       this.stationStorageOpen = true;
       this.stationStorageMessage = '';
+
+      this.pendingStationAction = null;
+
+      if (this.characterSystem) {
+        this.previousCharacterEnabled =
+          this.characterSystem.enabled;
+
+        this.characterSystem.enabled = false;
+      }
+
+      this.character?.velocity?.set(0, 0, 0);
+
+      if (
+        typeof document !== 'undefined' &&
+        document.pointerLockElement === input.canvas
+      ) {
+        document.exitPointerLock?.();
+      }
 
       this.inventoryVisible = false;
       this.miningRockId = null;
