@@ -55,7 +55,9 @@ import { initializeSettledStations } from '../stations/stationGenerator.js';
 import { StationVisuals } from '../stations/stationVisuals.js';
 import { getStationDestination } from '../stations/stationPositions.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
+import { isStationInteriorPosition } from '../stations/stationInterior.js';
 import { StationStorage } from '../stations/stationStorage.js';
+import { StationFacilities } from '../stations/stationFacilities.js';
 import { StationMarket } from '../economy/stationMarket.js';
 import { MarketProduction } from '../economy/marketProduction.js';
 import { MarketConsumption } from '../economy/marketConsumption.js';
@@ -191,6 +193,7 @@ export class PlanetaryExplorationEnvironment {
     this.bodyMotionSystem = this.engine.world.addSystem({
       fixedUpdate: (delta) => {
         this.updateBodyMotion(delta);
+        this.stationVisuals?.updateColliders();
         this.updateStationVelocityAssist(delta);
       },
     });
@@ -243,7 +246,7 @@ export class PlanetaryExplorationEnvironment {
       seed,
       layoutVersion: this.stationLayoutVersion,
     });
-    this.stationVisuals = new StationVisuals(this.engine.scene, universe);
+    this.stationVisuals = new StationVisuals(this.engine.scene, universe, this);
     this.stationVisuals.setActiveSystem(
       initialSystemId,
       this.travel.currentPresentation?.solarSystem,
@@ -425,6 +428,10 @@ export class PlanetaryExplorationEnvironment {
 
   /** Keeps station production in the world, independent of loaded system environments. */
   initializeStarterStationProduction() {
+    this.generatedStationFacilities = new StationFacilities(
+      this.stationStorage,
+      this.starterStation.id,
+    );
     this.marketProduction = new MarketProduction(
       this.stationMarket,
       this.starterStation.id,
@@ -457,12 +464,20 @@ export class PlanetaryExplorationEnvironment {
         for (const facility of this.productionFacilities) {
           facility.fixedUpdate(delta);
         }
+        this.generatedStationFacilities.fixedUpdate(delta);
 
         this.marketProduction.fixedUpdate(delta);
         this.marketConsumption.fixedUpdate(delta);
         this.marketTrader.fixedUpdate(delta);
       },
     });
+  }
+
+  /** Returns the facilities belonging to the selected stable station ID. */
+  facilitiesForStation(stationId) {
+    return stationId === this.starterStation.id
+      ? this.productionFacilities
+      : this.generatedStationFacilities.forStation(stationId);
   }
 
   /** Reports conventional velocities in stellar axes, independently of render-origin shifts. */
@@ -1012,6 +1027,8 @@ export class PlanetaryExplorationEnvironment {
         job: facility.serializeJob(),
       })),
     };
+    gameState.generatedStationFacilities =
+      this.generatedStationFacilities.serialize();
     gameState.playerMultiTool = {
       ...this.playerMultiTool,
       stats: { ...this.playerMultiTool.stats },
@@ -1098,7 +1115,15 @@ export class PlanetaryExplorationEnvironment {
         type: facility.type,
       }).restoreJob(jobs[index]);
     });
-    this.stationStorage.restore(gameState.stationStorage ?? null);
+    const restoredStorage = new StationStorage();
+    restoredStorage.restore(gameState.stationStorage ?? null);
+    const restoredFacilities = new StationFacilities(
+      restoredStorage,
+      this.starterStation.id,
+    );
+    restoredFacilities.restore(gameState.generatedStationFacilities ?? null);
+    this.stationStorage = restoredStorage;
+    this.generatedStationFacilities = restoredFacilities;
     this.stationMarket = restoredMarket;
     this.marketProduction = restoredMarketProduction;
     this.marketConsumption = restoredMarketConsumption;
@@ -1254,7 +1279,7 @@ export class PlanetaryExplorationEnvironment {
     let astronomicalPosition;
     let rotation;
     let body = null;
-    const dock = saved.docking;
+    let dock = saved.docking;
     let dockStation = null;
     if (dock) {
       const station =
@@ -1267,21 +1292,40 @@ export class PlanetaryExplorationEnvironment {
         !station ||
         station.systemId !== saved.systemId ||
         station.bodyId !== dock.bodyId ||
-        station.primaryPortId !== dock.portId ||
+        !this.stationDocking.getPort(station, dock.portId)?.operational ||
         (station === this.starterStation &&
           saved.selectedBodyId !== station.bodyId) ||
-        (station !== this.starterStation && dock.onFoot)
+        (dock.version === 2 &&
+          station.interior?.version !== dock.interiorVersion)
       ) {
         throw new Error('The saved station or docking port is unavailable.');
       }
       dockStation = station;
+      if (dock.version === 2) {
+        const rotation = station.group.quaternion;
+        const toSystemPose = (pose) => ({
+          position: new THREE.Vector3(...pose.position)
+            .applyQuaternion(rotation)
+            .toArray(),
+          rotation: rotation
+            .clone()
+            .multiply(new THREE.Quaternion(...pose.rotation))
+            .toArray(),
+        });
+        dock = {
+          ...dock,
+          ship: toSystemPose(dock.ship),
+          player: toSystemPose(dock.player),
+        };
+      }
       if (station !== this.starterStation) {
         const collision = world.getComponent(ship, VehicleCollisionComponent);
         if (!collision) {
           throw new Error('Saved ship collision bounds are unavailable.');
         }
-        const expected = station.dockingOffset
-          .clone()
+        const expected = new THREE.Vector3(
+          ...this.stationDocking.getPort(station, dock.portId).position,
+        )
           .add(new THREE.Vector3(0, collision.halfExtents.y + 2, 0))
           .applyQuaternion(station.group.quaternion);
         if (
@@ -1477,11 +1521,14 @@ export class PlanetaryExplorationEnvironment {
     );
     if (dock) {
       if (dockStation === this.starterStation) this.starterStation.updateColliders();
+      else this.stationVisuals.updateColliders();
       this.physics.fixedUpdate(1 / 60);
       if (
         (dockStation === this.starterStation &&
           this.starterStation.colliderEntities.size !==
             this.starterStation.solidParts.length) ||
+        (dockStation !== this.starterStation &&
+          dockStation.colliderEntities.size !== dockStation.solidParts.length) ||
         !this.physics.boxClear(
           ship,
           world.getComponent(ship, TransformComponent).position,
@@ -1505,6 +1552,27 @@ export class PlanetaryExplorationEnvironment {
         const halfHeight = dock.crouched
           ? character.config.crouchingHalfHeight
           : character.config.standingHalfHeight;
+        if (dockStation !== this.starterStation) {
+          const inverse = dockStation.group.quaternion.clone().invert();
+          const local = new THREE.Vector3(...dock.player.position)
+            .applyQuaternion(inverse);
+          const up = new THREE.Vector3(0, 1, 0)
+            .applyQuaternion(playerPose.rotation)
+            .applyQuaternion(inverse);
+          if (
+            !isStationInteriorPosition(
+              dockStation.interior,
+              local.toArray(),
+              halfHeight,
+              character.config.radius,
+            ) ||
+            up.y < 0.999
+          ) {
+            throw new Error(
+              'Saved player position is outside the station interior.',
+            );
+          }
+        }
         if (
           !this.physics.capsuleClear(
             player,
@@ -1522,6 +1590,7 @@ export class PlanetaryExplorationEnvironment {
       this.stationDocking.restoreDocked(
         new THREE.Vector3(...dock.ship.position),
         dockStation,
+        dock.portId,
       );
       if (dock.onFoot) {
         this.surface.exitToStation(playerPose.position, playerPose.rotation);

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as THREE from 'three';
 import { InputManager } from '../src/engine/input/inputManager.js';
 import {
   PLANETARY_WALK_BINDINGS,
@@ -11,6 +12,9 @@ import { FACILITY_TYPES } from '../src/game/resources/productionRecipes.js';
 import { facilityRecipes } from '../src/demos/stationStorageHud.js';
 import { SuitInventory } from '../src/game/resources/suitInventory.js';
 import { StationStorage } from '../src/game/stations/stationStorage.js';
+import { StationFacilities } from '../src/game/stations/stationFacilities.js';
+import { StationMarket } from '../src/game/economy/stationMarket.js';
+import { stationConsolePosition } from '../src/game/stations/stationInteriorDetails.js';
 
 function fixture() {
   const previousWindow = globalThis.window;
@@ -59,21 +63,32 @@ function fixture() {
     inventory,
   });
   const shipCargo = new SuitInventory();
+  const generatedFacilities = new StationFacilities(stationStorage, 'starter');
   const surface = Object.create(PlanetaryShipSurface.prototype);
   Object.assign(surface, {
     demo: {
       starterStation: { id: 'starter' },
+      stationDocking: { reservedStation: { id: 'starter' } },
       stationStorage,
       shipCargo,
       productionFacility: facility,
       productionFacilities: [facility, assembler],
+      stationMarket: new StationMarket(),
+      facilitiesForStation: (id) =>
+        id === 'starter'
+          ? [facility, assembler]
+          : generatedFacilities.forStation(id),
     },
     stationStorageOpen: false,
     stationStorageMessage: '',
     stationFacilityIndex: 0,
     stationRecipeIndex: 0,
+    marketOpen: false,
+    marketGoodIndex: 0,
+    marketQuantityIndex: 0,
     canUseStationStorage: () => true,
   });
+
   const hud = new StationStorageHud();
   function step() {
     input.beginStep();
@@ -117,6 +132,119 @@ function fixture() {
     },
   };
 }
+
+for (const controls of [
+  {
+    name: 'keyboard',
+    open: ['KeyE'],
+    transfer: ['KeyB'],
+    start: ['KeyR'],
+    market: ['KeyV'],
+    buy: ['KeyN'],
+  },
+  {
+    name: 'gamepad',
+    open: [null, 2],
+    transfer: [null, 4],
+    start: [null, 12],
+    market: [null, 8],
+    buy: [null, 5],
+  },
+])
+  test(`${controls.name} generated console uses its own storage, market and production`, () => {
+    const f = fixture();
+    try {
+      const { demo } = f.surface;
+      demo.stationDocking = { reservedStation: { id: 'generated-a' } };
+      const a = demo.stationStorage.forStation('generated-a');
+      const b = demo.stationStorage.forStation('generated-b');
+      const market = demo.stationMarket;
+      const starterMarket = structuredClone(
+        market.forStation('starter').inventory.serialize(),
+      );
+      const otherMarket = structuredClone(
+        market.forStation('generated-b').inventory.serialize(),
+      );
+      f.inventory.add('copper_ore', 4);
+      b.add('iron', 7);
+      f.shipCargo.add('iron', 100);
+      f.press(...controls.open);
+      f.press(...controls.transfer);
+      assert.equal(a.slots.filter(Boolean).length, 4);
+      assert.equal(f.inventory.slots[0].quantity, 4);
+      assert.equal(b.slots[0].quantity, 7);
+      f.press(...controls.start);
+      assert.equal(demo.facilitiesForStation('generated-a')[0].isRunning, true);
+      assert.equal(f.facility.isRunning, false);
+      f.press(...controls.market);
+      const price = market.quote('generated-a', 'iron').stationSellsFor;
+      const credits = market.playerCredits;
+      f.press(...controls.buy);
+      assert.equal(market.playerCredits, credits - price);
+      assert.equal(market.quote('generated-a', 'iron').stock, 99);
+      assert.equal(f.shipCargo.slots[0].resource, 'iron');
+      assert.deepEqual(
+        market.forStation('starter').inventory.serialize(),
+        starterMarket,
+      );
+      assert.deepEqual(
+        market.forStation('generated-b').inventory.serialize(),
+        otherMarket,
+      );
+      f.press(...controls.transfer);
+      assert.equal(market.quote('generated-a', 'iron').stock, 100);
+    } finally {
+      f.close();
+    }
+  });
+
+test('generated console proximity follows the station rotation and docked identity', () => {
+  const surface = Object.create(PlanetaryShipSurface.prototype);
+  const interior = {
+    floorY: 200,
+    room: { position: [0, 200, 150], size: [50, 8, 50] },
+  };
+  const rotation = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 0, 1),
+    Math.PI / 2,
+  );
+  const station = {
+    id: 'generated',
+    systemId: 'system',
+    bodyId: 'body',
+    interior,
+    group: { quaternion: rotation },
+    getOffsetAt: () => new THREE.Vector3(10, 20, 30),
+  };
+  const body = new THREE.Vector3(100, 200, 300);
+  const position = new THREE.Vector3(...stationConsolePosition(interior))
+    .applyQuaternion(rotation)
+    .add(body)
+    .add(new THREE.Vector3(10, 20, 30));
+  Object.assign(surface, {
+    stationOnFoot: true,
+    player: 1,
+    controller: { target: 1, seat: null },
+    input: { activeContext: 'demo.planetary-walk' },
+    world: { getComponent: () => ({ position }) },
+    demo: {
+      starterStation: { id: 'starter' },
+      stationDocking: { mode: 'docked', reservedStation: station },
+      travel: {
+        currentPresentation: { elapsed: 0 },
+        navigation: { currentSystemId: 'system' },
+      },
+      getBodyPosition: () => body,
+    },
+  });
+  assert.equal(surface.canUseStationStorage(), true);
+  position.x += 4;
+  assert.equal(surface.canUseStationStorage(), false);
+  position.x -= 4;
+  surface.stationStorageOpen = true;
+  surface.stationStorageId = 'another-station';
+  assert.equal(surface.canUseStationStorage(), false);
+});
 
 for (const device of [
   {

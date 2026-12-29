@@ -29,6 +29,7 @@ import { PlanetCompassHud } from './planetCompassHud.js';
 import { SuitMultiTool } from './suitMultiTool.js';
 import { getGood } from '../game/resources/goodsCatalogue.js';
 import { MARKET_GOODS } from '../game/economy/stationMarketPrices.js';
+import { stationConsolePosition } from '../game/stations/stationInteriorDetails.js';
 import {
   facilityName,
   facilityRecipes,
@@ -106,6 +107,7 @@ export class PlanetaryShipSurface {
     this.stationOnFoot = false;
     this.stationBoardingDelay = 0;
     this.stationStorageOpen = false;
+    this.stationStorageId = null;
     this.stationStorageMessage = '';
     this.marketOpen = false;
     this.marketGoodIndex = 0;
@@ -225,8 +227,12 @@ export class PlanetaryShipSurface {
         this.updateHud();
         this.updatePlanetCompass();
 
+        const stationId = this.stationStorageId;
+        const facilities = this.stationStorageOpen
+          ? this.demo.facilitiesForStation(stationId)
+          : this.demo.productionFacilities;
         const stationInventory = this.stationStorageOpen
-          ? this.demo.stationStorage.forStation(this.demo.starterStation.id)
+          ? this.demo.stationStorage.forStation(stationId)
           : null;
 
         this.stationStorageHud.update(
@@ -234,20 +240,20 @@ export class PlanetaryShipSurface {
           stationInventory,
           this.demo.shipCargo,
           this.stationStorageMessage,
-          this.demo.productionFacilities[this.stationFacilityIndex],
+          facilities[this.stationFacilityIndex],
           facilityRecipes(
-            this.demo.productionFacilities[this.stationFacilityIndex],
+            facilities[this.stationFacilityIndex],
           )[this.stationRecipeIndex],
           this.marketOpen
             ? {
               market: this.demo.stationMarket,
-              stationId: this.demo.starterStation.id,
+              stationId,
               goodId: Object.keys(MARKET_GOODS)[this.marketGoodIndex],
               quantity: [1, 10, 25][this.marketQuantityIndex],
             }
             : null,
           {
-            facilities: this.demo.productionFacilities,
+            facilities,
             facilityIndex: this.stationFacilityIndex,
             recipeIndex: this.stationRecipeIndex,
           },
@@ -384,7 +390,7 @@ export class PlanetaryShipSurface {
   }
 
   canUseStationStorage() {
-    const station = this.demo.starterStation;
+    const station = this.demo.stationDocking?.reservedStation;
     const record = this.demo.travel.currentPresentation;
 
     if (
@@ -392,11 +398,14 @@ export class PlanetaryShipSurface {
       !this.onFoot ||
       !station ||
       !record ||
-      !station.layout ||
-      station.layout.version < 4 ||
       this.demo.stationDocking?.mode !== 'docked' ||
+      (this.stationStorageOpen && this.stationStorageId !== station.id) ||
       this.demo.travel.navigation.currentSystemId !== station.systemId ||
-      this.demo.activeBodyId !== station.bodyId ||
+      (station === this.demo.starterStation &&
+        (station.layout?.version < 4 ||
+          !station.layout ||
+          this.demo.activeBodyId !== station.bodyId)) ||
+      (station !== this.demo.starterStation && !station.interior) ||
       this.demo.travel.mapOpen ||
       this.input.activeContext !== CONTEXT
     ) {
@@ -413,12 +422,11 @@ export class PlanetaryShipSurface {
       return false;
     }
 
-    // Position of the left-hand concourse console.
-    const terminal = body
-      .clone()
-      .add(offset)
-      .add(station.dockingOffset)
-      .add(new THREE.Vector3(-27, 0.525, 190));
+    const local = station.interior
+      ? new THREE.Vector3(...stationConsolePosition(station.interior))
+          .applyQuaternion(station.group.quaternion)
+      : station.dockingOffset.clone().add(new THREE.Vector3(-27, 0.525, 190));
+    const terminal = body.clone().add(offset).add(local);
 
     return player.position.distanceTo(terminal) <= 3;
   }
@@ -463,6 +471,7 @@ export class PlanetaryShipSurface {
         input.getAction('uiBack').pressed
       ) {
         this.stationStorageOpen = false;
+        this.stationStorageId = null;
         this.marketOpen = false;
         this.stationStorageMessage = '';
 
@@ -494,7 +503,7 @@ export class PlanetaryShipSurface {
 
         if (match) {
           const index = Number(match[2]);
-          const facilities = this.demo.productionFacilities;
+          const facilities = this.demo.facilitiesForStation(this.stationStorageId);
 
           if (
             match[1] === 'facility' &&
@@ -583,7 +592,7 @@ export class PlanetaryShipSurface {
             : 'buy';
 
           const result = this.demo.stationMarket.trade(
-            this.demo.starterStation.id,
+            this.stationStorageId,
             this.demo.shipCargo,
             goodIds[this.marketGoodIndex],
             quantities[this.marketQuantityIndex],
@@ -602,9 +611,9 @@ export class PlanetaryShipSurface {
       }
 
       const station = this.demo.stationStorage.forStation(
-        this.demo.starterStation.id,
+        this.stationStorageId,
       );
-      const facilities = this.demo.productionFacilities;
+      const facilities = this.demo.facilitiesForStation(this.stationStorageId);
       const facility = facilities[this.stationFacilityIndex];
       const recipes = facilityRecipes(facility);
 
@@ -645,6 +654,9 @@ export class PlanetaryShipSurface {
     }
 
     if (available && input?.getAction('interact').pressed) {
+      this.stationStorageId = this.demo.stationDocking.reservedStation.id;
+      this.stationFacilityIndex = 0;
+      this.stationRecipeIndex = 0;
       this.stationStorageOpen = true;
       this.stationStorageMessage = '';
 
@@ -677,11 +689,12 @@ export class PlanetaryShipSurface {
   }
 
   requestStationExit() {
-    if (this.demo.stationDocking?.reservedStation !== this.demo.starterStation) {
-      this.demo.landing.notify('NO INTERIOR OR SERVICES AT THIS STATION');
+    const docking = this.demo.stationDocking;
+    if (docking?.mode !== 'docked' || this.controller.seat !== this.ship) {
+      this.demo.landing.notify('EXIT REQUIRES A DOCKED PILOT SEAT');
       return;
     }
-    const station = this.demo.starterStation;
+    const station = docking.reservedStation;
     const record = this.demo.travel.currentPresentation;
 
     const body = station ? this.demo.getBodyPosition(station.bodyId) : null;
@@ -702,14 +715,29 @@ export class PlanetaryShipSurface {
     const characterHeight =
       this.character.config.standingHalfHeight + this.character.config.radius;
 
-    // Spawn beside the docked ship, just above the landing pad.
+    const port = docking.getPort(station, docking.reservedPortId);
+    const rotation = station.group.quaternion.clone();
+    const collision = this.world.getComponent(
+      this.ship,
+      VehicleCollisionComponent,
+    );
+    if (!port?.operational || !collision) {
+      this.demo.landing.notify('STATION BAY UNAVAILABLE');
+      return;
+    }
+    // Keep the exit outside the full supported ship footprint.
+    const side = Math.max(
+      18,
+      collision.halfExtents.x + this.character.config.radius + 3,
+    );
     const position = body
       .clone()
       .add(offset)
-      .add(station.dockingOffset)
-      .add(new THREE.Vector3(18, characterHeight + 0.1, 0));
-
-    const rotation = new THREE.Quaternion();
+      .add(
+        new THREE.Vector3(...port.position)
+          .add(new THREE.Vector3(side, characterHeight + 0.1, 0))
+          .applyQuaternion(rotation),
+      );
 
     if (
       !this.physics.capsuleClear(
@@ -729,6 +757,7 @@ export class PlanetaryShipSurface {
 
       this.character.velocity.set(0, 0, 0);
       this.character.pitch = 0;
+      this.character.crouched = false;
 
       this.demo.landing.notify('STATION HANGAR');
     } catch (error) {
@@ -742,7 +771,8 @@ export class PlanetaryShipSurface {
   exitToStation(position, rotation) {
     const attached = [];
     try {
-      for (const entity of this.demo.starterStation.colliderEntities.values()) {
+      const station = this.demo.stationDocking.reservedStation;
+      for (const entity of station.colliderEntities.values()) {
         this.flight.frames.attach(entity, this.ship);
         attached.push(entity);
       }
@@ -889,7 +919,8 @@ export class PlanetaryShipSurface {
     this.flight.ownership.enterVehicle(this.player, this.ship);
 
     if (stationBoarding) {
-      for (const entity of this.demo.starterStation.colliderEntities.values()) {
+      const station = this.demo.stationDocking.reservedStation;
+      for (const entity of station.colliderEntities.values()) {
         this.flight.frames.detach(entity);
       }
 

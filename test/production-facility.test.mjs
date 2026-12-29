@@ -312,6 +312,63 @@ function explorationFixture() {
   return demo;
 }
 
+test('generated station markets and concurrent jobs remain isolated across save and load', () => {
+  const source = explorationFixture();
+  const target = explorationFixture();
+  try {
+    const starter = source.stationStorage.forStation(source.starterStation.id);
+    starter.add('iron', 9);
+    const a = source.stationStorage.forStation('station-a');
+    const b = source.stationStorage.forStation('station-b');
+    a.add('iron', 100);
+    b.add('copper_ore', 100);
+    const [refineryA] = source.facilitiesForStation('station-a');
+    const [refineryB] = source.facilitiesForStation('station-b');
+    assert.equal(refineryA.start('industrial_refined_metal').success, true);
+    assert.equal(refineryB.start('industrial_refined_copper').success, true);
+    assert.equal(source.stationMarket.trade('station-a', source.shipCargo, 'iron', 1, 'buy').success, true);
+    source.engine.world.fixedUpdate(20);
+    const state = JSON.parse(JSON.stringify(source.captureSaveState().gameState));
+    target.restoreStationState(state);
+    assert.deepEqual(target.stationMarket.serialize(), state.stationMarket);
+    assert.deepEqual(target.stationStorage.serialize(), state.stationStorage);
+    assert.equal(target.facilitiesForStation('station-a')[0].remainingSeconds, 40);
+    assert.equal(target.facilitiesForStation('station-b')[0].remainingSeconds, 40);
+    assert.strictEqual(target.facilitiesForStation('station-a')[0].storage, target.stationStorage.forStation('station-a'));
+    target.engine.world.fixedUpdate(40);
+    assert.equal(count(target.stationStorage.forStation('station-a'), 'refined_metal'), 50);
+    assert.equal(count(target.stationStorage.forStation('station-b'), 'refined_copper'), 50);
+    assert.equal(count(target.stationStorage.forStation(target.starterStation.id), 'iron'), 9);
+    assert.equal(count(target.stationStorage.forStation(target.starterStation.id), 'refined_metal'), 0);
+    assert.equal(target.stationMarket.quote('station-a', 'iron').stock, 99);
+    assert.equal(target.stationMarket.quote('station-b', 'iron').stock, 100);
+  } finally {
+    source.engine.world.dispose();
+    target.engine.world.dispose();
+  }
+});
+
+test('legacy saves clear generated jobs and malformed jobs do not replace existing state', () => {
+  const demo = explorationFixture();
+  try {
+    const inventory = demo.stationStorage.forStation('station-a');
+    inventory.add('iron', 100);
+    const [facility] = demo.facilitiesForStation('station-a');
+    facility.start('industrial_refined_metal');
+    const state = demo.captureSaveState().gameState;
+    state.generatedStationFacilities.stations[0].facilities[0].job.remainingSeconds = -1;
+    assert.throws(() => demo.restoreStationState(state), TypeError);
+    assert.strictEqual(demo.stationStorage.forStation('station-a'), inventory);
+    assert.equal(facility.isRunning, true);
+    delete state.generatedStationFacilities;
+    demo.restoreStationState(state);
+    assert.equal(demo.facilitiesForStation('station-a')[0].isRunning, false);
+    assert.equal(count(demo.stationStorage.forStation('station-a'), 'iron'), 100);
+  } finally {
+    demo.engine.world.dispose();
+  }
+});
+
 test('starter refinery keeps its original storage through system transitions', async () => {
   const demo = explorationFixture();
   const world = demo.engine.world;

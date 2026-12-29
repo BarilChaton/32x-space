@@ -41,16 +41,24 @@ stable selected body ID into the same field; generated bodies and their render
 resources are regenerated rather than serialized.
 
 Exploration flight snapshots optionally include `planetaryExploration.docking`
-(version 1) for a docked station: stable station/body/port IDs, ship and
-player poses relative to the station centre in system axes, on-foot status,
-character pitch and crouch. Generated stations use a fixed orientation in system
-axes; their saved ship pose is checked against the regenerated external berth.
-Port reservations, starter-station collision cover and moving-frame attachments are rebuilt while
+(version 1 or 2) for a docked station: stable station/body/port IDs, ship and
+player poses, on-foot status, character pitch and crouch. Version 1 retains
+offsets from the station centre in system axes and remains the starter-station
+format. Generated stations now write version 2 with station-local positions and
+rotations and `interiorVersion: 1`; older generated version 1 docks still load.
+The ship pose is checked against the regenerated assigned berth. On-foot
+generated poses must have deck support, headroom, an upright capsule and collision
+clearance. Port reservations, station collision cover and moving-frame attachments are rebuilt while
 paused. Snapshots without this optional field retain their original flight
 or surface load behavior; no envelope migration is required.
 Settled station records are regenerated from the seed and station configuration;
 older manifests without station settings use version 1 defaults. Existing
 starter station IDs and the player and economy state keyed by them are retained.
+Generated-station markets and station storage use the existing stable-ID keyed
+economy saves. `generatedStationFacilities` stores each visited generated
+station's facility jobs separately; it is optional in older saves, which restore
+generated facilities idle. Jobs reconnect to their own restored storage and
+advance only during fixed simulation steps, not while the application is closed.
 
 `world.entities` contains only entities with a `PersistentEntityComponent`.
 Every entity and relationship uses its stable string ID, never the transient

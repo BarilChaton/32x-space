@@ -82,15 +82,53 @@ copper (60 seconds each). The component factory converts 20 refined metal and
 20 refined copper to 5 electronics (45 seconds), or makes the existing hull
 component batch. Jobs are started manually and facilities share storage.
 
-Generated stations have a cyan external docking pad facing away from their
-host body. Approach above the pad in conventional flight and slow to at most
+Generated stations have five enclosed docking bays facing away from their
+host body, each with a clear opening in its roof. Approach above a bay in conventional flight and slow to at most
 40 m/s relative to the station; docking engages automatically. Q cancels the
-assist and T (D-pad up) undocks. These external berths have no interiors,
-storage or markets yet: the pilot stays aboard, and starter-station services
-are not available there. Station-relative velocity assistance helps match
-the host's orbital motion near a station. The generated exterior has no
-free-flight collision cover yet; its docking berth and approach are kept clear
-of its visual geometry.
+assist. Once fully docked, E (gamepad west) exits beside the ship at its assigned
+bay. Enclosed, lit corridors connect every bay to a shared room. Floors, walls
+and ceilings use deterministic station-local geometry and collision cover;
+the docking shafts remain open. Ribs, panels, lights and safety markings frame
+the bays. Corridor supports, panels, cyan lights and amber doorway accents
+frame the routes, with seed-selected benches, crates and maintenance panels
+along the walls. Seeded, role-dependent furniture, wall panels, structural
+supports, cyan lights and amber markings decorate the shared room.
+These details are visual-only and kept clear of central walkways and bay
+entrances; existing collision and saved positions are unchanged. Use the existing walking controls and ship
+locator, return within boarding range, and press E/west to board. T (D-pad up)
+undocks only after boarding. The marked console at the right-hand side of the
+shared room offers the same storage, market and production controls as the
+starter terminal. Each station has separate market stock and credits, and
+separate storage and facilities; the player's credits and docked ship cargo
+travel with the player. Market stock and personal station storage are separate:
+buy goods into the ship and transfer them to storage to use them in production.
+Jobs use the existing recipes and continue in simulation time while away.
+Generated stations do not have NPCs or the starter station's background
+market simulation. Station-relative velocity assistance helps match
+the host's orbital motion near a station. Nearby generated exterior modules have
+collision cover, with clear vertical approaches to each berth. The selected
+berth stays reserved until undocking or cancellation; its stable station and
+port IDs are saved while docked. Existing single-port saves retain their primary
+berth. The player and station colliders share the docked ship's moving frame;
+orbital movement and floating-origin rebases preserve their local poses.
+Station cruise and NPC docking remain unavailable.
+
+Manual generated-station checks:
+
+- Dock at a secondary bay around a moving planet or moon, then press E/west.
+  Confirm the exit is beside that ship, the floor is solid, and the ship stays put
+  relative to the bay while looking around.
+- Walk through the lit corridors to the shared room and other bays. Check wall
+  blocking, jumping/crouching and the ship locator on the return route.
+- Inspect bay roofs and entrances from inside and outside, and check that
+  furnishings are player-scaled and do not obscure exits or boarding points.
+- Save on foot in a corridor and standing or crouched in the room, load, and confirm the same station,
+  position, orientation and reserved bay. Return, board and undock.
+- At two generated stations, trade, transfer cargo and start a production job.
+  Save on foot, reload, and confirm each market, storage and job remains
+  independent; finish a job and verify its outputs.
+- Revisit the starter station and check its existing hangar, concourse and
+  terminal behavior and inventory are unchanged.
 
 The starter station also consumes its own market stock: one electronics every
 300 simulation seconds and one hull component every 600 seconds. Missing goods
@@ -112,14 +150,21 @@ FLIGHT/SHIP** or **LOAD FLIGHT/SHIP**. Saves require the Electron application.
 Saving is available during conventional space or planetary flight, and while
 landed whether piloting or on foot. Landing, takeoff, boarding/exiting, cruise
 or jump travel, and the sector map must be finished/closed before saving.
-Saving is also available fully docked at a generated station aboard the ship,
+Saving is also available fully docked at a generated station aboard or on foot,
 or at the starter station aboard or on foot in its hangar, corridor or concourse. Docking and undocking
 transitions must finish first. Loading restores station-relative ship and
 player poses, the reserved port, walking/pilot ownership and camera state;
 station colliders are rebuilt before simulation resumes. Its storage and facility jobs
-are saved together; a running job resumes with its remaining simulation time
+are saved together by stable station ID, including generated station markets
+and jobs; a running job resumes with its remaining simulation time
 and does not advance while the game is closed. Older refinery jobs are restored;
 older saves without production jobs start with idle facilities.
+Older saves without generated station facilities start those facilities idle.
+Generated-station saves retain station/bay identity, interior generation version,
+and station-local ship/player poses, pitch and crouch. Loading checks the
+regenerated berth, deck support, headroom and capsule clearance before restoring
+walking ownership. Older system-axis dock saves and starter-station saves remain
+supported; meshes, colliders and runtime entity IDs are never saved here.
 Flight saves restore the current system and simulation time, ship pose and
 velocity, system/planet reference frame, pilot ownership, flight input
 settings, and cockpit/chase camera mode and look. Live thrust/steering commands
@@ -173,8 +218,7 @@ generated stations around bodies without solid terrain. Hold S or the gamepad
 left trigger to stop relative to it. Assistance begins within 2 km, ends beyond
 3 km, and changes velocity gradually; a very fast approach still requires
 time and distance to slow down. The starter station retains its existing
-docking behavior. Other station exteriors are visual-only and do not support
-docking or station cruise.
+docking behavior. Generated stations support docking but not station cruise.
 
 The debug menu (backquote) can teleport a piloted, undocked ship near planets,
 moons and stations in the current system. Arrivals use a clear offset and the

@@ -233,7 +233,7 @@ test(`generated port follows its ${host} host in ${attached ? 'planet' : 'system
       advance();
     }
     assert.equal(docking.mode, 'docked');
-    assert.match(docking.message, /no interior or services/i);
+    assert.match(docking.message, /E EXIT/);
     assert.ok(f.transform.rotation.angleTo(station.group.quaternion) < 0.001);
     const local = docking.relative.clone().applyQuaternion(
       station.group.quaternion.clone().invert(),

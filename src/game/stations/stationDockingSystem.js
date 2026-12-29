@@ -22,7 +22,7 @@ import {
 /**
  * Automatic docking at station ports.
  *
- * The docking point is a temporary stand-in for a future hangar.
+ * Reserves a bay and holds the ship in its station-relative pose.
  */
 export class StationDockingSystem {
   constructor(demo) {
@@ -41,7 +41,7 @@ export class StationDockingSystem {
   }
 
   /** Rebuilds the runtime port reservation for a saved, fully docked ship. */
-  restoreDocked(relative, station = this.demo.starterStation) {
+  restoreDocked(relative, station = this.demo.starterStation, portId = station.primaryPortId) {
     const d = this.demo;
     const ship = d.travel.flight.entity;
     const collider = d.engine.world.getComponent(
@@ -53,7 +53,7 @@ export class StationDockingSystem {
       this.busy ||
       !collider ||
       !station.portReservations.reserve(
-        station.primaryPortId,
+        portId,
         shipId,
         collider.halfExtents.toArray().map((value) => value * 2),
       )
@@ -62,6 +62,7 @@ export class StationDockingSystem {
     }
     this.reservedStation = station;
     this.reservedShipId = shipId;
+    this.reservedPortId = portId;
     this.relative.copy(relative);
     this.brakingVelocity.set(0, 0, 0);
     this.mustClear = false;
@@ -86,9 +87,9 @@ export class StationDockingSystem {
     }
 
     if (this.mode === 'docked') {
-      return this.reservedStation === this.demo.starterStation
-        ? 'DOCKED / T UNDOCK'
-        : 'DOCKED / NO INTERIOR OR SERVICES / T UNDOCK';
+      return this.demo.surface?.stationOnFoot
+        ? 'DOCKED / RETURN TO SHIP TO UNDOCK'
+        : 'DOCKED / E EXIT / T UNDOCK';
     }
 
     if (this.mode === 'departure') {
@@ -137,6 +138,9 @@ export class StationDockingSystem {
       candidate?.systemId === d.travel.navigation.currentSystemId,
     );
     let station = this.busy ? this.reservedStation : null;
+    let port = this.busy
+      ? this.getPort(station, this.reservedPortId)
+      : null;
     if (!station && transform) {
       let nearestDistance = Infinity;
       for (const candidate of candidates) {
@@ -148,16 +152,18 @@ export class StationDockingSystem {
         const offset = candidate.getOffsetAt(record?.elapsed ?? 0);
         if (!position || !offset) continue;
         const rotation = candidate.group?.quaternion ?? new THREE.Quaternion();
-        const entry = candidate.dockingOffset
-          .clone()
-          .add(new THREE.Vector3(0, candidate.dockingGateHeight + 80, 0))
-          .applyQuaternion(rotation);
-        const distance = transform.position.distanceTo(
-          position.add(offset).add(entry),
-        );
-        if (distance < nearestDistance) {
-          station = candidate;
-          nearestDistance = distance;
+        const centre = position.clone().add(offset);
+        for (const candidatePort of this.getPorts(candidate)) {
+          if (!candidatePort.operational) continue;
+          const entry = new THREE.Vector3(...candidatePort.position)
+            .add(new THREE.Vector3(0, candidatePort.gateHeight + 80, 0))
+            .applyQuaternion(rotation);
+          const distance = transform.position.distanceTo(centre.clone().add(entry));
+          if (distance < nearestDistance) {
+            station = candidate;
+            port = candidatePort;
+            nearestDistance = distance;
+          }
         }
       }
     }
@@ -167,6 +173,7 @@ export class StationDockingSystem {
 
     if (
       !station ||
+      !port ||
       !record ||
       !body ||
       !transform ||
@@ -243,7 +250,8 @@ export class StationDockingSystem {
         : new THREE.Vector3();
 
     // Hold the ship above the guide, with clearance for its collider.
-    const dock = station.dockingOffset
+    const pad = new THREE.Vector3(...port.position);
+    const dock = pad
       .clone()
       .add(
         new THREE.Vector3(
@@ -256,12 +264,12 @@ export class StationDockingSystem {
 
     // Align 80 metres above the gate before descending through it.
     // Keep this independent of the ship's height above the pad.
-    const entry = station.dockingOffset
+    const entry = pad
       .clone()
       .add(
         new THREE.Vector3(
           0,
-          station.dockingGateHeight + 80,
+          port.gateHeight + 80,
           0,
         ),
       )
@@ -275,7 +283,7 @@ export class StationDockingSystem {
       .clone()
       .sub(centre)
       .applyQuaternion(inverseRotation);
-    const gateY = station.dockingOffset.y + station.dockingGateHeight;
+    const gateY = pad.y + port.gateHeight;
 
     const radius = collider.halfExtents.length();
 
@@ -347,7 +355,7 @@ export class StationDockingSystem {
 
       if (
         !station.portReservations.reserve(
-          station.primaryPortId,
+          port.id,
           shipId,
           shipSize,
         )
@@ -357,6 +365,7 @@ export class StationDockingSystem {
 
       this.reservedStation = station;
       this.reservedShipId = shipId;
+      this.reservedPortId = port.id;
 
       this.relative.copy(transform.position).sub(centre);
 
@@ -427,6 +436,7 @@ export class StationDockingSystem {
 
     if (
       this.mode === 'docked' &&
+      !d.surface?.stationOnFoot &&
       input?.getAction('takeoff').pressed
     ) {
       this.mode = 'departure';
@@ -609,12 +619,26 @@ export class StationDockingSystem {
     }
 
     this.reservedStation.portReservations.release(
-      this.reservedStation.primaryPortId,
+      this.reservedPortId,
       this.reservedShipId,
     );
 
     this.reservedStation = null;
     this.reservedShipId = null;
+    this.reservedPortId = null;
+  }
+
+  getPorts(station) {
+    return station.bays ?? [{
+      id: station.primaryPortId,
+      operational: true,
+      position: station.dockingOffset.toArray(),
+      gateHeight: station.dockingGateHeight,
+    }];
+  }
+
+  getPort(station, portId) {
+    return this.getPorts(station).find((port) => port.id === portId);
   }
 
   dispose() {

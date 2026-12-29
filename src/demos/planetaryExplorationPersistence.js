@@ -214,18 +214,27 @@ export function capturePlanetaryFlight(demo) {
       throw new Error('The docked station reference frame is unavailable.');
     }
     centre.add(offset);
+    const stationLocal = Boolean(station.interior);
+    const inverse = station.group.quaternion.clone().invert();
     const pose = (entity) => {
       const transform = world.getComponent(entity, TransformComponent);
+      const position = transform.position.clone().sub(centre);
+      const rotation = transform.rotation.clone();
+      if (stationLocal) {
+        position.applyQuaternion(inverse);
+        rotation.premultiply(inverse);
+      }
       return {
-        position: transform.position.clone().sub(centre).toArray(),
-        rotation: transform.rotation.toArray(),
+        position: position.toArray(),
+        rotation: rotation.toArray(),
       };
     };
     snapshot.docking = {
-      version: 1,
+      version: stationLocal ? 2 : 1,
+      ...(stationLocal ? { interiorVersion: station.interior.version } : {}),
       stationId: station.id,
       bodyId: station.bodyId,
-      portId: station.primaryPortId,
+      portId: demo.stationDocking.reservedPortId,
       ship: pose(ship),
       player: pose(player),
       onFoot,
@@ -319,7 +328,8 @@ function validateStationDocking(data) {
     Math.abs(new THREE.Quaternion(...pose.rotation).lengthSq() - 1) < 0.01;
   if (
     !data ||
-    data.version !== 1 ||
+    ![1, 2].includes(data.version) ||
+    (data.version === 2 && data.interiorVersion !== 1) ||
     ![data.stationId, data.bodyId, data.portId].every(
       (id) => typeof id === 'string' && id.length > 0,
     ) ||

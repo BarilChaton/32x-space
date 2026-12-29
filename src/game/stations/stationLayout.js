@@ -3,6 +3,30 @@ import {
 } from '../../engine/procedural/index.js';
 
 /**
+ * Station-local exterior berths. Positions are pad surfaces in metres;
+ * parentId identifies the module to which a future interior can connect.
+ */
+export function generateExteriorBays({ seed, stationId }) {
+  if (typeof stationId !== 'string' || !stationId) {
+    throw new TypeError('Station bays require an ID.');
+  }
+  const random = new SeededRandom(`${seed}:${stationId}:exterior-bays-v1`);
+  const sites = [[-360, -320], [-360, 320], [360, -320], [360, 320]];
+  for (let i = sites.length - 1; i > 0; i--) {
+    const j = Math.floor(random.float() * (i + 1));
+    [sites[i], sites[j]] = [sites[j], sites[i]];
+  }
+  return [[0, 0], ...sites].map(([x, z], index) => ({
+    id: `${stationId}/port/${index === 0 ? 'primary' : index - 1}`,
+    parentId: `${stationId}/core`,
+    operational: true,
+    position: [x, 200, z],
+    gateHeight: 75,
+    maxSize: [56, 35, 56],
+  }));
+}
+
+/**
  * Creates a deterministic station-local blueprint.
  *
  * Positions and dimensions are in metres.
