@@ -53,9 +53,17 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
         : 1;
     };
     this.travel.hud.root.classList.add('navigation-hud--game');
-    const diagnostics = this.travel.hud.root.querySelector(
-      '.navigation-hud__diagnostics',
-    );
+    const diagnostics =
+      this.travel.hud.root.querySelector(
+        '.navigation-hud__diagnostics',
+      ) ??
+      this.debugMenu?.diagnostics.querySelector(
+        '.navigation-hud__diagnostics',
+      );
+
+    if (!diagnostics) {
+      throw new Error('Navigation diagnostics are unavailable');
+    }
     diagnostics.append(this.travel.hud.scaleReadout);
     this.travel.hud.root.querySelector('.navigation-hud__hint').textContent =
       'W/S THRUST/BRAKE / MOUSE STEER / SHIFT BOOST / V CAMERA\n' +
@@ -76,10 +84,9 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
     this.transitionIndicator.hidden = !transit && !this.restoringSurface;
     this.transitionIndicator.textContent = this.restoringSurface
       ? 'PREPARING SURFACE COLLISION COVER...'
-      : `JUMP TO ${status.destinationName ?? 'DESTINATION'} / ${
-          this.travel.jump.pending?.ready
-            ? 'IN TRANSIT'
-            : 'PREPARING DESTINATION'
-        }`;
+      : `JUMP TO ${status.destinationName ?? 'DESTINATION'} / ${this.travel.jump.pending?.ready
+        ? 'IN TRANSIT'
+        : 'PREPARING DESTINATION'
+      }`;
   }
 }
