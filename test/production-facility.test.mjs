@@ -352,6 +352,7 @@ test('starter refinery keeps its original storage through system transitions', a
     world.fixedUpdate(10);
     world.update(50);
     assert.equal(demo.productionFacility.remainingSeconds, 50);
+    assert.equal(demo.marketConsumption.serialize().elapsedSeconds.electronics, 10);
 
     await transitions.transition({
       source: 'home',
@@ -365,6 +366,7 @@ test('starter refinery keeps its original storage through system transitions', a
     world.update(100);
     assert.equal(localTicks, ticksAtDeparture);
     assert.equal(demo.productionFacility.remainingSeconds, 30);
+    assert.equal(demo.marketConsumption.serialize().elapsedSeconds.electronics, 30);
     assert.strictEqual(demo.productionFacility.storage, inventory);
     assert.equal(count(inventory, 'iron'), 200);
     assert.equal(count(inventory, 'refined_metal'), 0);
@@ -411,6 +413,112 @@ test('starter refinery keeps its original storage through system transitions', a
     environments.dispose();
     world.dispose();
     resources.dispose();
+  }
+});
+
+test('market consumption continues while away and restores its timers and inventory', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    const id = source.starterStation.id;
+    const marketInventory = source.stationMarket.forStation(id).inventory;
+    marketInventory.slots = marketInventory.slots.map((slot) =>
+      slot && ['electronics', 'hull_components'].includes(slot.resource) ? slot : null,
+    );
+    const personal = source.stationStorage.forStation(id);
+    personal.add('electronics', 5);
+    source.shipCargo.add('hull_components', 5);
+    const otherMarket = source.stationMarket.forStation('other-station');
+    const playerCredits = source.stationMarket.playerCredits;
+    const stationCredits = source.stationMarket.forStation(id).credits;
+
+    source.engine.world.fixedUpdate(125);
+    source.travel.navigation.currentSystemId = 'away';
+    source.engine.world.update(1000);
+    source.engine.world.fixedUpdate(200);
+    assert.equal(count(marketInventory, 'electronics'), 9);
+    assert.equal(count(marketInventory, 'hull_components'), 10);
+    assert.equal(count(personal, 'electronics'), 5);
+    assert.equal(count(source.shipCargo, 'hull_components'), 5);
+    assert.equal(count(otherMarket.inventory, 'electronics'), 10);
+    assert.equal(source.stationMarket.playerCredits, playerCredits);
+    assert.equal(source.stationMarket.forStation(id).credits, stationCredits);
+
+    const state = JSON.parse(JSON.stringify(source.captureSaveState().gameState));
+    await restoreStationThroughExploration(destination, state);
+    const restored = destination.stationMarket.forStation(id).inventory;
+    destination.engine.world.update(10000);
+    destination.engine.world.fixedUpdate(274);
+    assert.equal(count(restored, 'electronics'), 9);
+    assert.equal(count(restored, 'hull_components'), 10);
+    destination.engine.world.fixedUpdate(1);
+    assert.equal(count(restored, 'electronics'), 8);
+    assert.equal(count(restored, 'hull_components'), 9);
+    assert.equal(count(destination.stationStorage.forStation(id), 'electronics'), 5);
+    assert.equal(count(destination.shipCargo, 'hull_components'), 5);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('older station saves start consumption timers at zero', async () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    const id = source.starterStation.id;
+    const inventory = source.stationMarket.forStation(id).inventory;
+    inventory.slots = inventory.slots.map((slot) =>
+      slot && ['electronics', 'hull_components'].includes(slot.resource) ? slot : null,
+    );
+    source.engine.world.fixedUpdate(200);
+    const state = JSON.parse(JSON.stringify(source.captureSaveState().gameState));
+    delete state.marketConsumption;
+    destination.engine.world.fixedUpdate(250);
+    await restoreStationThroughExploration(destination, state);
+    const restored = destination.stationMarket.forStation(id).inventory;
+    destination.engine.world.fixedUpdate(299);
+    assert.equal(count(restored, 'electronics'), 10);
+    destination.engine.world.fixedUpdate(1);
+    assert.equal(count(restored, 'electronics'), 9);
+    assert.equal(count(restored, 'hull_components'), 10);
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('older saves without market data start a fresh market and timers', () => {
+  const demo = explorationFixture();
+  try {
+    demo.engine.world.fixedUpdate(100);
+    const state = demo.captureSaveState().gameState;
+    delete state.stationMarket;
+    demo.restoreStationState(state);
+    assert.equal(demo.stationMarket.quote(demo.starterStation.id, 'electronics').stock, 10);
+    assert.deepEqual(demo.marketConsumption.serialize().elapsedSeconds, {
+      electronics: 0,
+      hull_components: 0,
+    });
+  } finally {
+    demo.engine.world.dispose();
+  }
+});
+
+test('invalid consumption saves leave the current station state unchanged', () => {
+  const demo = explorationFixture();
+  try {
+    demo.engine.world.fixedUpdate(50);
+    const market = demo.stationMarket;
+    const consumption = demo.marketConsumption;
+    const state = demo.captureSaveState().gameState;
+    state.marketConsumption.elapsedSeconds.hull_components = 600;
+    assert.throws(() => demo.restoreStationState(state), TypeError);
+    assert.strictEqual(demo.stationMarket, market);
+    assert.strictEqual(demo.marketConsumption, consumption);
+    assert.equal(consumption.serialize().elapsedSeconds.electronics, 50);
+  } finally {
+    demo.engine.world.dispose();
   }
 });
 

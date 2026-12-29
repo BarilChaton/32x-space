@@ -82,6 +82,12 @@ copper (60 seconds each). The component factory converts 20 refined metal and
 20 refined copper to 5 electronics (45 seconds), or makes the existing hull
 component batch. Jobs are started manually and facilities share storage.
 
+The starter station also consumes its own market stock: one electronics every
+300 simulation seconds and one hull component every 600 seconds. Missing goods
+are skipped, not owed later. This does not use personal storage or ship cargo.
+Consumption continues while away, and its timers are saved; no time passes
+while the game is closed. Older saves start the timers from zero.
+
 In the exploration panel, select an **EXPLORATION SAVE SLOT** and use **SAVE
 FLIGHT/SHIP** or **LOAD FLIGHT/SHIP**. Saves require the Electron application.
 Saving is available during conventional space or planetary flight, and while
