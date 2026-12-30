@@ -510,7 +510,9 @@ export class SectorNavigationDemo {
       .getComponent(entity, AstronomicalPositionComponent)
       .position.copy(arrival.astronomicalPosition);
     if (!preserveSpeed) {
-      this.world.getComponent(entity, SpaceshipFlightComponent).speed = 0;
+      const flight = this.world.getComponent(entity, SpaceshipFlightComponent);
+      flight.speed = 0;
+      flight.strafeVelocity.set(0, 0);
     }
     this.astronomicalSync.synchronize(arrival.astronomicalPosition);
     this.engine.renderSystem.resetInterpolation(entity);
@@ -709,8 +711,11 @@ export class SectorNavigationDemo {
       state: propulsion.state,
       throttle: this.flight.throttle,
       velocity:
-        propulsion.state === PROPULSION_STATES.CONVENTIONAL
-          ? flight.speed * this.metresPerLocalUnit
+        [PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+          propulsion.state,
+        )
+          ? Math.hypot(flight.speed, flight.strafeVelocity.length()) *
+            this.metresPerLocalUnit
           : flight.speed,
       cruiseSpeed: isCruiseState(propulsion.state)
         ? propulsion.cruiseSpeed

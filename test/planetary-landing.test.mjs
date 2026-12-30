@@ -124,6 +124,15 @@ test('landing requires collision coverage and rejects obstruction and excessive 
   f.world.dispose();
 });
 
+test('landing rejects excessive lateral velocity', () => {
+  const f = fixture();
+  f.flight.strafeVelocity.set(16, 0);
+  f.step(0.01, 'landing');
+  assert.equal(f.landing.message, 'TOO FAST TO LAND');
+  assert.equal(f.state.state, SpaceshipStateComponent.IN_FLIGHT);
+  f.world.dispose();
+});
+
 test('assisted landing searches nearby flat terrain rather than descending onto a slope', () => {
   const f = fixture();
   f.body.heightSampler = (direction) => {

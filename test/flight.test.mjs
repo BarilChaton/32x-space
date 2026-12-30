@@ -13,6 +13,7 @@ import { FlightCamera } from '../src/engine/cameras/flightCamera.js';
 import {
   FlightSystem,
   SpaceshipFlightComponent,
+  SpaceshipStateComponent,
   VehicleCollisionComponent,
 } from '../src/engine/controllers/flightSystem.js';
 import {
@@ -31,8 +32,11 @@ import {
   FlightDemo,
   FLIGHT_BINDINGS,
   FLIGHT_DEMO_SHIP_DIMENSIONS_METRES,
+  shapeMouseSteering,
 } from '../src/demos/flightDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
+import { GameEnvironment } from '../src/game/gameEnvironment.js';
+import { PropulsionStateComponent } from '../src/game/travel/propulsionState.js';
 
 function pad(axes = [0, 0, 0, 0], buttons = []) {
   return {
@@ -126,6 +130,58 @@ test('right-stick click clears targets without triggering other flight actions',
   } finally {
     cleanup();
   }
+});
+
+test('flight keyboard strafes, rolls and cancels without changing gamepad bindings', () => {
+  const { input, key, cleanup } = setupInput(FLIGHT_BINDINGS, () => []);
+  try {
+    for (const [code, action] of [
+      ['KeyA', 'strafeLeft'],
+      ['KeyD', 'strafeRight'],
+      ['Space', 'strafeUp'],
+      ['ControlLeft', 'strafeDown'],
+      ['ControlRight', 'strafeDown'],
+      ['KeyQ', 'rollLeft'],
+      ['KeyE', 'rollRight'],
+      ['KeyK', 'cancelDrive'],
+    ]) {
+      key('keydown', code);
+      input.beginStep();
+      assert.equal(input.getAction(action).held, true, code);
+      if (code === 'KeyQ')
+        assert.equal(input.getAction('cancelDrive').held, false);
+      key('keyup', code);
+      input.endStep();
+      input.beginStep();
+      input.endStep();
+    }
+    assert.deepEqual(FLIGHT_BINDINGS.rollLeft[1], { type: 'button', index: 4 });
+    assert.deepEqual(FLIGHT_BINDINGS.rollRight[1], {
+      type: 'button',
+      index: 5,
+    });
+    assert.deepEqual(FLIGHT_BINDINGS.cancelDrive[1], {
+      type: 'button',
+      index: 10,
+    });
+  } finally {
+    cleanup();
+  }
+});
+
+test('virtual mouse steering has a smooth circular deadzone and bounded strength', () => {
+  assert.deepEqual(shapeMouseSteering(0.06, 0.06), { x: 0, y: 0 });
+  assert.deepEqual(shapeMouseSteering(0.1, 0), { x: 0, y: 0 });
+  const near = shapeMouseSteering(0.11, 0);
+  const middle = shapeMouseSteering(0.55, 0);
+  const far = shapeMouseSteering(1, 0);
+  assert.ok(near.x > 0 && near.x < 0.001);
+  assert.ok(Math.abs(middle.x - 0.5) < 1e-12);
+  assert.equal(far.x, 1);
+  assert.ok(
+    Math.abs(Math.hypot(...Object.values(shapeMouseSteering(4, 4))) - 1) <
+      1e-12,
+  );
 });
 
 test('quick keyboard taps preserve both edges for one fixed step', () => {
@@ -416,6 +472,70 @@ function setupFlight() {
   return { world, transform, flight };
 }
 
+test('ship-local strafing accelerates smoothly, rotates with the ship and stops on collision', () => {
+  const world = new World();
+  const id = world.createEntity();
+  const transform = world.addComponent(id, new TransformComponent());
+  transform.rotation.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+  const flight = world.addComponent(
+    id,
+    new SpaceshipFlightComponent({ autoBank: 0 }),
+  );
+  world.addComponent(id, new VehicleCollisionComponent());
+  let blocked = false;
+  const physics = {
+    resolveBoxMovement: (_id, start, end) => ({
+      position: blocked ? start.clone() : end,
+      collided: blocked,
+    }),
+    setPose() {},
+  };
+  world.addSystem(new FlightSystem(physics));
+  world.initialize();
+  flight.controls.strafeX = 1;
+  world.fixedUpdate(0.1);
+  assert.ok(
+    flight.strafeVelocity.x > 0 &&
+      flight.strafeVelocity.x < flight.config.strafeSpeed,
+  );
+  assert.ok(transform.position.y > 0 && Math.abs(transform.position.x) < 1e-9);
+  blocked = true;
+  world.fixedUpdate(0.1);
+  assert.equal(flight.strafeVelocity.length(), 0);
+  flight.externalMovement = true;
+  flight.strafeVelocity.set(10, 5);
+  world.fixedUpdate(0.1);
+  assert.equal(flight.strafeVelocity.length(), 0);
+  flight.externalMovement = false;
+  flight.strafeLocked = true;
+  flight.strafeVelocity.set(10, 5);
+  world.fixedUpdate(0.1);
+  assert.equal(flight.strafeVelocity.length(), 0);
+  world.dispose();
+});
+
+test('basic landing waits for lateral speed to settle and ignores strafe commands', () => {
+  const { world, flight } = setupFlight();
+  const entity = [...world.query(SpaceshipFlightComponent)][0];
+  const state = world.addComponent(
+    entity,
+    new SpaceshipStateComponent({
+      state: SpaceshipStateComponent.LANDING,
+      landingPosition: new THREE.Vector3(),
+      landingRadius: 100,
+      landingSpeed: 1,
+    }),
+  );
+  flight.strafeVelocity.set(10, 0);
+  flight.controls.strafeX = 1;
+  world.fixedUpdate(0.01);
+  assert.equal(state.state, SpaceshipStateComponent.LANDING);
+  for (let i = 0; i < 300; i++) world.fixedUpdate(0.01);
+  assert.equal(state.state, SpaceshipStateComponent.LANDED);
+  assert.equal(flight.strafeVelocity.length(), 0);
+  world.dispose();
+});
+
 test('flight accelerates forward, boosts, brakes and stabilizes steering', () => {
   const { world, transform, flight } = setupFlight();
   flight.controls.thrust = 1;
@@ -515,6 +635,209 @@ test('mouse free look does not inject ship steering in either mouse mode', () =>
     assert.notEqual(demo.camera.look.yaw, 0);
   }
   globalThis.document = previousDocument;
+});
+
+test('virtual mouse steering respects inversion, free look, gamepad switching and pointer release', (t) => {
+  const previousDocument = globalThis.document;
+  t.after(() => {
+    globalThis.document = previousDocument;
+  });
+  const canvas = {};
+  globalThis.document = { pointerLockElement: canvas };
+  const flight = new SpaceshipFlightComponent();
+  const demo = {
+    player: 1,
+    world: {
+      getComponent: (_entity, type) =>
+        type === PlayerControllerComponent
+          ? { target: 2 }
+          : type === SpaceshipFlightComponent
+            ? flight
+            : null,
+    },
+    controlledFlight: flight,
+    enabled: true,
+    joystick: { x: 0, y: 0 },
+    camera: { look: { yaw: 0, pitch: 0 } },
+    settings: {
+      mouseMode: 'virtual',
+      mouseSteeringSensitivity: 0.01,
+      mouseLookSensitivity: 0.003,
+      invertMouseY: true,
+    },
+    throttle: 0,
+  };
+  let delta = { x: 0, y: 30 };
+  let look = false;
+  const input = {
+    canvas,
+    activeContext: 'demo.flight',
+    activeDevice: 'keyboard/mouse',
+    getMouseDelta: () => delta,
+    getAction: (name) => ({
+      value: name === 'yaw' ? 0.5 : 0,
+      held: name === 'freeLook' && look,
+      pressed: false,
+    }),
+  };
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.ok(flight.controls.pitch > 0);
+  look = true;
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.equal(flight.controls.pitch, 0);
+  assert.equal(demo.joystick.y, 0);
+  look = false;
+  delta = { x: 30, y: 0 };
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  input.activeDevice = 'gamepad';
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.equal(flight.controls.yaw, 0.5);
+  assert.equal(demo.joystick.x, 0);
+  input.activeDevice = 'keyboard/mouse';
+  globalThis.document.pointerLockElement = null;
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.equal(Math.abs(flight.controls.yaw), 0);
+});
+
+test('mouse steering HUD follows input and hides for non-steering contexts', (t) => {
+  const previousDocument = globalThis.document;
+  t.after(() => {
+    globalThis.document = previousDocument;
+  });
+  const canvas = {};
+  globalThis.document = { pointerLockElement: canvas };
+  const attributes = {};
+  const line = {
+    style: {},
+    setAttribute: (name, value) => {
+      attributes[`line:${name}`] = value;
+    },
+  };
+  const cursor = {
+    setAttribute: (name, value) => {
+      attributes[`cursor:${name}`] = value;
+    },
+  };
+  const indicator = {
+    style: {},
+    querySelector: (selector) => (selector === 'line' ? line : cursor),
+  };
+  const shipFlight = new SpaceshipFlightComponent();
+  shipFlight.controls.yaw = -0.5;
+  const propulsion = new PropulsionStateComponent();
+  const controller = { seat: 2 };
+  let look = false;
+  const input = {
+    canvas,
+    activeContext: 'demo.flight',
+    activeDevice: 'keyboard/mouse',
+    getAction: () => ({ held: look }),
+  };
+  const demo = {
+    engine: {
+      input,
+      world: {
+        getComponent: (_id, type) =>
+          type === PlayerControllerComponent
+            ? controller
+            : type === SpaceshipFlightComponent
+              ? shipFlight
+              : propulsion,
+      },
+    },
+    travel: {
+      flight: {
+        player: 1,
+        entity: 2,
+        enabled: true,
+        joystick: { x: 0.4, y: -0.2 },
+      },
+    },
+    steeringIndicator: indicator,
+  };
+  const update = () =>
+    GameEnvironment.prototype.updateSteeringIndicator.call(demo);
+  update();
+  assert.equal(indicator.style.display, '');
+  assert.deepEqual(attributes, {
+    'line:x2': 40,
+    'line:y2': -20,
+    'cursor:cx': 40,
+    'cursor:cy': -20,
+  });
+  assert.equal(Number(line.style.opacity), 0.625);
+  for (const [disable, enable] of [
+    [
+      () => {
+        look = true;
+      },
+      () => {
+        look = false;
+      },
+    ],
+    [
+      () => {
+        input.activeDevice = 'gamepad';
+      },
+      () => {
+        input.activeDevice = 'keyboard/mouse';
+      },
+    ],
+    [
+      () => {
+        input.activeContext = 'demo.sector-map';
+      },
+      () => {
+        input.activeContext = 'demo.flight';
+      },
+    ],
+    [
+      () => {
+        controller.seat = null;
+      },
+      () => {
+        controller.seat = 2;
+      },
+    ],
+    [
+      () => {
+        globalThis.document.pointerLockElement = null;
+      },
+      () => {
+        globalThis.document.pointerLockElement = canvas;
+      },
+    ],
+    [
+      () => {
+        demo.travel.flight.enabled = false;
+      },
+      () => {
+        demo.travel.flight.enabled = true;
+      },
+    ],
+    [
+      () => {
+        demo.engine.simulationPaused = true;
+      },
+      () => {
+        demo.engine.simulationPaused = false;
+      },
+    ],
+    [
+      () => {
+        shipFlight.motionLocked = true;
+      },
+      () => {
+        shipFlight.motionLocked = false;
+      },
+    ],
+  ]) {
+    disable();
+    update();
+    assert.equal(indicator.style.display, 'none');
+    assert.deepEqual(demo.travel.flight.joystick, { x: 0, y: 0 });
+    enable();
+  }
 });
 
 test('cruise mouse steering scale reduces mouse response without changing gamepad or free look', (t) => {

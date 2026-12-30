@@ -70,6 +70,7 @@ export class StationDockingSystem {
     const flight = d.engine.world.getComponent(ship, SpaceshipFlightComponent);
     flight.motionLocked = true;
     flight.speed = 0;
+    flight.strafeVelocity.set(0, 0);
     flight.steering.set(0, 0, 0);
     flight.bank = 0;
     d.travel.flight.throttle = 0;
@@ -83,7 +84,7 @@ export class StationDockingSystem {
       this.mode === 'approach' ||
       this.mode === 'align'
     ) {
-      return 'DOCKING ASSIST ENGAGED / Q CANCEL';
+      return 'DOCKING ASSIST ENGAGED / K CANCEL';
     }
 
     if (this.mode === 'docked') {
@@ -93,7 +94,7 @@ export class StationDockingSystem {
     }
 
     if (this.mode === 'departure') {
-      return 'UNDOCKING / Q CANCEL';
+      return 'UNDOCKING / K CANCEL';
     }
 
     return null;
@@ -376,6 +377,7 @@ export class StationDockingSystem {
 
       flight.motionLocked = true;
       flight.speed = 0;
+      flight.strafeVelocity.set(0, 0);
       flight.steering.set(0, 0, 0);
 
       d.travel.flight.throttle = 0;
@@ -652,6 +654,7 @@ export class StationDockingSystem {
 
     flight.motionLocked = false;
     flight.speed = 0;
+    flight.strafeVelocity.set(0, 0);
 
     d.travel.flight.throttle = 0;
 

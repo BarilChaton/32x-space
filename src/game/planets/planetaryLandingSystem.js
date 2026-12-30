@@ -312,6 +312,7 @@ export class PlanetaryLandingSystem {
           state.state = SpaceshipStateComponent.LANDING;
           flight.motionLocked = true;
           flight.speed = 0;
+          flight.strafeVelocity.set(0, 0);
           flight.steering.set(0, 0, 0);
           flight.bank = 0;
           this.dynamics.gravityVelocity.set(0, 0, 0);

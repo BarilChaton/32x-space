@@ -3,8 +3,10 @@
 The flight demo is selected at launch; **CUBE DEMO** switches to the previous
 scene, **PROCEDURAL DEMO** opens the procedural lab, and **RESOURCE DEMO** opens
 the resource-management test scene. Click the flight canvas
-to capture the mouse; Escape releases it. W/S control thrust/brake, A/D roll,
-left Shift boosts, Alt + mouse looks independently, and V changes camera.
+to capture the mouse; Escape releases it. W/S control thrust/brake, A/D and
+Space/Ctrl strafe, Q/E roll,
+left Shift boosts, right Alt + mouse looks independently, left Alt releases the
+mouse, and V changes camera.
 Standard-mapped Xbox and PlayStation-style gamepads use the left stick for
 steering, right stick for look, triggers for thrust/brake, bumpers for roll,
 and the east face button for boost. Controllers need to be activated according
@@ -29,8 +31,9 @@ Pass `gamepad: { deadzone, sensitivity, curve, invertY, getGamepads }` and
 are 0.15, 1, 1, false and 1, respectively. The demo's `FlightDemo` options
 include `mouseMode: 'virtual' | 'direct'`, `mouseSteeringSensitivity`,
 `mouseLookSensitivity`, and `invertMouseY`. The virtual joystick accumulates
-mouse movement and remains deflected until moved back toward center; releasing
-capture resets it. Input settings and bindings can be configured in code; no
+mouse movement and remains deflected until moved back toward center. A circular
+deadzone and smooth bounded response control steering; releasing capture,
+free look or switching to a gamepad resets it. Input settings and bindings can be configured in code; no
 settings UI or persistence is implemented.
 
 ## Player, ownership and reference frames

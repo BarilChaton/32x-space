@@ -411,6 +411,10 @@ export function createDefaultSerializationRegistry() {
       serialize: (component) => ({
         config: { ...component.config },
         speed: component.externalMovement ? 0 : component.speed,
+        strafeVelocity:
+          component.externalMovement || component.motionLocked
+            ? [0, 0]
+            : component.strafeVelocity.toArray(),
         steering: vector(component.steering),
         bank: component.bank,
       }),
@@ -418,6 +422,18 @@ export function createDefaultSerializationRegistry() {
         assertComponentConfig(data.config, 'spaceship flight', false);
         const component = new SpaceshipFlightComponent(data.config);
         component.speed = finiteNumber(data.speed, 'spaceship speed');
+        if (data.strafeVelocity !== undefined) {
+          if (
+            !Array.isArray(data.strafeVelocity) ||
+            data.strafeVelocity.length !== 2
+          ) {
+            throw new TypeError('Invalid spaceship strafe velocity.');
+          }
+          component.strafeVelocity.set(
+            finiteNumber(data.strafeVelocity[0], 'spaceship strafe velocity'),
+            finiteNumber(data.strafeVelocity[1], 'spaceship strafe velocity'),
+          );
+        }
         component.steering.copy(readVector(data.steering));
         component.bank = finiteNumber(data.bank, 'spaceship bank');
         return component;

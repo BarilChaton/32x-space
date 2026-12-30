@@ -233,8 +233,14 @@ test(`generated port follows its ${host} host in ${attached ? 'planet' : 'system
     docking.fixedUpdate(delta);
     assert.equal(docking.mode, 'idle', 'too fast relative to the station');
     f.dynamics.frameDrift.copy(velocity()).sub(frameVelocity);
+    f.flight.strafeVelocity.set(50, 0);
+    docking.fixedUpdate(delta);
+    assert.equal(docking.mode, 'idle', 'lateral speed must block capture');
+    f.flight.strafeVelocity.set(10, 0);
     docking.fixedUpdate(delta);
     assert.equal(docking.mode, 'braking');
+    assert.ok(Math.abs(docking.brakingVelocity.length() - 10) < 0.01);
+    assert.equal(f.flight.strafeVelocity.length(), 0);
     assert.equal(docking.reservedStation, station);
     for (let tick = 0; tick < 2000 && docking.mode !== 'docked'; tick++) {
       advance();

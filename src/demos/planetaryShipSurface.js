@@ -106,6 +106,7 @@ export class PlanetaryShipSurface {
 
     this.stationOnFoot = false;
     this.stationBoardingDelay = 0;
+    this.interactionSeatReady = false;
     this.stationStorageOpen = false;
     this.stationStorageId = null;
     this.stationStorageMessage = '';
@@ -351,9 +352,15 @@ export class PlanetaryShipSurface {
 
   fixedUpdate(input, delta) {
     this.stationBoardingDelay = Math.max(0, this.stationBoardingDelay - delta);
+    const wasSeatReady = this.interactionSeatReady;
+    this.interactionSeatReady =
+      this.controller.seat === this.ship &&
+      (this.demo.stationDocking?.mode === 'docked' ||
+        this.shipState() === SpaceshipStateComponent.LANDED);
 
     if (
       input?.getAction('interact').pressed &&
+      wasSeatReady &&
       this.controller.seat === this.ship &&
       this.demo.stationDocking?.mode === 'docked' &&
       this.stationBoardingDelay === 0 &&
@@ -372,6 +379,7 @@ export class PlanetaryShipSurface {
 
     if (
       input?.getAction('interact').pressed &&
+      wasSeatReady &&
       this.controller.seat === this.ship &&
       this.shipState() === SpaceshipStateComponent.LANDED &&
       !this.pending

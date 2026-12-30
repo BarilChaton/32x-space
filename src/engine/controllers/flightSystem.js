@@ -54,6 +54,8 @@ export class SpaceshipFlightComponent {
       acceleration: 18,
       deceleration: 5,
       braking: 35,
+      strafeSpeed: 40,
+      strafeAcceleration: 80,
       maneuverability: 1.5,
       steeringSmoothing: 6,
       steeringLimit: 1,
@@ -62,10 +64,13 @@ export class SpaceshipFlightComponent {
       ...options,
     };
     this.speed = 0;
+    this.strafeVelocity = new THREE.Vector2();
     this.controls = {
       pitch: 0,
       yaw: 0,
       roll: 0,
+      strafeX: 0,
+      strafeY: 0,
       thrust: 0,
       brake: 0,
       boost: false,
@@ -75,6 +80,7 @@ export class SpaceshipFlightComponent {
     this.landingRequested = false;
     this.externalMovement = false;
     this.motionLocked = false;
+    this.strafeLocked = false;
   }
 }
 
@@ -99,6 +105,7 @@ export class FlightSystem {
       const collision = this.world.getComponent(id, VehicleCollisionComponent);
       const { config, controls } = flight;
       if (flight.motionLocked) {
+        flight.strafeVelocity.set(0, 0);
         this.physics?.setPose(id, transform.position, transform.rotation);
         continue;
       }
@@ -110,6 +117,7 @@ export class FlightSystem {
           state.state = SpaceshipStateComponent.TAKING_OFF;
         else {
           flight.speed = 0;
+          flight.strafeVelocity.set(0, 0);
           this.physics?.setPose(id, transform.position, transform.rotation);
           continue;
         }
@@ -140,6 +148,27 @@ export class FlightSystem {
           brake > 0 ? 0 : target,
           1 - Math.exp((-rate * delta) / Math.max(1, config.maxSpeed)),
         );
+        const strafe = new THREE.Vector2(
+          clamp(controls.strafeX, -1, 1),
+          clamp(controls.strafeY, -1, 1),
+        ).clampLength(0, 1);
+        if (
+          state?.state === SpaceshipStateComponent.LANDING ||
+          flight.strafeLocked
+        )
+          strafe.set(0, 0);
+        strafe.multiplyScalar(config.strafeSpeed);
+        flight.strafeVelocity.lerp(
+          strafe,
+          1 -
+            Math.exp(
+              (-config.strafeAcceleration * delta) /
+                Math.max(1, config.strafeSpeed),
+            ),
+        );
+        if (flight.strafeLocked) flight.strafeVelocity.set(0, 0);
+      } else {
+        flight.strafeVelocity.set(0, 0);
       }
       const shape = (value) => {
         const limited = clamp(
@@ -184,12 +213,14 @@ export class FlightSystem {
         this.physics?.setPose(id, transform.position, transform.rotation);
         continue;
       }
-      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
-        transform.rotation,
-      );
+      const velocity = new THREE.Vector3(
+        flight.strafeVelocity.x,
+        flight.strafeVelocity.y,
+        -flight.speed,
+      ).applyQuaternion(transform.rotation);
       const requested = transform.position
         .clone()
-        .addScaledVector(forward, flight.speed * delta);
+        .addScaledVector(velocity, delta);
       if (collision && this.physics) {
         const result = this.physics.resolveBoxMovement(
           id,
@@ -200,7 +231,10 @@ export class FlightSystem {
           collision.maxSweepStep,
         );
         transform.position.copy(result.position);
-        if (result.collided) flight.speed = 0;
+        if (result.collided) {
+          flight.speed = 0;
+          flight.strafeVelocity.set(0, 0);
+        }
       } else {
         transform.position.copy(requested);
       }
@@ -214,7 +248,8 @@ export class FlightSystem {
       if (
         state?.state === SpaceshipStateComponent.LANDING &&
         state.landingPosition &&
-        flight.speed <= state.landingSpeed &&
+        Math.hypot(flight.speed, flight.strafeVelocity.length()) <=
+          state.landingSpeed &&
         transform.position.distanceTo(state.landingPosition) <=
           state.landingRadius
       ) {
@@ -230,6 +265,7 @@ export class FlightSystem {
         if (safe) {
           transform.teleport({ position: state.landingPosition });
           flight.speed = 0;
+          flight.strafeVelocity.set(0, 0);
           state.state = SpaceshipStateComponent.LANDED;
           this.physics?.setPose(id, transform.position, transform.rotation);
         }

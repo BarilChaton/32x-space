@@ -201,6 +201,25 @@ test('planet-frame motion uses hysteresis and does not overwrite cruise movement
   f.world.dispose();
 });
 
+test('surface velocity includes rotated lateral flight and frame motion', () => {
+  const flight = new SpaceshipFlightComponent();
+  flight.speed = 4;
+  flight.strafeVelocity.set(3, 2);
+  const transform = new TransformComponent({
+    rotation: new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 0, 1),
+      Math.PI / 2,
+    ),
+  });
+  const velocity = surfaceVelocity(
+    transform,
+    flight,
+    new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(0, 0, 5),
+  );
+  assert.ok(velocity.distanceTo(new THREE.Vector3(-1, 3, 1)) < 1e-10);
+});
+
 test('frame changes preserve the complete inertial velocity and ship pose', () => {
   const f = fixture(new THREE.Vector3(200, 300, 400));
   const frames = f.world.addSystem(new ReferenceFrameSystem(f.world));
@@ -218,6 +237,7 @@ test('frame changes preserve the complete inertial velocity and ship pose', () =
   f.world.initialize();
   const flight = f.world.getComponent(f.entity, SpaceshipFlightComponent);
   flight.speed = 40;
+  flight.strafeVelocity.set(12, -7);
   f.dynamics.gravityVelocity.set(3, -2, 1);
   f.dynamics.frameDrift.set(-4, 5, 6);
   const velocity = surfaceVelocity(

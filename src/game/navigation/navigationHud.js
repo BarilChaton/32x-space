@@ -36,7 +36,7 @@ export class NavigationHud {
         <output class="navigation-hud__readout" aria-live="polite"></output>
         <output class="navigation-hud__scale" aria-live="polite"></output>
         <output class="navigation-hud__device"></output>
-        <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / Q CANCEL / M SECTOR MAP / X OR R3 CLEAR TARGET</output>
+        <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / K CANCEL / M SECTOR MAP / X OR R3 CLEAR TARGET</output>
         <button type="button" class="navigation-hud__clear">CLEAR TARGET [X / R3]</button>
         <details class="navigation-hud__diagnostics">
           <summary>DIAGNOSTICS</summary>

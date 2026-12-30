@@ -2,6 +2,7 @@ import {
   PropulsionStateComponent,
   PROPULSION_STATES,
 } from './propulsionState.js';
+import { SpaceshipFlightComponent } from '../../engine/controllers/flightSystem.js';
 
 const DEFAULT_CONFIG = Object.freeze({
   chargingSeconds: 4,
@@ -154,6 +155,9 @@ export class JumpDriveSystem {
       drive.warning = result.reason;
       return false;
     }
+    this.world
+      .getComponent(entity, SpaceshipFlightComponent)
+      ?.strafeVelocity.set(0, 0);
     this.pending = {
       entity,
       elapsed: 0,

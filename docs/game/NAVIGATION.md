@@ -88,10 +88,10 @@ save/load flow.
 
 ## Flight HUD and controls
 
-Direct flight controls remain: W/S thrust/brake, A/D roll, mouse steering,
+Direct flight controls remain: W/S thrust/brake, A/D and Space/Ctrl strafe, Q/E roll, mouse steering,
 Shift boost, Alt free-look, and V camera mode. Targeting uses the ship's
 orientation even when free-look is active. C or standard gamepad button 8
-engages/disengages local cruise; J or button 9 charges a jump; Q or button 10
+engages/disengages local cruise; J or button 9 charges a jump; K or button 10
 cancels charging or begins cruise deceleration.
 
 - Aim the central reticle at a generated star to acquire a candidate.

@@ -231,7 +231,7 @@ In the travel demo, keyboard and standard gamepad bindings are:
 | Confirm star destination                | Enter    | South / button 0       |
 | Engage or disengage cruise              | C        | Select/Back / button 8 |
 | Engage jump drive                       | J        | Start/Menu / button 9  |
-| Cancel jump charge or decelerate cruise | Q        | button 10              |
+| Cancel jump charge or decelerate cruise | K        | button 10              |
 | Open optional sector map                | M        | North / button 3       |
 
 Bindings are registered in the existing action-based `InputManager`; device

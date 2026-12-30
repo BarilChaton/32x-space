@@ -9,7 +9,7 @@ The demo composes the existing interstellar travel, local celestial targeting,
 spherical terrain, atmospheric renderer, floating origin and arcade flight
 systems. It starts facing a solid planet or moon from approximately 100 km
 above its surface. Click the canvas to capture the mouse; Escape releases it.
-W/S, mouse steering, A/D roll, Shift boost and the existing gamepad mappings
+W/S, mouse steering, A/D and Space/Ctrl strafe, Q/E roll, Shift boost and the existing gamepad mappings
 remain available for conventional flight (right/left trigger for thrust/brake,
 left stick for steering, bumpers for roll and the east button for boost). Release
 thrust or hold S/left trigger to slow down; near a planet the speed limit and
@@ -29,7 +29,7 @@ rotational velocity, so the number can change without an actual velocity jump.
 
 1. Fly away from the starting body. Aim the ship at a visible generated star
    and press Enter (gamepad south) to confirm it; J (start/menu) charges the
-   jump. The HUD reports range, departure-distance and drive warnings. Q
+   jump. The HUD reports range, departure-distance and drive warnings. K
    cancels before the transition starts. M opens the optional sector map.
 2. In the destination system, aim at a planet or moon and press C (select/back)
    for cruise. Cruise stops outside its safety boundary; fly the remaining
@@ -92,7 +92,7 @@ host body, each with a clear opening in its roof. New games use station layout
 version 5 (interior version 2), with corner bays 180 m from the centre on each
 axis and shorter corridors and room. Saves with layout version 4 or earlier keep
 the longer 360 m by 320 m corner spacing and interior version 1. Approach above a bay in conventional flight and slow to at most
-40 m/s relative to the station; docking engages automatically. Q cancels the
+40 m/s relative to the station; docking engages automatically. K cancels the
 assist. Once fully docked, E (gamepad west) exits beside the ship at its assigned
 bay. Enclosed, lit corridors connect every bay to a shared room. Floors, walls
 and ceilings use deterministic station-local geometry and collision cover;

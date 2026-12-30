@@ -11,16 +11,19 @@ The development-only `?demos` URL starts the previous flight demonstration.
 ## Controls
 
 Click the canvas for mouse capture; Escape releases it. W/S thrust/brake,
-mouse steering, A/D roll, Shift boost, V cockpit/chase, Alt free look and
+mouse steering, A/D and Space/Ctrl strafing, Q/E roll, Shift boost, V cockpit/chase, right Alt free look and
 F fullscreen use the existing flight actions.
+The mouse steering cursor is connected to the center reticle; its inner circle
+is a deadzone and steering strength rises smoothly outside it. Lateral flight
+velocity is included in the displayed speed and landing and docking limits.
 
 - Aim at a labeled local body and press **C** to engage cruise. Mouse steering
   is less sensitive in cruise. Aim the ship at a planet or moon to engage a
   soft steering lock; steer away to release it. Free look does not change the
-  ship's aim. Press **C** or **Q** to decelerate and disengage. Cruise slows
+  ship's aim. Press **C** or **K** to decelerate and disengage. Cruise slows
   near all stars, planets and moons; fly the remaining approach conventionally.
 - Aim at a generated sector star, **Enter** to confirm, **J** to jump.
-  **Q** cancels charging or decelerates cruise. **M** opens the optional map.
+  **K** cancels charging or decelerates cruise. **M** opens the optional map.
 - **L** requests landing below 150 m and 15 m/s surface-relative speed.
   Flat terrain, collision coverage and a clear ship-sized pose are required.
 - **E** exits a landed ship or boards that same ship within range.

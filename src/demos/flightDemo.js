@@ -23,6 +23,10 @@ import {
   generateShipDesign,
 } from '../game/ships/shipGenerator.js';
 import { CharacterComponent } from '../engine/controllers/characterSystem.js';
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../game/travel/propulsionState.js';
 
 const key = (code) => ({ type: 'key', code });
 const button = (index) => ({ type: 'button', index });
@@ -32,8 +36,12 @@ const axis = (index, scale = 1) => ({ type: 'axis', index, scale });
 export const FLIGHT_BINDINGS = {
   thrust: [key('KeyW'), button(7)],
   brake: [key('KeyS'), button(6)],
-  rollLeft: [key('KeyA'), button(4)],
-  rollRight: [key('KeyD'), button(5)],
+  rollLeft: [key('KeyQ'), button(4)],
+  rollRight: [key('KeyE'), button(5)],
+  strafeLeft: [key('KeyA')],
+  strafeRight: [key('KeyD')],
+  strafeUp: [key('Space')],
+  strafeDown: [key('ControlLeft'), key('ControlRight')],
   boost: [key('ShiftLeft'), button(1)],
   pitch: [axis(1, -1)],
   yaw: [axis(0, -1)],
@@ -44,7 +52,7 @@ export const FLIGHT_BINDINGS = {
   releaseMouse: [key('AltLeft')],
   cruiseDrive: [key('KeyC'), button(8)],
   jumpDrive: [key('KeyJ'), button(9)],
-  cancelDrive: [key('KeyQ'), button(10)],
+  cancelDrive: [key('KeyK'), button(10)],
   cruise: [],
   landing: [key('KeyL'), button(13)],
   takeoff: [key('KeyT'), button(12)],
@@ -56,6 +64,17 @@ export const FLIGHT_BINDINGS = {
   sectorMap: [key('KeyM'), button(3)],
   debugNextSystem: [key('F6')],
 };
+
+export const MOUSE_STEERING_DEADZONE = 0.1;
+
+/** Maps a circular virtual stick through a smooth radial deadzone. */
+export function shapeMouseSteering(x, y, deadzone = MOUSE_STEERING_DEADZONE) {
+  const distance = Math.hypot(x, y);
+  if (distance <= deadzone) return { x: 0, y: 0 };
+  const t = Math.min(1, (distance - deadzone) / (1 - deadzone));
+  const strength = t * t * (3 - 2 * t);
+  return { x: (x / distance) * strength, y: (y / distance) * strength };
+}
 
 export const FLIGHT_DEMO_SHIP_DIMENSIONS_METRES = Object.freeze({
   length: 20,
@@ -193,10 +212,7 @@ export class FlightDemo {
       Math.max(Math.abs(shipBounds.min.z), Math.abs(shipBounds.max.z)) + 0.15,
     );
 
-    const seat = this.world.getComponent(
-      this.entity,
-      PilotSeatComponent,
-    );
+    const seat = this.world.getComponent(this.entity, PilotSeatComponent);
 
     const canopy = ship.getObjectByName('ship-cockpit-canopy');
 
@@ -293,6 +309,8 @@ export class FlightDemo {
           pitch: 0,
           yaw: 0,
           roll: 0,
+          strafeX: 0,
+          strafeY: 0,
           thrust: 0,
           brake: 0,
           boost: false,
@@ -309,10 +327,13 @@ export class FlightDemo {
         pitch: 0,
         yaw: 0,
         roll: 0,
+        strafeX: 0,
+        strafeY: 0,
         thrust: 0,
         brake: 0,
         boost: false,
       });
+      this.joystick.x = this.joystick.y = 0;
       return;
     }
     if (!this.enabled) {
@@ -320,10 +341,13 @@ export class FlightDemo {
         pitch: 0,
         yaw: 0,
         roll: 0,
+        strafeX: 0,
+        strafeY: 0,
         thrust: 0,
         brake: 1,
         boost: false,
       });
+      this.joystick.x = this.joystick.y = 0;
       return;
     }
     if (action('camera').pressed) this.camera.toggle();
@@ -337,12 +361,16 @@ export class FlightDemo {
         : { x: 0, y: 0 };
     const steeringScale = this.getMouseSteeringScale?.(target) ?? 1;
     const look = action('freeLook').held;
+    const usePad = input.activeDevice === 'gamepad';
     const ySign = this.settings.invertMouseY ? -1 : 1;
+    if (look || usePad) {
+      this.joystick.x = this.joystick.y = 0;
+    }
     if (look) {
       this.camera.look.yaw -= mouse.x * this.settings.mouseLookSensitivity;
       this.camera.look.pitch -=
         mouse.y * this.settings.mouseLookSensitivity * ySign;
-    } else {
+    } else if (!usePad) {
       const factor = this.settings.mouseSteeringSensitivity * steeringScale;
       if (this.settings.mouseMode === 'virtual') {
         this.joystick.x = THREE.MathUtils.clamp(
@@ -363,6 +391,11 @@ export class FlightDemo {
           1,
         );
       }
+      const length = Math.hypot(this.joystick.x, this.joystick.y);
+      if (length > 1) {
+        this.joystick.x /= length;
+        this.joystick.y /= length;
+      }
     }
     this.camera.look.yaw -= action('lookX').value * delta * 2;
     this.camera.look.pitch -= action('lookY').value * delta * 2;
@@ -381,18 +414,30 @@ export class FlightDemo {
       -1.3,
       1.3,
     );
-    const usePad = input.activeDevice === 'gamepad';
+    const steering = shapeMouseSteering(this.joystick.x, this.joystick.y);
     controls.yaw = usePad
       ? action('yaw').value
       : look
         ? 0
-        : -this.joystick.x * steeringScale;
+        : -steering.x * steeringScale;
     controls.pitch = usePad
       ? action('pitch').value
       : look
         ? 0
-        : -this.joystick.y * steeringScale;
+        : -steering.y * steeringScale;
     controls.roll = action('rollLeft').value - action('rollRight').value;
+    controls.strafeX = action('strafeRight').value - action('strafeLeft').value;
+    controls.strafeY = action('strafeUp').value - action('strafeDown').value;
+    const propulsion = this.world.getComponent(
+      target,
+      PropulsionStateComponent,
+    );
+    flight.strafeLocked = Boolean(
+      propulsion?.state &&
+      ![PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+        propulsion.state,
+      ),
+    );
     const increaseThrottle = action('thrust').value;
     const decreaseThrottle = action('brake').value;
 
@@ -407,7 +452,7 @@ export class FlightDemo {
 
       this.throttle = THREE.MathUtils.clamp(
         this.throttle +
-        (increaseThrottle - decreaseThrottle) * throttleRate * delta,
+          (increaseThrottle - decreaseThrottle) * throttleRate * delta,
         0,
         1,
       );
@@ -455,7 +500,9 @@ export class FlightDemo {
     const speedStatus = flight ? this.getSpeedStatus?.() : null;
     this.hud.speed.textContent = speedStatus
       ? `${Math.round(speedStatus.velocity)} M/S / ${speedStatus.velocityReference}`
-      : Math.round(flight?.speed ?? 0);
+      : Math.round(
+          flight ? Math.hypot(flight.speed, flight.strafeVelocity.length()) : 0,
+        );
     this.hud.thrust.textContent = `${Math.round((flight?.controls.thrust ?? 0) * 100)}%`;
     this.hud.boost.textContent = flight?.controls.boost ? 'ON' : 'OFF';
     this.hud.device.textContent = input.activeDevice.toUpperCase();

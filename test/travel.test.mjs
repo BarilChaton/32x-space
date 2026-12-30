@@ -304,6 +304,32 @@ test('cruise charges, tracks a moving destination, and decelerates on cancellati
   world.dispose();
 });
 
+test('engaging cruise or jump clears existing lateral movement', () => {
+  const cruise = createCruiseFixture();
+  const cruiseFlight = cruise.world.getComponent(
+    cruise.entity,
+    SpaceshipFlightComponent,
+  );
+  cruiseFlight.strafeVelocity.set(12, -6);
+  assert.equal(
+    cruise.cruise.engage(cruise.entity, { destinationId: cruise.body.id }),
+    true,
+  );
+  assert.equal(cruiseFlight.strafeVelocity.length(), 0);
+  cruise.world.dispose();
+
+  const jump = createJumpFixture();
+  const jumpFlight = jump.world.getComponent(
+    jump.entity,
+    SpaceshipFlightComponent,
+  );
+  jumpFlight.strafeVelocity.set(12, -6);
+  assert.equal(jump.jump.engage(jump.entity), true);
+  assert.equal(jumpFlight.strafeVelocity.length(), 0);
+  jump.jump.cancel(jump.entity);
+  jump.world.dispose();
+});
+
 test('station targets remain selected but cannot engage unsupported cruise', () => {
   const { world, entity, body, cruise } = createCruiseFixture();
   body.cruiseSupported = false;

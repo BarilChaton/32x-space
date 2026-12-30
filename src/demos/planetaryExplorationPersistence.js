@@ -187,6 +187,7 @@ export function capturePlanetaryFlight(demo) {
     rotation,
     velocity: {
       speed: flight.speed,
+      strafe: flight.strafeVelocity.toArray(),
       gravity: vector(demo.dynamics.gravityVelocity),
       drift: vector(demo.dynamics.frameDrift),
       frame: demo.frameVelocity?.toArray() ?? [0, 0, 0],
@@ -291,6 +292,10 @@ export function validatePlanetaryFlight(data) {
     !validRotation ||
     !Number.isFinite(data.velocity?.speed) ||
     data.velocity.speed < 0 ||
+    (data.velocity.strafe !== undefined &&
+      (!Array.isArray(data.velocity.strafe) ||
+        data.velocity.strafe.length !== 2 ||
+        !data.velocity.strafe.every(Number.isFinite))) ||
     !validVector(data.velocity?.gravity) ||
     !validVector(data.velocity?.drift) ||
     !validVector(data.velocity?.frame) ||
@@ -388,6 +393,7 @@ export function restorePlanetarySurface(demo, data) {
   state.state = SpaceshipStateComponent.LANDED;
   flight.motionLocked = true;
   flight.speed = 0;
+  flight.strafeVelocity.set(0, 0);
   flight.steering.set(0, 0, 0);
   flight.bank = 0;
   demo.dynamics.gravityVelocity.set(0, 0, 0);

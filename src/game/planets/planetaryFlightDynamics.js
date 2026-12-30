@@ -17,9 +17,12 @@ export function surfaceVelocity(
   gravityVelocity,
   frameDrift = new THREE.Vector3(),
 ) {
-  return new THREE.Vector3(0, 0, -1)
+  return new THREE.Vector3(
+    flight.strafeVelocity.x,
+    flight.strafeVelocity.y,
+    -flight.speed,
+  )
     .applyQuaternion(transform.rotation)
-    .multiplyScalar(flight.speed)
     .add(gravityVelocity)
     .add(frameDrift);
 }
@@ -167,7 +170,10 @@ export class PlanetaryFlightDynamicsSystem {
       !flight ||
       flight.motionLocked ||
       flight.externalMovement ||
-      (propulsion && propulsion.state !== PROPULSION_STATES.CONVENTIONAL)
+      (propulsion &&
+        ![PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+          propulsion.state,
+        ))
     ) {
       this.gravityVelocity.set(0, 0, 0);
       this.frameDrift.set(0, 0, 0);
@@ -264,7 +270,10 @@ export class PlanetaryFlightDynamicsSystem {
           collision.maxSweepStep,
         );
         transform.position.copy(correction.position);
-        if (correction.collided) flight.speed = 0;
+        if (correction.collided) {
+          flight.speed = 0;
+          flight.strafeVelocity.set(0, 0);
+        }
       } else {
         transform.position.copy(safePosition);
       }

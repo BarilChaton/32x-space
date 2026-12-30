@@ -436,6 +436,29 @@ button:focus-visible {
   text-shadow: 0 2px 8px #05070d;
 }
 
+.mouse-steering-indicator {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 240px;
+  height: 240px;
+  transform: translate(-50%, -50%);
+  overflow: visible;
+  fill: none;
+  stroke: #71f6dc;
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.mouse-steering-indicator__deadzone {
+  opacity: 0.35;
+  stroke-dasharray: 2 3;
+}
+
+.mouse-steering-indicator__cursor {
+  fill: #07151b;
+}
+
 .navigation-hud__reticle {
   position: absolute;
   top: 50%;

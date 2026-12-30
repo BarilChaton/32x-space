@@ -706,6 +706,7 @@ export class CruiseDriveSystem {
     const flight = this.world?.getComponent(entity, SpaceshipFlightComponent);
     if (!flight) return;
     flight.externalMovement = enabled;
+    if (enabled) flight.strafeVelocity.set(0, 0);
     if (!enabled && this.previousSteeringLimit.has(entity)) {
       const previous = this.previousSteeringLimit.get(entity);
       if (previous === null) delete flight.steeringLimitOverride;

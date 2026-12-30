@@ -238,6 +238,42 @@ test('persistent component round trips preserve stable identity, frames and owne
   fixture.world.dispose();
 });
 
+test('flight strafe velocity round trips and older component saves default to rest', () => {
+  const fixture = createOwnershipWorld();
+  const registry = createDefaultSerializationRegistry();
+  const flight = fixture.world.getComponent(
+    fixture.ship,
+    SpaceshipFlightComponent,
+  );
+  flight.strafeVelocity.set(12, -8);
+  const snapshot = registry.serializeWorld(fixture.world);
+  const saved = snapshot.entities
+    .find((entity) => entity.id === 'ship')
+    .components.find((component) => component.type === 'spaceship-flight').data;
+  assert.deepEqual(saved.strafeVelocity, [12, -8]);
+  registry.restoreWorld(fixture.world, snapshot);
+  assert.deepEqual(
+    fixture.world
+      .getComponent(fixture.ship, SpaceshipFlightComponent)
+      .strafeVelocity.toArray(),
+    [12, -8],
+  );
+  delete saved.strafeVelocity;
+  registry.restoreWorld(fixture.world, snapshot);
+  assert.deepEqual(
+    fixture.world
+      .getComponent(fixture.ship, SpaceshipFlightComponent)
+      .strafeVelocity.toArray(),
+    [0, 0],
+  );
+  saved.strafeVelocity = [1, null];
+  assert.throws(
+    () => registry.restoreWorld(fixture.world, snapshot),
+    /finite/i,
+  );
+  fixture.world.dispose();
+});
+
 test('restoring stable IDs in another world does not depend on runtime entity numbers', () => {
   const source = createOwnershipWorld();
   const registry = createDefaultSerializationRegistry();

@@ -378,6 +378,73 @@ function updateGuides(f) {
   f.demo.stationVisuals.update(1, () => new THREE.Vector3());
 }
 
+test('interact while rolling in flight does not exit the ship', async () => {
+  const f = await fixture();
+  try {
+    let exited = false;
+    f.demo.surface.stationBoardingDelay = 0;
+    f.demo.surface.updateStationStorage = () => false;
+    f.demo.surface.updateMining = () => {};
+    f.demo.surface.updateCargoTransfer = () => {};
+    f.demo.surface.requestExit = async () => { exited = true; };
+    const input = { getAction: (action) => ({ pressed: action === 'interact' }) };
+    f.demo.surface.fixedUpdate(input, 1 / 60);
+    assert.equal(exited, false);
+    f.world.getComponent(f.ship, SpaceshipStateComponent).state = SpaceshipStateComponent.LANDED;
+    f.demo.surface.fixedUpdate(input, 1 / 60);
+    assert.equal(exited, false);
+    f.demo.surface.fixedUpdate(input, 1 / 60);
+    assert.equal(exited, true);
+  } finally {
+    f.close();
+  }
+});
+
+for (const referenceFrame of ['system', 'planet']) {
+  test(`conventional ${referenceFrame} flight saves restore lateral velocity and accept old saves`, async () => {
+    const source = await fixture();
+    const target = await fixture();
+    try {
+      const position = source.demo.getBodyPosition().add(new THREE.Vector3(0, 40_000, 0));
+      source.frames.teleport(source.ship, {
+        position,
+        rotation: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.7),
+      });
+      source.world.getComponent(source.ship, AstronomicalPositionComponent).position
+        .copy(source.bodyPosition.clone().addMeters(new THREE.Vector3(0, 40_000, 0)));
+      if (referenceFrame === 'planet') {
+        source.demo.planetEntity = source.world.createEntity('planet');
+        source.world.addComponent(source.demo.planetEntity, new TransformComponent({
+          position: source.demo.getBodyPosition(),
+          rotation: planetaryRotation(source.demo.terrain.selectedBody, 42).rotation,
+        }));
+        source.demo.planetFrameBodyId = 'planet';
+        source.demo.shipFrame.setParent(source.demo.planetEntity, new THREE.Vector3(), { initial: true });
+      }
+      source.flight.strafeVelocity.set(17, -9);
+      const state = structuredClone(source.demo.captureSaveState().gameState);
+      assert.deepEqual(state.planetaryExploration.velocity.strafe, [17, -9]);
+      await target.demo.restorePlanetaryExplorationGameState(state);
+      assert.deepEqual(target.flight.strafeVelocity.toArray(), [17, -9]);
+      const legacy = structuredClone(state);
+      delete legacy.planetaryExploration.velocity.strafe;
+      const oldTarget = await fixture();
+      try {
+        await oldTarget.demo.restorePlanetaryExplorationGameState(legacy);
+        assert.deepEqual(oldTarget.flight.strafeVelocity.toArray(), [0, 0]);
+      } finally {
+        oldTarget.close();
+      }
+      const invalid = structuredClone(state.planetaryExploration);
+      invalid.velocity.strafe = [1, null];
+      assert.throws(() => validatePlanetaryExplorationSave(invalid), /Invalid/);
+    } finally {
+      source.close();
+      target.close();
+    }
+  });
+}
+
 test('every generated bay supports safe exit, connected walking routes, walls and boarding', async () => {
   const f = await fixture();
   try {

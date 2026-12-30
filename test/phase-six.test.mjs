@@ -253,6 +253,42 @@ test('spaceship collision keeps the ECS transform and physics collider synchroni
   world.dispose();
 });
 
+test('lateral flight sweeps against a wall and leaves no stored collision velocity', async () => {
+  const physics = await PhysicsSystem.create();
+  const world = new World();
+  world.addSystem(physics);
+  const ship = world.createEntity('ship');
+  const transform = world.addComponent(ship, new TransformComponent());
+  const flight = world.addComponent(
+    ship,
+    new SpaceshipFlightComponent({ autoBank: 0 }),
+  );
+  const extents = new THREE.Vector3(0.5, 0.5, 0.5);
+  world.addComponent(
+    ship,
+    new VehicleCollisionComponent({ halfExtents: extents, maxSweepStep: 0.1 }),
+  );
+  physics.createBox(ship, extents, transform);
+  const wall = world.createEntity('wall');
+  const wallTransform = world.addComponent(
+    wall,
+    new TransformComponent({ position: new THREE.Vector3(2, 0, 0) }),
+  );
+  physics.createBox(wall, new THREE.Vector3(0.1, 3, 3), wallTransform);
+  world.addSystem(new FlightSystem(physics));
+  world.initialize();
+  flight.controls.strafeX = 1;
+  for (let index = 0; index < 180; index++) world.fixedUpdate(1 / 60);
+  assert.ok(transform.position.x < 1.6);
+  assert.equal(flight.strafeVelocity.length(), 0);
+  assert.ok(
+    Math.abs(
+      physics.requireCollider(ship).translation().x - transform.position.x,
+    ) < 1e-5,
+  );
+  world.dispose();
+});
+
 test('vehicle flight states transition from landed through takeoff and landing', () => {
   const world = new World();
   const entity = world.createEntity('ship');

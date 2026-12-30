@@ -417,11 +417,15 @@ export class PlanetaryExplorationEnvironment {
       return {
         ...status,
         velocity:
-          status.state === PROPULSION_STATES.CONVENTIONAL
+          [PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+            status.state,
+          )
             ? telemetry.displayedSpeed
             : status.velocity,
         velocityReference:
-          status.state === PROPULSION_STATES.CONVENTIONAL
+          [PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+            status.state,
+          )
             ? telemetry.velocityReference
             : 'DRIVE',
         state:
@@ -436,7 +440,7 @@ export class PlanetaryExplorationEnvironment {
       };
     };
     this.travel.hud.root.querySelector('.navigation-hud__hint').textContent +=
-      ' / L LAND / T TAKE OFF OR UNDOCK / Q CANCEL DOCK';
+      ' / L LAND / T TAKE OFF OR UNDOCK / K CANCEL DOCK';
     flight.getSpeedStatus = () => {
       const propulsion = this.engine.world.getComponent(
         flight.entity,
@@ -446,7 +450,11 @@ export class PlanetaryExplorationEnvironment {
         flight.entity,
         SpaceshipFlightComponent,
       );
-      if (propulsion.state !== PROPULSION_STATES.CONVENTIONAL) {
+      if (
+        ![PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+          propulsion.state,
+        )
+      ) {
         return { velocity: shipFlight.speed, velocityReference: 'DRIVE' };
       }
       const telemetry = this.getFlightTelemetry(
@@ -1803,10 +1811,13 @@ export class PlanetaryExplorationEnvironment {
     shipFlight.motionLocked = false;
     shipFlight.externalMovement = false;
     shipFlight.speed = saved.velocity.speed;
+    shipFlight.strafeVelocity.fromArray(saved.velocity.strafe ?? [0, 0]);
     Object.assign(shipFlight.controls, {
       pitch: 0,
       yaw: 0,
       roll: 0,
+      strafeX: 0,
+      strafeY: 0,
       thrust: 0,
       brake: 0,
       boost: false,
