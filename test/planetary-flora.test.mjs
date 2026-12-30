@@ -3,8 +3,24 @@ import { createHash } from 'node:crypto';
 import { findFloraWorlds } from '../src/game/debug/debugControls.js';
 import test from 'node:test';
 import * as THREE from 'three';
-import { createPlanetaryFloraGenerator } from '../src/game/planets/planetaryFlora.js';
+import {
+  createPlanetaryFloraGenerator,
+  savedFloraAppearanceVersion,
+} from '../src/game/planets/planetaryFlora.js';
 import { PlanetaryFloraRenderer } from '../src/game/planets/planetaryFloraRenderer.js';
+import { EXPANDED_FLORA_FORMS } from '../src/game/planets/planetaryFloraForms.js';
+import { createAlienFloraGeometry } from '../src/game/planets/planetaryAlienFloraGeometry.js';
+import {
+  PlanetaryFloraStream,
+  planFloraRegions,
+} from '../src/game/planets/planetaryFloraStream.js';
+import {
+  cubeSphereDirection,
+  directionToCubeSphere,
+  getCubeSphereFaces,
+} from '../src/engine/procedural/cubeSphere.js';
+import { floraCellLevel } from '../src/game/planets/planetaryFlora.js';
+import { hashSeed } from '../src/engine/procedural/index.js';
 import {
   stitchSphericalTerrainEdges,
   stitchSphericalTerrainIndices,
@@ -92,6 +108,175 @@ test('flora is deterministic across visits and LOD ownership, with patchy varied
   assert.deepEqual(generate({ ...tile, maximumVertexSpacingMetres: 6 }), []);
 });
 
+test('kilometre flora regions cover cube-face centres, edges and corners', () => {
+  for (const radius of [4096, 6371000]) {
+    const level = Math.max(0, floraCellLevel(radius) - 5);
+    for (const vector of [
+      [0, 0, 1],
+      [1, 0, 1],
+      [1, 1, 1],
+    ]) {
+      const up = new THREE.Vector3(...vector).normalize();
+      const east = new THREE.Vector3()
+        .crossVectors(new THREE.Vector3(0, 1, 0), up)
+        .normalize();
+      const north = new THREE.Vector3().crossVectors(up, east).normalize();
+      const regions = new Set(
+        planFloraRegions(up.clone().multiplyScalar(radius), radius, level).map(
+          ({ key }) => key,
+        ),
+      );
+      for (let angle = 0; angle < 360; angle += 2) {
+        const radians = (angle * Math.PI) / 180;
+        const direction = up
+          .clone()
+          .addScaledVector(east, (Math.cos(radians) * 999) / radius)
+          .addScaledVector(north, (Math.sin(radians) * 999) / radius)
+          .normalize();
+        const { face, u, v } = directionToCubeSphere(direction.toArray());
+        const divisions = 2 ** level;
+        const x = Math.min(
+          divisions - 1,
+          Math.floor(((u + 1) * divisions) / 2),
+        );
+        const y = Math.min(
+          divisions - 1,
+          Math.floor(((v + 1) * divisions) / 2),
+        );
+        assert.ok(
+          regions.has(`${face}/${level}/${x}/${y}`),
+          `${vector} at ${angle} degrees`,
+        );
+      }
+    }
+  }
+});
+
+test('flora streams to one kilometre, follows terrain changes and releases its instances', () => {
+  const generate = generator();
+  const expected = generate(tile);
+  const acceptCell = (id) => Number(id.split('/').at(-1)) % 2 === 0;
+  const subset = generate(tile, { acceptCell });
+  assert.ok(subset.length > 0 && subset.length < expected.length);
+  assert.deepEqual(
+    subset,
+    expected.filter(({ id }) => acceptCell(id)),
+  );
+  const renderer = new PlanetaryFloraRenderer();
+  const parent = new THREE.Group();
+  const leaves = [];
+  const meshes = new Map();
+  for (const { id: face } of getCubeSphereFaces()) {
+    const geometry = new THREE.BufferGeometry();
+    const points = [
+      [-1, -1],
+      [1, -1],
+      [-1, 1],
+      [1, 1],
+    ].flatMap(([u, v]) =>
+      cubeSphereDirection(face, u, v).map((axis) => axis * radiusMetres),
+    );
+    geometry.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(points, 3),
+    );
+    geometry.setIndex([0, 1, 2, 1, 3, 2]);
+    const mesh = new THREE.Mesh(geometry);
+    leaves.push({ id: face, face, level: 0, x: 0, y: 0 });
+    meshes.set(face, { mesh, resolution: 1 });
+  }
+  const stream = new PlanetaryFloraStream({
+    radiusMetres,
+    sampleHeight: () => 0,
+    generate,
+    renderer,
+    parent,
+  });
+  const observer = new THREE.Vector3(0, 0, radiusMetres);
+  stream.update(observer, 0.25, leaves, meshes);
+  for (
+    let i = 0;
+    i < 2000 && stream.regions.size < stream.desired.length;
+    i += 1
+  ) {
+    stream.update(observer, 0, leaves, meshes);
+  }
+  assert.equal(stream.regions.size, stream.desired.length);
+  for (const detailed of [true, false]) {
+    const planned = stream.desired.find(
+      (item) =>
+        item.detailed === detailed &&
+        stream.regions.get(item.key).plants.length > 0,
+    );
+    assert.ok(planned);
+    const actual = stream.regions.get(planned.key).plants;
+    const childLevel = Math.min(
+      floraCellLevel(radiusMetres),
+      planned.level + 1,
+    );
+    const factor = 2 ** (childLevel - planned.level);
+    const full = [];
+    for (let y = 0; y < factor; y += 1) {
+      for (let x = 0; x < factor; x += 1) {
+        full.push(
+          ...generate({
+            face: planned.face,
+            level: childLevel,
+            x: planned.x * factor + x,
+            y: planned.y * factor + y,
+            maximumVertexSpacingMetres: 0,
+          }),
+        );
+      }
+    }
+    assert.deepEqual(
+      actual,
+      detailed ? full : full.filter(({ id }) => hashSeed(id) % 8 === 0),
+    );
+  }
+  const plants = [...stream.regions.values()].flatMap(
+    (region) => region.plants,
+  );
+  assert.ok(
+    plants.some(({ direction }) => {
+      const distance =
+        new THREE.Vector3(...direction).distanceTo(new THREE.Vector3(0, 0, 1)) *
+        radiusMetres;
+      return distance >= 900 && distance <= 1000;
+    }),
+  );
+  assert.equal(new Set(plants.map(({ id }) => id)).size, plants.length);
+  const region = [...stream.regions.values()].find(
+    (item) => item.chunk && item.sources.has('positive-z/0/0/0'),
+  );
+  const instance = region.chunk.batches[0].mesh;
+  const before = new THREE.Matrix4();
+  instance.getMatrixAt(0, before);
+  const position = meshes
+    .get('positive-z')
+    .mesh.geometry.getAttribute('position');
+  for (let i = 0; i < position.count; i += 1)
+    position.setZ(i, position.getZ(i) + 10);
+  position.needsUpdate = true;
+  for (let i = 0; i < stream.regions.size; i += 1)
+    stream.update(observer, 0, leaves, meshes);
+  const after = new THREE.Matrix4();
+  instance.getMatrixAt(0, after);
+  assert.ok(Math.abs(after.elements[14] - before.elements[14] - 10) < 1e-3);
+  stream.update(new THREE.Vector3(radiusMetres, 0, 0), 0.25, leaves, meshes);
+  assert.ok(stream.regions.size <= 1);
+  stream.update(
+    new THREE.Vector3(0, 0, radiusMetres + 501),
+    0.25,
+    leaves,
+    meshes,
+  );
+  assert.equal(stream.regions.size, 0);
+  assert.equal(parent.children.length, 0);
+  renderer.dispose();
+  for (const { mesh } of meshes.values()) mesh.geometry.dispose();
+});
+
 test('visual profiles vary by planet and biome without changing the placement stream', () => {
   const baseline = generator()(tile);
   const placement = baseline.map(({ id, u, v, direction }) => ({
@@ -168,6 +353,109 @@ test('visual profiles vary by planet and biome without changing the placement st
     climateSeeded.map(({ form, color }) => ({ form, color })),
     baseline.map(({ form, color }) => ({ form, color })),
   );
+});
+
+test('appearance versions preserve old saves and expose all new forms without moving plants', () => {
+  const legacy = generator({ appearanceVersion: '1' })(tile);
+  assert.equal(
+    createHash('sha256').update(JSON.stringify(legacy)).digest('hex'),
+    '2923815f3a7bb5f964b12d1399df0da08f3201e1b2d2adcb143b4c33d0fb39f5',
+  );
+  const saved = JSON.parse(JSON.stringify({ floraAppearanceVersion: '2' }));
+  assert.equal(savedFloraAppearanceVersion({}), '1');
+  assert.equal(savedFloraAppearanceVersion(saved), '2');
+  assert.throws(
+    () => savedFloraAppearanceVersion({ floraAppearanceVersion: null }),
+    /Unsupported/,
+  );
+  assert.throws(() => generator({ appearanceVersion: '3' }), /Unsupported/);
+  const expanded = generator({
+    appearanceVersion: savedFloraAppearanceVersion(saved),
+  })(tile);
+  assert.deepEqual(expanded, generator({ appearanceVersion: '2' })(tile));
+  const placement = (plants) =>
+    plants.map(({ id, u, v, direction }) => ({ id, u, v, direction }));
+  assert.deepEqual(placement(expanded), placement(legacy));
+  assert.notDeepEqual(
+    expanded.map(({ form }) => form),
+    legacy.map(({ form }) => form),
+  );
+  const seen = new Set();
+  for (let index = 0; index < 512; index += 1) {
+    const plants = generator({
+      seed: `flora-coverage-${index}`,
+      appearanceVersion: '2',
+    })(tile);
+    for (const { form } of plants) seen.add(form);
+    assert.ok(new Set(plants.map(({ form }) => form)).size <= 6);
+  }
+  assert.equal(EXPANDED_FLORA_FORMS.length, 50);
+  assert.equal(new Set(EXPANDED_FLORA_FORMS).size, 50);
+  for (const form of EXPANDED_FLORA_FORMS) {
+    assert.ok(seen.has(form), `${form} is selected on at least one planet`);
+  }
+});
+
+test('expanded forms have finite, rooted, bounded geometry and are allocated on demand', () => {
+  const renderer = new PlanetaryFloraRenderer();
+  assert.equal(Object.keys(renderer.geometries).length, 8);
+  for (const form of EXPANDED_FLORA_FORMS) {
+    const geometry = createAlienFloraGeometry(form);
+    const position = geometry.getAttribute('position');
+    const normal = geometry.getAttribute('normal');
+    assert.ok(position.count > 0, form);
+    assert.equal(position.count, normal.count, form);
+    assert.ok(position.array.every(Number.isFinite), form);
+    assert.ok(normal.array.every(Number.isFinite), form);
+    assert.ok(
+      geometry.index.array.every((index) => index < position.count),
+      form,
+    );
+    geometry.computeBoundingBox();
+    assert.ok(geometry.boundingBox.min.y <= 0.15, form);
+    assert.ok(geometry.boundingBox.max.y <= 4, form);
+    assert.ok(
+      geometry.boundingBox.max.y - geometry.boundingBox.min.y >= 0.25,
+      form,
+    );
+    geometry.dispose();
+  }
+  assert.throws(() => createAlienFloraGeometry('missing'), /Unknown/);
+  const parent = new THREE.Group();
+  const plant = {
+    form: 'spiral',
+    u: 0.5,
+    v: 0.5,
+    direction: [0, 1, 0],
+    size: 1,
+    width: 1,
+    yaw: 0,
+    color: [0.2, 0.4, 0.6],
+  };
+  const positions = new Float64Array([0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1]);
+  const indices = new Uint32Array([0, 1, 2, 1, 3, 2]);
+  const chunk = renderer.createChunk(
+    parent,
+    [plant, plant],
+    positions,
+    indices,
+    1,
+  );
+  assert.equal(chunk.batches.length, 1);
+  assert.equal(Object.keys(renderer.geometries).length, 9);
+  const geometry = renderer.geometries.spiral;
+  let disposed = 0;
+  geometry.addEventListener('dispose', () => {
+    disposed += 1;
+  });
+  renderer.disposeChunk(chunk);
+  assert.equal(parent.children.length, 0);
+  const reloaded = renderer.createChunk(parent, [plant], positions, indices, 1);
+  assert.equal(reloaded.batches[0].mesh.geometry, geometry);
+  renderer.disposeChunk(reloaded);
+  assert.equal(disposed, 0);
+  renderer.dispose();
+  assert.equal(disposed, 1);
 });
 
 test('unsuitable climate and steep surfaces remain barren', () => {

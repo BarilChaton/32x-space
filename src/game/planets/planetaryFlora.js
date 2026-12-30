@@ -3,9 +3,25 @@ import { cubeSphereDirection } from '../../engine/procedural/cubeSphere.js';
 import { createNoise } from '../../engine/procedural/noise.js';
 import { createPlanetaryClimateDescriptor } from './planetaryClimate.js';
 import { supportsSolidTerrain } from './planetaryTerrain.js';
+import {
+  EXPANDED_FLORA_FORMS,
+  LEGACY_ALIEN_FORMS,
+} from './planetaryFloraForms.js';
 
 const CELL_METRES = 12;
-const ALIEN_FORMS = ['spire', 'bulb', 'fan', 'column', 'umbrella'];
+export const FLORA_APPEARANCE_VERSION = '2';
+
+/** Unversioned saves used the original eight forms. */
+export function savedFloraAppearanceVersion(gameState) {
+  const version =
+    gameState?.floraAppearanceVersion === undefined
+      ? '1'
+      : gameState.floraAppearanceVersion;
+  if (version !== '1' && version !== FLORA_APPEARANCE_VERSION) {
+    throw new RangeError('Unsupported flora appearance version.');
+  }
+  return version;
+}
 // Linear RGB colors shared by a planet's plants, with a restrained local tint.
 const PALETTES = [
   [0.24, 0.55, 0.16],
@@ -18,13 +34,19 @@ const PALETTES = [
   [0.65, 0.3, 0.48],
 ];
 
-function createFloraAppearance(seed, climate) {
+function createFloraAppearance(seed, climate, version) {
   const random = new SeededRandom(
-    deriveSeed(seed, 'flora-appearance-v1', climate.seed ?? seed),
+    deriveSeed(seed, `flora-appearance-v${version}`, climate.seed ?? seed),
   );
   return {
     palette: random.pick(PALETTES),
-    forms: random.shuffle(ALIEN_FORMS).slice(0, 3),
+    forms: random
+      .shuffle(
+        version === '1'
+          ? LEGACY_ALIEN_FORMS
+          : [...LEGACY_ALIEN_FORMS, ...EXPANDED_FLORA_FORMS],
+      )
+      .slice(0, 3),
   };
 }
 
@@ -67,14 +89,16 @@ export function createPlanetaryFloraGenerator({
   climate,
   sampleClimate,
   sampleHeight,
+  appearanceVersion = '1',
 }) {
+  savedFloraAppearanceVersion({ floraAppearanceVersion: appearanceVersion });
   const enabled = isFloraEligible(climate);
   const cellLevel = floraCellLevel(radiusMetres);
   const patchNoise = createNoise(deriveSeed(seed, 'flora-patches-v1')).value3D;
-  const appearance = createFloraAppearance(seed, climate);
+  const appearance = createFloraAppearance(seed, climate, appearanceVersion);
   const temperateForms = ['ground', 'shrub', 'tree', ...appearance.forms];
   const otherForms = ['ground', 'shrub', ...appearance.forms];
-  return (tile) => {
+  return (tile, { acceptCell } = {}) => {
     if (!enabled) return [];
     const difference = cellLevel - tile.level;
     // Bound generation work and omit plants until the terrain is locally detailed.
@@ -102,6 +126,8 @@ export function createPlanetaryFloraGenerator({
         const tileU = ((u + 1) * divisions) / 2 - tile.x;
         const tileV = ((v + 1) * divisions) / 2 - tile.y;
         if (tileU < 0 || tileU >= 1 || tileV < 0 || tileV >= 1) continue;
+        const id = `${tile.face}/${cellLevel}/${x}/${y}`;
+        if (acceptCell && !acceptCell(id)) continue;
         const direction = cubeSphereDirection(tile.face, u, v);
         const patch = patchNoise(
           ...direction.map((axis) => (axis * radiusMetres) / 85),
@@ -163,7 +189,7 @@ export function createPlanetaryFloraGenerator({
           ),
         );
         plants.push({
-          id: `${tile.face}/${cellLevel}/${x}/${y}`,
+          id,
           u: tileU,
           v: tileV,
           direction,

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { createAlienFloraGeometry } from './planetaryAlienFloraGeometry.js';
+import { EXPANDED_FLORA_FORMS } from './planetaryFloraForms.js';
 
 function colored(geometry, color) {
   const rgb = new THREE.Color(color);
@@ -33,6 +35,58 @@ function stem(from, to, bottomRadius, topRadius) {
   );
   geometry.translate(...start.add(end).multiplyScalar(0.5).toArray());
   return colored(geometry, 0xb9b9b9);
+}
+
+/** Projects tile-local coordinates onto the current, possibly stitched mesh. */
+export function projectFloraOnTerrain(
+  u,
+  v,
+  positions,
+  indices,
+  resolution,
+  point,
+) {
+  const stride = resolution + 1;
+  const px = u * resolution;
+  const py = v * resolution;
+  for (
+    let y = Math.max(0, Math.floor(py) - 1);
+    y <= Math.min(resolution - 1, Math.floor(py) + 1);
+    y += 1
+  ) {
+    for (
+      let x = Math.max(0, Math.floor(px) - 1);
+      x <= Math.min(resolution - 1, Math.floor(px) + 1);
+      x += 1
+    ) {
+      const offset = (y * resolution + x) * 6;
+      for (let triangle = 0; triangle < 2; triangle += 1) {
+        const ids = Array.from(
+          indices.subarray(offset + triangle * 3, offset + triangle * 3 + 3),
+        );
+        const [[ax, ay], [bx, by], [cx, cy]] = ids.map((id) => [
+          id % stride,
+          Math.floor(id / stride),
+        ]);
+        const denominator = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+        if (!denominator) continue;
+        const a = ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / denominator;
+        const b = ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / denominator;
+        const c = 1 - a - b;
+        if (Math.min(a, b, c) < -1e-8) continue;
+        point.set(
+          ...[0, 1, 2].map(
+            (component) =>
+              positions[ids[0] * 3 + component] * a +
+              positions[ids[1] * 3 + component] * b +
+              positions[ids[2] * 3 + component] * c,
+          ),
+        );
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** Owns shared flora assets and per-terrain-chunk instance buffers. */
@@ -98,17 +152,39 @@ export class PlanetaryFloraRenderer {
   }
 
   createChunk(parent, plants, positions, indices, resolution) {
+    const chunk = this.createProjectedChunk(parent, plants, (plant, point) =>
+      projectFloraOnTerrain(
+        plant.u,
+        plant.v,
+        positions,
+        indices,
+        resolution,
+        point,
+      ),
+    );
+    chunk.resolution = resolution;
+    return chunk;
+  }
+
+  createProjectedChunk(parent, plants, project) {
     const batches = [];
-    const chunk = { batches, resolution };
+    const chunk = { batches };
     try {
+      const groups = new Map();
       for (const plant of plants) {
-        if (!Object.hasOwn(this.geometries, plant.form)) {
+        if (
+          !Object.hasOwn(this.geometries, plant.form) &&
+          !EXPANDED_FLORA_FORMS.includes(plant.form)
+        ) {
           throw new Error(`Unknown flora form: ${plant.form}`);
         }
+        if (!groups.has(plant.form)) groups.set(plant.form, []);
+        groups.get(plant.form).push(plant);
       }
-      for (const form of Object.keys(this.geometries)) {
-        const items = plants.filter((plant) => plant.form === form);
-        if (!items.length) continue;
+      for (const [form, items] of groups) {
+        if (!Object.hasOwn(this.geometries, form)) {
+          this.geometries[form] = createAlienFloraGeometry(form);
+        }
         const mesh = new THREE.InstancedMesh(
           this.geometries[form],
           this.material,
@@ -122,7 +198,7 @@ export class PlanetaryFloraRenderer {
         }
         parent.add(mesh);
       }
-      this.updateChunk(chunk, positions, indices);
+      this.updateProjectedChunk(chunk, project);
     } catch (error) {
       this.disposeChunk(chunk);
       throw error;
@@ -132,8 +208,19 @@ export class PlanetaryFloraRenderer {
 
   /** Reprojects bases onto the actual stitched terrain triangles. */
   updateChunk(chunk, positions, indices) {
-    const { resolution } = chunk;
-    const stride = resolution + 1;
+    this.updateProjectedChunk(chunk, (plant, point) =>
+      projectFloraOnTerrain(
+        plant.u,
+        plant.v,
+        positions,
+        indices,
+        chunk.resolution,
+        point,
+      ),
+    );
+  }
+
+  updateProjectedChunk(chunk, project) {
     const point = new THREE.Vector3();
     const up = new THREE.Vector3();
     const rotation = new THREE.Quaternion();
@@ -144,53 +231,8 @@ export class PlanetaryFloraRenderer {
     for (const { mesh, items } of chunk.batches) {
       for (let i = 0; i < items.length; i += 1) {
         const plant = items[i];
-        const px = plant.u * resolution;
-        const py = plant.v * resolution;
-        let found = false;
-        for (
-          let y = Math.max(0, Math.floor(py) - 1);
-          y <= Math.min(resolution - 1, Math.floor(py) + 1) && !found;
-          y += 1
-        ) {
-          for (
-            let x = Math.max(0, Math.floor(px) - 1);
-            x <= Math.min(resolution - 1, Math.floor(px) + 1) && !found;
-            x += 1
-          ) {
-            const offset = (y * resolution + x) * 6;
-            for (let triangle = 0; triangle < 2 && !found; triangle += 1) {
-              const ids = Array.from(
-                indices.subarray(
-                  offset + triangle * 3,
-                  offset + triangle * 3 + 3,
-                ),
-              );
-              const coords = ids.map((id) => [
-                id % stride,
-                Math.floor(id / stride),
-              ]);
-              const [[ax, ay], [bx, by], [cx, cy]] = coords;
-              const denominator = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
-              if (!denominator) continue;
-              const a =
-                ((by - cy) * (px - cx) + (cx - bx) * (py - cy)) / denominator;
-              const b =
-                ((cy - ay) * (px - cx) + (ax - cx) * (py - cy)) / denominator;
-              const c = 1 - a - b;
-              if (Math.min(a, b, c) < -1e-8) continue;
-              point.set(
-                ...[0, 1, 2].map(
-                  (component) =>
-                    positions[ids[0] * 3 + component] * a +
-                    positions[ids[1] * 3 + component] * b +
-                    positions[ids[2] * 3 + component] * c,
-                ),
-              );
-              found = true;
-            }
-          }
-        }
-        if (!found) throw new Error('Unable to project flora onto terrain.');
+        if (!project(plant, point))
+          throw new Error('Unable to project flora onto terrain.');
         up.fromArray(plant.direction);
         point.addScaledVector(up, -0.15);
         rotation.setFromUnitVectors(axis, up);

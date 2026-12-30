@@ -17,6 +17,7 @@ import { PlanetaryExplorationDemo } from './demos/planetaryExplorationDemo.js';
 import { GameEnvironment } from './game/gameEnvironment.js';
 import { validatePlanetaryExplorationSave } from './demos/planetaryExplorationPersistence.js';
 import { savedStartingSystemVersion } from './game/stations/stationGenerator.js';
+import { savedFloraAppearanceVersion } from './game/planets/planetaryFlora.js';
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 import { isUiControl } from './engine/input/inputManager.js';
 import { MainMenuBackground } from './game/mainMenuBackground.js';
@@ -1248,6 +1249,7 @@ const handlePlanetaryLoad = () =>
       throw new Error('Saved universe identity is inconsistent.');
     }
     const terrainVersion = save.manifest.generatorVersions.planetaryTerrain;
+    const floraAppearanceVersion = savedFloraAppearanceVersion(save.gameState);
     if (
       typeof terrainVersion !== 'string' ||
       save.gameState.navigation.generatorVersions?.planetaryTerrain !==
@@ -1273,6 +1275,7 @@ const handlePlanetaryLoad = () =>
           seed: save.manifest.masterSeed,
           universeConfig: save.manifest.configuration,
           planetaryTerrainVersion: terrainVersion,
+          floraAppearanceVersion,
           stationGeneratorVersion: save.manifest.generatorVersions.stations,
           stationLayoutVersion: save.gameState?.stationLayoutVersion ?? 1,
           stationStartMode: save.gameState?.stationStartMode ?? 'legacy',

@@ -80,6 +80,10 @@ import { StationTradeFleet } from '../economy/stationTradeFleet.js';
 import { buildExpandedPopulationFleet, } from '../economy/expandedTraderPopulation.js';
 import { generateStationInitialStock } from '../economy/stationInitialStock.js';
 import { debugTeleport } from '../debug/debugControls.js';
+import {
+  FLORA_APPEARANCE_VERSION,
+  savedFloraAppearanceVersion,
+} from './planetaryFlora.js';
 
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
@@ -99,6 +103,12 @@ export class PlanetaryExplorationEnvironment {
     this.engine = engine;
     this.elements = elements;
     this.options = options;
+    this.floraAppearanceVersion = savedFloraAppearanceVersion({
+      floraAppearanceVersion:
+        options.floraAppearanceVersion === undefined
+          ? FLORA_APPEARANCE_VERSION
+          : options.floraAppearanceVersion,
+    });
     this.homeStationOverride = options.homeStationId ?? null;
 
     if (
@@ -302,6 +312,7 @@ export class PlanetaryExplorationEnvironment {
     this.terrain = new PlanetaryTerrainDemo(this.engine, this.elements, {
       seed,
       universe,
+      floraAppearanceVersion: this.floraAppearanceVersion,
       exploration: {
         suitInventory: this.suitInventory,
         getSystemId: () => this.travel.navigation.currentSystemId,
@@ -1510,6 +1521,7 @@ export class PlanetaryExplorationEnvironment {
       },
     });
     gameState.stationLayoutVersion = this.stationLayoutVersion;
+    gameState.floraAppearanceVersion = this.floraAppearanceVersion;
     gameState.stationStartMode = this.stationStartMode;
     gameState.startingSystemVersion = this.startingSystemVersion;
     gameState.homeStationId = this.homeStationId;
@@ -2174,6 +2186,9 @@ export class PlanetaryExplorationEnvironment {
   }
 
   async restorePlanetaryExplorationGameState(gameState) {
+    if (savedFloraAppearanceVersion(gameState) !== this.floraAppearanceVersion) {
+      throw new Error('Saved flora appearance version does not match the environment.');
+    }
     const saved = validatePlanetaryExplorationSave(
       gameState?.planetaryExploration,
     );

@@ -39,9 +39,11 @@ import {
 } from '../game/planets/planetarySurfaceRocks.js';
 import {
   createPlanetaryFloraGenerator,
+  FLORA_APPEARANCE_VERSION,
   isFloraEligible,
 } from '../game/planets/planetaryFlora.js';
 import { PlanetaryFloraRenderer } from '../game/planets/planetaryFloraRenderer.js';
+import { PlanetaryFloraStream } from '../game/planets/planetaryFloraStream.js';
 import {
   colorPlanetaryTerrainChunk,
   createPlanetaryClimateDescriptor,
@@ -200,6 +202,7 @@ export class PlanetaryTerrainDemo {
       cloudBaseline = false,
       universe = null,
       exploration = null,
+      floraAppearanceVersion = FLORA_APPEARANCE_VERSION,
     } = {},
   ) {
     if (!engine || !elements?.systemSelect || !elements?.bodySelect) {
@@ -211,6 +214,7 @@ export class PlanetaryTerrainDemo {
     this.elements = elements;
     this.player = player;
     this.exploration = exploration;
+    this.floraAppearanceVersion = floraAppearanceVersion;
     this.surfaceSession = null;
     this.surfaceStatus = 'ORBIT';
     this.generator = new UniverseGenerator();
@@ -1003,9 +1007,19 @@ export class PlanetaryTerrainDemo {
       climate,
       sampleClimate: this.climateSampler,
       sampleHeight: this.heightSampler,
+      appearanceVersion: this.floraAppearanceVersion,
     });
     if (isFloraEligible(climate)) {
       this.floraRenderer = new PlanetaryFloraRenderer();
+      if (this.exploration) {
+        this.floraStream = new PlanetaryFloraStream({
+          radiusMetres: this.descriptor.radiusMetres,
+          sampleHeight: this.heightSampler,
+          generate: this.floraGenerator,
+          renderer: this.floraRenderer,
+          parent: this.terrainGroup,
+        });
+      }
     }
     this.roots = createSphericalQuadtree(body.id);
     this.terrainReliefMetres = terrainReliefBound(this.descriptor);
@@ -1126,7 +1140,7 @@ export class PlanetaryTerrainDemo {
       minimumVertexSpacingMetres: result.minimumVertexSpacingMetres,
       maximumVertexSpacingMetres: result.maximumVertexSpacingMetres,
     };
-    if (this.floraRenderer && !baseline) {
+    if (this.floraRenderer && !this.exploration && !baseline) {
       try {
         const plants = this.floraGenerator({
           ...chunk.payload,
@@ -1232,6 +1246,8 @@ export class PlanetaryTerrainDemo {
     this.chunkManager?.processFrame();
     this.publishReadyTarget();
     this.applyVisibility();
+    if (this.elements.baseline?.checked) this.floraStream?.clear();
+    else this.floraStream?.update(observerPosition, delta, this.currentVisibleLeaves, this.meshes);
     this.updateCollisionDebug();
     this.diagnosticsElapsed += delta;
     if (this.diagnosticsElapsed >= 0.25) {
@@ -2585,6 +2601,8 @@ export class PlanetaryTerrainDemo {
 
   clearBody() {
     this.clearRockStream();
+    this.floraStream?.clear();
+    this.floraStream = null;
     this.returnToOrbit();
     this.atmosphereRenderer?.dispose();
     this.atmosphereRenderer = null;

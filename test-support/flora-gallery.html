@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>32X Space flora inspection</title>
+    <style>
+      body {
+        background: #10191c;
+        color: #d7ecdf;
+        font: 14px monospace;
+        margin: 20px;
+      }
+      button {
+        padding: 8px;
+      }
+      #gallery {
+        width: 1160px;
+        position: relative;
+      }
+      canvas {
+        display: block;
+      }
+      #labels {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        grid-template-columns: repeat(8, 145px);
+        grid-auto-rows: 176px;
+        pointer-events: none;
+      }
+      #labels div {
+        align-self: end;
+        text-align: center;
+        padding-bottom: 5px;
+        background: #10191c;
+      }
+      pre {
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Flora form inspection</h1>
+    <p>
+      Technical view: one specimen of each form, shown at a fixed scale. Not a
+      game scene.
+    </p>
+    <button id="benchmark">
+      Compare legacy and expanded flora performance
+    </button>
+    <pre id="results"></pre>
+    <div id="gallery"><div id="labels"></div></div>
+    <script type="module" src="./flora-gallery.js"></script>
+  </body>
+</html>

@@ -43,6 +43,7 @@ import {
   validatePlanetaryExplorationSave,
 } from '../src/demos/planetaryExplorationPersistence.js';
 import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryExplorationEnvironment.js';
+import { savedFloraAppearanceVersion } from '../src/game/planets/planetaryFlora.js';
 import {
   PlanetaryReferenceFrame,
   planetaryRotation,
@@ -54,7 +55,7 @@ import { StationVisuals } from '../src/game/stations/stationVisuals.js';
 import { stationConsolePosition } from '../src/game/stations/stationInteriorDetails.js';
 import { buildExpandedPopulationFleet, } from '../src/game/economy/expandedTraderPopulation.js';
 
-async function fixture(layoutVersion = 4) {
+async function fixture(layoutVersion = 4, floraAppearanceVersion = '2') {
   const world = new World();
   const frames = world.addSystem(new ReferenceFrameSystem(world));
   const physics = world.addSystem(await PhysicsSystem.create());
@@ -80,7 +81,7 @@ async function fixture(layoutVersion = 4) {
     coordinates: { segmentSize: 1_000_000 },
     renderSystem: { resetInterpolation() { } },
   };
-  const demo = new PlanetaryExplorationEnvironment(engine, {});
+  const demo = new PlanetaryExplorationEnvironment(engine, {}, { floraAppearanceVersion });
   demo.physics = physics;
   const player = world.createEntity('player');
   const ship = world.createEntity('ship');
@@ -377,6 +378,27 @@ function guideColor(station, bayId) {
 function updateGuides(f) {
   f.demo.stationVisuals.update(1, () => new THREE.Vector3());
 }
+
+test('legacy flora appearance remains versioned after loading and saving', async () => {
+  const source = await fixture();
+  let restored;
+  try {
+    source.dock();
+    const state = JSON.parse(JSON.stringify(source.demo.captureSaveState().gameState));
+    assert.equal(state.floraAppearanceVersion, '2');
+    delete state.floraAppearanceVersion;
+    await assert.rejects(
+      source.demo.restorePlanetaryExplorationGameState(state),
+      /flora appearance version/,
+    );
+    restored = await fixture(4, savedFloraAppearanceVersion(state));
+    await restored.demo.restorePlanetaryExplorationGameState(state);
+    assert.equal(restored.demo.captureSaveState().gameState.floraAppearanceVersion, '1');
+  } finally {
+    source.close();
+    restored?.close();
+  }
+});
 
 test('interact while rolling in flight does not exit the ship', async () => {
   const f = await fixture();
@@ -1350,6 +1372,7 @@ for (const referenceFrame of ['system', 'planet']) {
         first.demo.marketProduction.fixedUpdate(11);
         first.demo.marketTrader.fixedUpdate(9);
         const snapshot = first.demo.captureSaveState();
+        assert.equal(snapshot.gameState.floraAppearanceVersion, '2');
         const dock = snapshot.gameState.planetaryExploration.docking;
         assert.equal(dock.onFoot, onFoot);
         assert.equal(

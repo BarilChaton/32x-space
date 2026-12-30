@@ -101,27 +101,34 @@ simulation. Atmospheric inspection presets do not change the generated climate.
 ## Surface flora
 
 Visual-only low-poly flora grows on solid bodies with an atmosphere and
-surface-water potential. Alongside ground clusters, shrubs and conical trees,
-branching spires, bulbous stalks, fans, segmented columns and umbrella crowns
-give worlds different silhouettes. Each planet selects a seeded family of forms
-and a shared palette, including blue, violet, red and other alien hues; local
-temperature, moisture and per-plant tint subtly change the colors. Generated
+surface-water potential. Alongside the original eight forms, 50 additional
+shapes include branches, spirals, hollow tubes, fronds, caps, rings and
+creepers. Each planet selects three alien forms alongside the existing ground,
+shrub and (in temperate areas) tree forms, and a shared palette including blue,
+violet, red and other alien hues; local temperature, moisture and per-plant
+tint subtly change the colors. Generated
 climate, biome and terrain slope restrict placement; icy, airless, dry and
 otherwise unsuitable areas remain barren. Conical trees require a temperate
 biome. A seeded three-dimensional patch field and fixed, jittered cube-face
 cells give plants stable positions and appearances independent of terrain
-chunk boundaries and traversal order.
+chunk boundaries and traversal order. New saves record flora appearance version 2. Saves without an appearance version retain the previous eight-form version
+1; placement, eligibility and the starting-patch rule are unchanged.
 
 In debug mode, the debug menu's flora search lists eligible planets and moons
 in all star systems from generated body data, without building terrain.
 Teleport is available only for the current system. Eligibility is planet-wide,
 so the arrival area may have no plants.
 
-Flora appears only on detailed terrain (at most five metres between vertices)
-and can pop in or out as LOD changes. Per-chunk instanced meshes follow the
-published terrain triangles, including stitched boundaries, and are released
-with their chunks. Forms share geometry and a material across chunks, with one
-instance batch per form present in a chunk. Plants have no colliders,
+In exploration, flora streams to approximately one kilometre around the player,
+like surface rocks, when the observer is within 500 metres of the ground.
+Nearby plants retain full density; more distant regions use a stable one-in-eight
+subset to limit rendering and generation work. Regions load progressively and
+are retained briefly beyond the view distance. Their instanced meshes follow
+the published terrain triangles, including stitched boundaries, and are
+reprojected as terrain LOD changes. The standalone terrain inspection view
+still shows flora only on detailed chunks. Forms share geometry and a material,
+with one instance batch per form present in a region. Additional geometries
+are created on first use and retained until the body renderer is disposed. Plants have no colliders,
 interactions, resources or save records; loading regenerates them from the body
 seed and existing terrain and climate data. Shapes are illustrative rather
 than species, and do not yet adapt to weather or player changes.
@@ -132,6 +139,16 @@ direction, approach or spawn on the surface to see temperate flora; move
 across LOD boundaries, depart and return, and compare the regenerated plants.
 Also check an airless body and verify that walking through plants does not
 affect movement or mining.
+
+To inspect all 58 forms and compare a repeatable synthetic flora-heavy scene,
+run `npx vite --config vite.renderer.config.mjs --host 127.0.0.1` and open
+`http://127.0.0.1:5173/test-support/flora-gallery.html`. The benchmark reports
+draw calls, buffer sizes and synchronized render times, not total game
+frame-time or driver memory. For an in-game check, visit a verified starting
+patch, inspect plants on foot and in low flight, then cross terrain LOD
+boundaries and return. Use the debug flora finder to compare other worlds;
+only a planet's selected subset appears there. Check saved games from before
+this update and verify their plants retain their prior appearances.
 
 To inspect multiple biomes, open **Planetary Terrain**, enter seed
 `biome-demo-245`, and select **Tavenen Aster** in the initial system. Orbit with

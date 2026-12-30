@@ -33,7 +33,12 @@ function start(seed, options = { startingSystemVersion: '3' }) {
 }
 
 /** Streams the terrain tile under a patch and returns the rendered plant ids. */
-async function streamedPlantIds(universe, body, patch) {
+async function streamedPlantIds(
+  universe,
+  body,
+  patch,
+  appearanceVersion = '1',
+) {
   const descriptor = createPlanetTerrainDescriptor(body, {
     version: universe.generatorVersions.planetaryTerrain,
   });
@@ -59,6 +64,7 @@ async function streamedPlantIds(universe, body, patch) {
       climate,
       sampleClimate,
       sampleHeight: heightSampler,
+      appearanceVersion,
     }),
     floraRenderer: new PlanetaryFloraRenderer(),
     climateSampler: sampleClimate,
@@ -107,6 +113,8 @@ for (const seed of ['flora-demo-46', 'alpha', 'beta', 7, 'frontier-19']) {
     assert.ok(patch.plantIds.length >= 5);
     assert.ok(patch.plantIds.every((id) => ids.includes(id)));
     assert.deepEqual(await streamedPlantIds(universe, saved, patch), ids);
+    const expandedIds = await streamedPlantIds(universe, saved, patch, '2');
+    assert.deepEqual([...expandedIds].sort(), [...ids].sort());
 
     const descriptor = createPlanetTerrainDescriptor(planet, {
       version: universe.generatorVersions.planetaryTerrain,
