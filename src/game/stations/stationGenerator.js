@@ -7,8 +7,46 @@ export function starterStationId(systemId, bodyId) {
   return `starter-station:${systemId}:${bodyId}`;
 }
 
+/**
+ * Choose a generated station for a new game's starting location.
+ * Returns null if the starting system has no generated stations.
+ */
+export function selectStartingStation(stations, startingLocation) {
+  if (
+    !Array.isArray(stations) ||
+    typeof startingLocation?.systemId !== 'string' ||
+    typeof startingLocation?.bodyId !== 'string'
+  ) {
+    throw new TypeError('Invalid starting station parameters');
+  }
+
+  const candidates = stations
+    .filter(
+      (station) =>
+        station.systemId === startingLocation.systemId &&
+        typeof station.id === 'string' &&
+        !station.id.startsWith('starter-station:'),
+    )
+    .sort((a, b) => {
+      const aIsStartingBody = a.bodyId === startingLocation.bodyId;
+      const bIsStartingBody = b.bodyId === startingLocation.bodyId;
+
+      if (aIsStartingBody !== bIsStartingBody) {
+        return aIsStartingBody ? -1 : 1;
+      }
+
+      return a.id.localeCompare(b.id);
+    });
+
+  return candidates[0] ?? null;
+}
+
 /** Selects the existing starting system and settled cluster, then creates records. */
-export function initializeSettledStations(universe, generator) {
+export function initializeSettledStations(
+  universe,
+  generator,
+  { includeStarter = true } = {},
+) {
   let starter;
   for (const system of universe.systems) {
     const solarSystem = generator.generateSolarSystem(universe, system.id);
@@ -44,6 +82,7 @@ export function initializeSettledStations(universe, generator) {
     universe,
     (system) => generator.generateSolarSystem(universe, system),
     starter,
+    { includeStarter },
   );
   return starter;
 }
@@ -56,6 +95,7 @@ export function generateSettledStations(
   universe,
   generateSolarSystem,
   starter,
+  { includeStarter = true } = {},
 ) {
   if (!universe.settledSystemIds.includes(starter.systemId)) {
     throw new RangeError('Starter station system must be settled.');
@@ -70,7 +110,7 @@ export function generateSettledStations(
     const random = new SeededRandom(deriveSeed(system.seed, 'stations-v1'));
     const { minimumCount, maximumCount } = universe.config.stationGeneration;
     const count = random.integer(minimumCount, maximumCount);
-    if (systemId === starter.systemId) {
+    if (systemId === starter.systemId && includeStarter) {
       if (!bodies.some((body) => body.id === starter.bodyId)) {
         throw new RangeError('Starter station body is not in its system.');
       }
@@ -82,7 +122,7 @@ export function generateSettledStations(
         role: 'industrial',
       });
     }
-    const existing = systemId === starter.systemId ? 1 : 0;
+    const existing = systemId === starter.systemId && includeStarter ? 1 : 0;
     for (let index = existing; index < count; index += 1) {
       const stationRandom = new SeededRandom(
         deriveSeed(system.seed, 'station-v1', index),

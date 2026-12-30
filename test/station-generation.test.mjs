@@ -5,6 +5,7 @@ import { UniverseGenerator } from '../src/game/universe/universeGenerator.js';
 import {
   generateSettledStations,
   initializeSettledStations,
+  selectStartingStation,
 } from '../src/game/stations/stationGenerator.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryExplorationEnvironment.js';
@@ -220,4 +221,54 @@ test('old saves regenerate stations while retaining navigation, player cargo and
   assert.deepEqual(updated.gameState.shipCargo, gameState.shipCargo);
   assert.deepEqual(updated.gameState.stationStorage, gameState.stationStorage);
   assert.deepEqual(updated.gameState.stationMarket, gameState.stationMarket);
+});
+
+test('station generation can omit the starter deterministically', () => {
+  function generateWithoutStarter() {
+    const generator = new UniverseGenerator({ starSystemCount: 80 });
+    const universe = generator.generate('no-starter-test');
+
+    const startingLocation = initializeSettledStations(
+      universe,
+      generator,
+      { includeStarter: false },
+    );
+
+    return { universe, startingLocation };
+  }
+
+  const first = generateWithoutStarter();
+  const second = generateWithoutStarter();
+
+  assert.deepEqual(first.universe.stations, second.universe.stations);
+  assert.equal(
+    first.universe.stations.some((station) =>
+      station.id.startsWith('starter-station:'),
+    ),
+    false,
+  );
+
+  // The starting system still has a generated station.
+  assert.ok(
+    first.universe.stations.some(
+      (station) => station.systemId === first.startingLocation.systemId,
+    ),
+  );
+});
+
+test('starting station selection prefers the starting body', () => {
+  const stations = [
+    { id: 'station-b', systemId: 'home', bodyId: 'other-body' },
+    { id: 'station-c', systemId: 'home', bodyId: 'home-body' },
+    { id: 'station-a', systemId: 'home', bodyId: 'home-body' },
+    { id: 'starter-station:home:home-body', systemId: 'home', bodyId: 'home-body' },
+    { id: 'station-elsewhere', systemId: 'away', bodyId: 'home-body' },
+  ];
+
+  const selected = selectStartingStation(stations, {
+    systemId: 'home',
+    bodyId: 'home-body',
+  });
+
+  assert.equal(selected?.id, 'station-a');
 });

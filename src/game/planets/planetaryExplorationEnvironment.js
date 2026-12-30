@@ -52,7 +52,10 @@ import { ProductionFacility } from '../economy/productionFacility.js';
 import { SuitInventory } from '../resources/suitInventory.js';
 import { FACILITY_TYPES } from '../resources/productionRecipes.js';
 import { StarterStationVisual } from '../stations/starterStationVisual.js';
-import { initializeSettledStations } from '../stations/stationGenerator.js';
+import {
+  initializeSettledStations,
+  selectStartingStation,
+} from '../stations/stationGenerator.js';
 import { StationVisuals } from '../stations/stationVisuals.js';
 import { getStationDestination } from '../stations/stationPositions.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
@@ -73,6 +76,7 @@ import {
 } from '../economy/stationTradeRoute.js';
 import { StationTradeFleet } from '../economy/stationTradeFleet.js';
 import { generateStationInitialStock } from '../economy/stationInitialStock.js';
+import { debugTeleport } from '../debug/debugControls.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -91,6 +95,20 @@ export class PlanetaryExplorationEnvironment {
     this.engine = engine;
     this.elements = elements;
     this.options = options;
+    this.homeStationOverride = options.homeStationId ?? null;
+
+    if (
+      this.homeStationOverride !== null &&
+      (typeof this.homeStationOverride !== 'string' || !this.homeStationOverride)
+    ) {
+      throw new TypeError('Invalid home station ID');
+    }
+    // Older saves and the current startup path use the starter station.
+    this.stationStartMode = options.stationStartMode ?? 'legacy';
+
+    if (!['legacy', 'generated'].includes(this.stationStartMode)) {
+      throw new TypeError('Unsupported station start mode');
+    }
     this.suitInventory = new SuitInventory();
     this.stationStorage = new StationStorage();
     this.stationMarket = this.createStationMarket();
@@ -133,8 +151,30 @@ export class PlanetaryExplorationEnvironment {
       planetaryTerrainVersion: this.options.planetaryTerrainVersion,
       stationGeneratorVersion: this.options.stationGeneratorVersion,
     });
-    const { systemId: initialSystemId, bodyId: initialBodyId } =
-      initializeSettledStations(universe, generator);
+    const startingLocation = initializeSettledStations(universe, generator, {
+      includeStarter: this.stationStartMode === 'legacy',
+    });
+
+    const {
+      systemId: initialSystemId,
+      bodyId: initialBodyId,
+    } = startingLocation;
+
+    if (this.stationStartMode === 'generated') {
+      const selected = this.homeStationOverride
+        ? universe.stations.find(
+          (station) =>
+            station.id === this.homeStationOverride &&
+            station.systemId === initialSystemId,
+        )
+        : selectStartingStation(universe.stations, startingLocation);
+
+      if (!selected) {
+        throw new Error('Generated home station is unavailable');
+      }
+
+      this.homeStationOverride = selected.id;
+    }
 
     this.travel = await SectorNavigationDemo.create(this.engine, {
       ...this.options,
@@ -252,12 +292,15 @@ export class PlanetaryExplorationEnvironment {
         'Starter station body does not match the initial terrain.',
       );
     }
-    this.starterStation = new StarterStationVisual(this, {
-      systemId: initialSystemId,
-      bodyId: this.terrain.selectedBody.id,
-      seed,
-      layoutVersion: this.stationLayoutVersion,
-    });
+    this.starterStation =
+      this.stationStartMode === 'legacy'
+        ? new StarterStationVisual(this, {
+          systemId: initialSystemId,
+          bodyId: this.terrain.selectedBody.id,
+          seed,
+          layoutVersion: this.stationLayoutVersion,
+        })
+        : null;
     this.stationVisuals = new StationVisuals(this.engine.scene, universe, this);
     this.stationVisuals.setActiveSystem(
       initialSystemId,
@@ -419,7 +462,7 @@ export class PlanetaryExplorationEnvironment {
       update: (delta, _input, alpha) => {
         this.updateExploration();
         this.trafficVisuals.update(delta);
-        this.starterStation.update(alpha);
+        this.starterStation?.update(alpha);
         this.stationVisuals.update(
           alpha,
           (bodyId, frameAlpha) => this.getRenderBodyPosition(bodyId, frameAlpha),
@@ -445,6 +488,16 @@ export class PlanetaryExplorationEnvironment {
     // Publish coordinates after cruise, frame motion and conventional integration.
     this.engine.world.removeSystem(this.travel.astronomicalSync);
     this.engine.world.addSystem(this.travel.astronomicalSync);
+    if (
+      this.stationStartMode === 'generated' &&
+      this.options.spawnAtHomeStation === true
+    ) {
+      debugTeleport(this, {
+        kind: 'station',
+        id: this.homeStationId,
+        label: 'home station',
+      });
+    }
   }
 
   /**
@@ -485,23 +538,31 @@ export class PlanetaryExplorationEnvironment {
     });
   }
 
+  /**
+ * Station currently used for the initial production and storage services.
+ * Legacy games use the original starter station.
+ */
+  get homeStationId() {
+    return this.homeStationOverride ?? this.starterStation.id;
+  }
+
   /** Keeps station production in the world, independent of loaded system environments. */
   initializeStarterStationProduction() {
     this.generatedStationFacilities = new StationFacilities(
       this.stationStorage,
-      this.starterStation.id,
+      this.homeStationId
     );
     this.marketProduction = new MarketProduction(
       this.stationMarket,
-      this.starterStation.id,
+      this.homeStationId
     );
     this.marketConsumption = new MarketConsumption(
       this.stationMarket,
-      this.starterStation.id,
+      this.homeStationId
     );
     this.marketTrader = new MarketTrader(
       this.stationMarket,
-      this.starterStation.id,
+      this.homeStationId,
       { intervalSeconds: this.options.traderIntervalSeconds },
     );
     this.stationTradeRoute = this.createStationTradeRoute(this.stationMarket);
@@ -510,14 +571,14 @@ export class PlanetaryExplorationEnvironment {
       this.stationTradeRoute,
     );
     this.productionFacility = new ProductionFacility({
-      id: `${this.starterStation.id}:refinery`,
+      id: `${this.homeStationId}:refinery`,
       type: FACILITY_TYPES.REFINERY,
-      inventory: this.stationStorage.forStation(this.starterStation.id),
+      inventory: this.stationStorage.forStation(this.homeStationId),
     });
     this.productionFacilities = [
       this.productionFacility,
       new ProductionFacility({
-        id: `${this.starterStation.id}:component-factory`,
+        id: `${this.homeStationId}:component-factory`,
         type: FACILITY_TYPES.COMPONENT_FACTORY,
         inventory: this.productionFacility.storage,
       }),
@@ -541,7 +602,7 @@ export class PlanetaryExplorationEnvironment {
 
   /** Keeps bay ownership independent of the currently loaded station visuals. */
   getStationPortReservations(stationId) {
-    if (stationId === this.starterStation.id) {
+    if (stationId === this.starterStation?.id) {
       return this.starterStation.portReservations;
     }
     let reservations = this.stationPortReservations.get(stationId);
@@ -565,10 +626,38 @@ export class PlanetaryExplorationEnvironment {
 
   /** Creates the single background route against the current universe's stable IDs. */
   createStationTradeRoute(market, saved = null) {
-    const route = selectStationTradeRoute(
-      this.travel?.universe,
-      this.starterStation.id,
-    );
+    const universe = this.travel?.universe;
+
+    const route = saved == null
+      ? selectStationTradeRoute(universe, this.homeStationId)
+      : saved.route;
+
+    if (saved != null) {
+      const validSystem =
+        typeof route?.systemId === 'string' &&
+        universe?.settledSystemIds?.includes(route.systemId);
+
+      const source = universe?.stations?.find(
+        (station) =>
+          station.id === route?.sourceStationId &&
+          station.systemId === route?.systemId,
+      );
+
+      const destination = universe?.stations?.find(
+        (station) =>
+          station.id === route?.destinationStationId &&
+          station.systemId === route?.systemId,
+      );
+
+      if (
+        !validSystem ||
+        !source ||
+        !destination ||
+        source.id === destination.id
+      ) {
+        throw new TypeError('Saved station trade route is unavailable');
+      }
+    }
     if (!route) {
       if (saved != null)
         throw new TypeError('Saved station trade route is unavailable');
@@ -587,6 +676,7 @@ export class PlanetaryExplorationEnvironment {
       intervalSeconds: this.options.routeTradeIntervalSeconds,
       getReservations: (stationId) => this.getStationPortReservations(stationId),
       chooseProfitableGoods: true,
+      getStations: () => this.travel.universe.stations,
     });
     trader.restore(saved, { reserve: false });
     // Enable the new selection behavior for saves created before this setting.
@@ -596,7 +686,7 @@ export class PlanetaryExplorationEnvironment {
     return trader;
   }
 
-  /** Creates a second trader on the existing route. */
+  /** Creates or restores the second trader on its own route. */
   createSecondStationTradeRoute(market, firstTrader, saved = null) {
     if (!firstTrader) {
       if (saved != null) {
@@ -605,20 +695,50 @@ export class PlanetaryExplorationEnvironment {
       return null;
     }
 
-    if (
-      saved != null &&
-      [firstTrader.route.sourceStationId, firstTrader.route.destinationStationId]
-        .some((id) => !market.stations.has(id))
-    ) {
-      throw new TypeError('Saved second trader markets are unavailable');
+    const universe = this.travel?.universe;
+    const route = saved == null ? firstTrader.route : saved.route;
+
+    if (saved != null) {
+      const validSystem =
+        typeof route?.systemId === 'string' &&
+        universe?.settledSystemIds?.includes(route.systemId);
+
+      const source = universe?.stations?.find(
+        (station) =>
+          station.id === route?.sourceStationId &&
+          station.systemId === route?.systemId,
+      );
+
+      const destination = universe?.stations?.find(
+        (station) =>
+          station.id === route?.destinationStationId &&
+          station.systemId === route?.systemId,
+      );
+
+      if (
+        !validSystem ||
+        !source ||
+        !destination ||
+        source.id === destination.id
+      ) {
+        throw new TypeError('Saved second trader route is unavailable');
+      }
+
+      if (
+        !market.stations.has(route.sourceStationId) ||
+        !market.stations.has(route.destinationStationId)
+      ) {
+        throw new TypeError('Saved second trader markets are unavailable');
+      }
     }
 
-    const trader = new StationTradeRoute(market, firstTrader.route, {
+    const trader = new StationTradeRoute(market, route, {
       travelSeconds: this.options.routeTravelSeconds,
       intervalSeconds: this.options.routeTradeIntervalSeconds,
       getReservations: (stationId) => this.getStationPortReservations(stationId),
       traderId: 'second-route-trader',
       chooseProfitableGoods: true,
+      getStations: () => this.travel.universe.stations,
     });
 
     trader.restore(saved, { reserve: false });
@@ -628,7 +748,7 @@ export class PlanetaryExplorationEnvironment {
 
   /** Returns the facilities belonging to the selected stable station ID. */
   facilitiesForStation(stationId) {
-    return stationId === this.starterStation.id
+    return stationId === this.homeStationId
       ? this.productionFacilities
       : this.generatedStationFacilities.forStation(stationId);
   }
@@ -1165,6 +1285,8 @@ export class PlanetaryExplorationEnvironment {
       },
     });
     gameState.stationLayoutVersion = this.stationLayoutVersion;
+    gameState.stationStartMode = this.stationStartMode;
+    gameState.homeStationId = this.homeStationId;
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();
     gameState.stationStorage = this.stationStorage.serialize();
@@ -1209,7 +1331,7 @@ export class PlanetaryExplorationEnvironment {
 
     const restoredMarketProduction = new MarketProduction(
       restoredMarket,
-      this.starterStation.id,
+      this.homeStationId
     );
 
     restoredMarketProduction.restore(
@@ -1219,7 +1341,7 @@ export class PlanetaryExplorationEnvironment {
     );
     const restoredMarketConsumption = new MarketConsumption(
       restoredMarket,
-      this.starterStation.id,
+      this.homeStationId
     );
     restoredMarketConsumption.restore(
       gameState.stationMarket == null
@@ -1228,7 +1350,7 @@ export class PlanetaryExplorationEnvironment {
     );
     const restoredMarketTrader = new MarketTrader(
       restoredMarket,
-      this.starterStation.id,
+      this.homeStationId,
       { intervalSeconds: this.options.traderIntervalSeconds },
     );
     restoredMarketTrader.restore(
@@ -1294,7 +1416,7 @@ export class PlanetaryExplorationEnvironment {
     restoredStorage.restore(gameState.stationStorage ?? null);
     const restoredFacilities = new StationFacilities(
       restoredStorage,
-      this.starterStation.id,
+      this.homeStationId
     );
     restoredFacilities.restore(gameState.generatedStationFacilities ?? null);
     const previousFleet = new StationTradeFleet(
@@ -1314,7 +1436,7 @@ export class PlanetaryExplorationEnvironment {
     this.marketTrader = restoredMarketTrader;
     this.stationTradeRoute = restoredStationTradeRoute;
     this.secondStationTradeRoute = restoredSecondStationTradeRoute;
-    const inventory = this.stationStorage.forStation(this.starterStation.id);
+    const inventory = this.stationStorage.forStation(this.homeStationId);
     this.productionFacilities.forEach((facility, index) => {
       facility.setInventory(inventory);
       facility.restoreJob(jobs[index]);
@@ -1469,7 +1591,7 @@ export class PlanetaryExplorationEnvironment {
     let dockStation = null;
     if (dock) {
       const station =
-        this.starterStation.id === dock.stationId
+        this.starterStation?.id === dock.stationId
           ? this.starterStation
           : this.stationVisuals?.visuals.find(
             (visual) => visual.id === dock.stationId,

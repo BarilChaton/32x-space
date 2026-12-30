@@ -1112,6 +1112,9 @@ const togglePlanetaryExploration = async (options = {}) => {
     planetaryExplorationDemo = await Environment.create(
       engine,
       planetaryTerrainElements(),
+      game
+        ? { stationStartMode: 'generated', spawnAtHomeStation: true }
+        : {},
     );
     isGameMode = game;
     configureGameUi(game);
@@ -1271,6 +1274,8 @@ const handlePlanetaryLoad = () =>
           planetaryTerrainVersion: terrainVersion,
           stationGeneratorVersion: save.manifest.generatorVersions.stations,
           stationLayoutVersion: save.gameState?.stationLayoutVersion ?? 1,
+          stationStartMode: save.gameState?.stationStartMode ?? 'legacy',
+          homeStationId: save.gameState?.homeStationId ?? null,
 
           // New saves restore their exact design.
           shipDesign: save.gameState?.playerShip?.design ?? null,

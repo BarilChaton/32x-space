@@ -733,3 +733,66 @@ test('a failed fleet swap leaves all live reservations unchanged', () => {
   assert.equal(reservations.owner(second.bayId), second.id);
   assert.equal(reservations.owner(playerBay.id), 'player');
 });
+
+test('a trader keeps its identity if its destination changes', () => {
+  const { trader } = setup();
+
+  const originalId = trader.id;
+
+  trader.route.destinationStationId = 'another-destination';
+
+  assert.equal(trader.id, originalId);
+});
+
+test('a changed-route trader keeps its identity after save and load', () => {
+  const { market, trader } = setup();
+  const originalId = trader.id;
+
+  trader.route.destinationStationId = 'another-destination';
+
+  const saved = trader.serialize();
+
+  const restored = new StationTradeRoute(market, saved.route, {
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    getReservations: trader.getReservations,
+  });
+
+  restored.restore(saved);
+
+  assert.equal(restored.id, originalId);
+  assert.equal(
+    restored.route.destinationStationId,
+    'another-destination',
+  );
+});
+
+test('a trader chooses a profitable destination in its system', () => {
+  const stations = [
+    { id: 'source', systemId: 'settled' },
+    { id: 'destination', systemId: 'settled' },
+    { id: 'third', systemId: 'settled' },
+  ];
+
+  const { market, trader, source } = setup({
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    chooseProfitableGoods: true,
+    getStations: () => stations,
+  });
+
+  // Source has a surplus; the third station has no iron.
+  source.inventory.add('iron', 100);
+  const third = market.forStation('third');
+  third.inventory.slots = third.inventory.slots.map((slot) =>
+    slot?.resource === 'iron' ? null : slot,
+  );
+
+  dock(trader);
+  finishService(trader);
+
+  assert.equal(trader.goodId, 'iron');
+  assert.equal(trader.route.destinationStationId, 'third');
+  assert.equal(count(trader.account.inventory, 'iron'), 1);
+  assert.equal(trader.dockingPhase, 'departure');
+});

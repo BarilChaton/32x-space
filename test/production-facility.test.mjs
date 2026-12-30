@@ -1189,3 +1189,257 @@ test('generated station stock uses its role and survives save/load', () => {
     destination.engine.world.dispose();
   }
 });
+
+test('the environment restores a trader with a changed destination', () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+
+  try {
+    for (const demo of [source, destination]) {
+      demo.travel.universe.stations.push({
+        id: 'route-third',
+        systemId: 'system',
+      });
+    }
+
+    const originalId = source.stationTradeRoute.id;
+
+    // Make the destination market part of the save.
+    source.stationMarket.forStation('route-third');
+
+    // The trader has not reserved a bay or purchased cargo.
+    source.stationTradeRoute.route.destinationStationId = 'route-third';
+
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+
+    destination.restoreStationState(state);
+
+    assert.equal(destination.stationTradeRoute.id, originalId);
+    assert.equal(
+      destination.stationTradeRoute.route.destinationStationId,
+      'route-third',
+    );
+    assert.equal(
+      destination.stationTradeRoute.route.destinationStationId,
+      'route-third',
+    );
+
+    assert.equal(
+      destination.secondStationTradeRoute.route.destinationStationId,
+      'route-destination',
+    );
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('a newly selected route survives save/load during travel', () => {
+  const source = explorationFixture({
+    routeTravelSeconds: 20,
+    routeTradeIntervalSeconds: 10,
+  });
+  const destination = explorationFixture();
+
+  try {
+    for (const demo of [source, destination]) {
+      demo.travel.universe.stations.push({
+        id: 'route-third',
+        systemId: 'system',
+      });
+    }
+
+    // Create a profitable iron trade to the third station.
+    const sourceInventory =
+      source.stationMarket.forStation('route-source').inventory;
+    sourceInventory.add('iron', 100);
+
+    const thirdInventory =
+      source.stationMarket.forStation('route-third').inventory;
+    thirdInventory.slots = thirdInventory.slots.map((slot) =>
+      slot?.resource === 'iron' ? null : slot,
+    );
+
+    // Keep this test focused on the first trader.
+    source.secondStationTradeRoute.account.credits = 0;
+
+    const trader = source.stationTradeRoute;
+    const originalId = trader.id;
+
+    // Dock, finish service, depart, then travel for five seconds.
+    source.engine.world.fixedUpdate(30);
+    source.engine.world.fixedUpdate(trader.serviceRemaining);
+    source.engine.world.fixedUpdate(30);
+    source.engine.world.fixedUpdate(5);
+
+    assert.equal(trader.phase, 'outbound');
+    assert.equal(trader.route.destinationStationId, 'route-third');
+    assert.equal(trader.elapsedSeconds, 5);
+    assert.equal(count(trader.account.inventory, 'iron'), 1);
+
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+
+    destination.restoreStationState(state);
+
+    const restored = destination.stationTradeRoute;
+
+    assert.equal(restored.id, originalId);
+    assert.deepEqual(restored.serialize(), state.stationTradeRoute);
+
+    // Advance both simulations through the rest of the travel leg.
+    source.engine.world.fixedUpdate(15);
+    destination.engine.world.fixedUpdate(15);
+
+    assert.equal(trader.phase, 'selling');
+    assert.equal(restored.phase, 'selling');
+    assert.deepEqual(restored.serialize(), trader.serialize());
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('the second trader resumes its selected route after loading', () => {
+  const source = explorationFixture({
+    routeTravelSeconds: 20,
+    routeTradeIntervalSeconds: 10,
+  });
+  const destination = explorationFixture();
+
+  try {
+    for (const demo of [source, destination]) {
+      demo.travel.universe.stations.push({
+        id: 'route-third',
+        systemId: 'system',
+      });
+    }
+
+    // Make iron profitable at the third station.
+    source.stationMarket.forStation('route-source').inventory.add('iron', 100);
+
+    const thirdInventory =
+      source.stationMarket.forStation('route-third').inventory;
+
+    thirdInventory.slots = thirdInventory.slots.map((slot) =>
+      slot?.resource === 'iron' ? null : slot,
+    );
+
+    // Keep the first trader from buying during this test.
+    source.stationTradeRoute.account.credits = 0;
+
+    const trader = source.secondStationTradeRoute;
+    const originalId = trader.id;
+
+    source.engine.world.fixedUpdate(30);
+    source.engine.world.fixedUpdate(trader.serviceRemaining);
+    source.engine.world.fixedUpdate(30);
+    source.engine.world.fixedUpdate(5);
+
+    assert.equal(trader.phase, 'outbound');
+    assert.equal(trader.route.destinationStationId, 'route-third');
+    assert.equal(count(trader.account.inventory, 'iron'), 1);
+
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+
+    destination.restoreStationState(state);
+
+    const restored = destination.secondStationTradeRoute;
+
+    assert.equal(restored.id, originalId);
+    assert.deepEqual(restored.serialize(), state.secondStationTradeRoute);
+
+    source.engine.world.fixedUpdate(15);
+    destination.engine.world.fixedUpdate(15);
+
+    assert.equal(trader.phase, 'selling');
+    assert.equal(restored.phase, 'selling');
+    assert.deepEqual(restored.serialize(), trader.serialize());
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
+
+test('a legacy save records the starter as its home station', () => {
+  const demo = explorationFixture();
+
+  try {
+    const state = demo.captureSaveState().gameState;
+
+    assert.equal(state.stationStartMode, 'legacy');
+    assert.equal(state.homeStationId, demo.starterStation.id);
+  } finally {
+    demo.engine.world.dispose();
+  }
+});
+
+test('generated station reservations work without a starter visual', () => {
+  const demo = explorationFixture();
+
+  try {
+    demo.homeStationOverride = 'route-source';
+    demo.starterStation = null;
+
+    const reservations = demo.getStationPortReservations('route-source');
+
+    assert.equal(demo.homeStationId, 'route-source');
+    assert.ok(reservations);
+    assert.ok(reservations.ports.size > 0);
+  } finally {
+    demo.engine.world.dispose();
+  }
+});
+
+test('a generated home station can initialize services without a starter visual', () => {
+  const demo = explorationFixture();
+
+  try {
+    // Remove the fixture's original production update before rebuilding it.
+    demo.engine.world.removeSystem(demo.productionSystem);
+
+    const starterId = demo.starterStation.id;
+
+    // Simulate a universe without the legacy starter station.
+    demo.travel.universe.stations =
+      demo.travel.universe.stations.filter(
+        (station) => station.id !== starterId,
+      );
+
+    demo.starterStation = null;
+    demo.homeStationOverride = 'route-source';
+
+    demo.initializeStarterStationProduction();
+
+    assert.equal(demo.homeStationId, 'route-source');
+
+    // The home station uses its own market and personal storage.
+    assert.strictEqual(
+      demo.marketProduction.inventory,
+      demo.stationMarket.forStation('route-source').inventory,
+    );
+
+    assert.strictEqual(
+      demo.productionFacility.storage,
+      demo.stationStorage.forStation('route-source'),
+    );
+
+    assert.strictEqual(
+      demo.facilitiesForStation('route-source'),
+      demo.productionFacilities,
+    );
+
+    // Simulation updates should also work without the starter visual.
+    demo.engine.world.fixedUpdate(1);
+
+    const state = demo.captureSaveState().gameState;
+    assert.equal(state.homeStationId, 'route-source');
+  } finally {
+    demo.engine.world.dispose();
+  }
+});
