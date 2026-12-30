@@ -52,6 +52,7 @@ import { StarterStationVisual } from '../src/game/stations/starterStationVisual.
 import { StationDockingSystem } from '../src/game/stations/stationDockingSystem.js';
 import { StationVisuals } from '../src/game/stations/stationVisuals.js';
 import { stationConsolePosition } from '../src/game/stations/stationInteriorDetails.js';
+import { buildExpandedPopulationFleet, } from '../src/game/economy/expandedTraderPopulation.js';
 
 async function fixture() {
   const world = new World();
@@ -266,6 +267,7 @@ async function fixture() {
     systemId: 'system',
     bodyId: body.id,
   };
+  demo.travel.universe.settledSystemIds = [];
   demo.travel.universe.stations = [generated];
   demo.travel.universe.query = { findByIdentifier: () => record.system };
   demo.stationVisuals = new StationVisuals(engine.scene, demo.travel.universe, demo);
@@ -843,6 +845,12 @@ test('route service shares generated bays with player docking and survives visua
     f.demo.travel.universe.query.calculateInterstellarDistance =
       (from, to) => from === to ? 0 : 5;
     f.demo.stationTradeRoute = f.demo.createStationTradeRoute(f.demo.stationMarket);
+    f.demo.populationTradeFleet = buildExpandedPopulationFleet({
+      universe: f.demo.travel.universe,
+      market: f.demo.stationMarket,
+      getReservations: (id) => f.demo.getStationPortReservations(id),
+      reservedLegacyCounts: f.demo.populationReservedLegacyCounts(),
+    });
   };
   try {
     enableRoute(source);

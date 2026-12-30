@@ -141,6 +141,7 @@ test('old saves regenerate stations while retaining navigation, player cargo and
     {},
   );
   demo.starterStation = { id: stationId };
+  demo.travel = { universe };
   demo.initializeStarterStationProduction();
   demo.stationStorage.forStation(stationId).add('iron', 7);
   demo.stationMarket.playerCredits = 321;
@@ -195,6 +196,7 @@ test('old saves regenerate stations while retaining navigation, player cargo and
     {},
   );
   restoredDemo.starterStation = { id: stationId };
+  restoredDemo.travel = { universe: restored };
   restoredDemo.initializeStarterStationProduction();
   restoredDemo.restoreStationState(save.gameState);
   const restoredCargo = new SuitInventory();

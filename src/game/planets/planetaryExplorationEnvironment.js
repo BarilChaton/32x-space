@@ -75,8 +75,10 @@ import {
   StationTradeRoute,
 } from '../economy/stationTradeRoute.js';
 import { StationTradeFleet } from '../economy/stationTradeFleet.js';
+import { buildExpandedPopulationFleet, } from '../economy/expandedTraderPopulation.js';
 import { generateStationInitialStock } from '../economy/stationInitialStock.js';
 import { debugTeleport } from '../debug/debugControls.js';
+
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -314,6 +316,7 @@ export class PlanetaryExplorationEnvironment {
       safetyMarginMetres: this.options.routeSafetyMarginMetres,
       getTrader: () => this.secondStationTradeRoute,
     });
+    this.rebuildPopulationTradeVisuals();
     if (!this.options.startAtSystemArrival) this.placeShipNearBody();
     this.engine.world.addComponent(
       flight.entity,
@@ -475,6 +478,9 @@ export class PlanetaryExplorationEnvironment {
         );
         this.stationTradeRouteVisual.update(alpha);
         this.secondStationTradeRouteVisual.update(alpha);
+        for (const visual of this.populationTradeRouteVisuals) {
+          visual.update(alpha);
+        }
       },
     });
     this.surface = new PlanetaryShipSurface(this);
@@ -570,6 +576,15 @@ export class PlanetaryExplorationEnvironment {
       this.stationMarket,
       this.stationTradeRoute,
     );
+    this.populationTradeFleet = buildExpandedPopulationFleet({
+      universe: this.travel.universe,
+      market: this.stationMarket,
+      getReservations: (stationId) =>
+        this.getStationPortReservations(stationId),
+      reservedLegacyCounts: this.populationReservedLegacyCounts(),
+      travelSeconds: this.options.routeTravelSeconds,
+      intervalSeconds: this.options.routeTradeIntervalSeconds,
+    });
     this.productionFacility = new ProductionFacility({
       id: `${this.homeStationId}:refinery`,
       type: FACILITY_TYPES.REFINERY,
@@ -596,8 +611,32 @@ export class PlanetaryExplorationEnvironment {
         this.marketTrader.fixedUpdate(delta);
         this.stationTradeRoute?.fixedUpdate(delta);
         this.secondStationTradeRoute?.fixedUpdate(delta);
+        this.populationTradeFleet.fixedUpdate(delta);
       },
     });
+  }
+
+  populationReservedLegacyCounts() {
+    const route = selectStationTradeRoute(
+      this.travel.universe,
+      this.homeStationId,
+    );
+
+    return route ? { [route.systemId]: 2 } : {};
+  }
+
+  rebuildPopulationTradeVisuals() {
+    for (const visual of this.populationTradeRouteVisuals ?? []) {
+      visual.dispose();
+    }
+
+    this.populationTradeRouteVisuals = this.populationTradeFleet.traders.map(
+      (trader) =>
+        new StationTradeRouteVisual(this, {
+          safetyMarginMetres: this.options.routeSafetyMarginMetres,
+          getTrader: () => trader,
+        }),
+    );
   }
 
   /** Keeps bay ownership independent of the currently loaded station visuals. */
@@ -1302,6 +1341,7 @@ export class PlanetaryExplorationEnvironment {
     gameState.marketTrader = this.marketTrader.serialize();
     gameState.stationTradeRoute = this.stationTradeRoute?.serialize() ?? null;
     gameState.secondStationTradeRoute = this.secondStationTradeRoute?.serialize() ?? null;
+    gameState.populationTradeFleet = this.populationTradeFleet.serialize();
     gameState.starterStationFacilities = {
       version: 1,
       facilities: this.productionFacilities.map((facility) => ({
@@ -1383,6 +1423,24 @@ export class PlanetaryExplorationEnvironment {
       gameState.secondStationTradeRoute ?? null,
     );
 
+    if (
+      gameState.populationTradeFleet?.traders?.length > 0 &&
+      gameState.stationMarket == null
+    ) {
+      throw new TypeError('Saved trader population requires station markets');
+    }
+
+    const restoredPopulationTradeFleet = buildExpandedPopulationFleet({
+      universe: this.travel.universe,
+      market: restoredMarket,
+      getReservations: (stationId) =>
+        this.getStationPortReservations(stationId),
+      reservedLegacyCounts: this.populationReservedLegacyCounts(),
+      saved: gameState.populationTradeFleet ?? null,
+      travelSeconds: this.options.routeTravelSeconds,
+      intervalSeconds: this.options.routeTradeIntervalSeconds,
+    });
+
     let jobs;
     const saved = gameState.starterStationFacilities;
     if (saved == null) {
@@ -1426,11 +1484,19 @@ export class PlanetaryExplorationEnvironment {
     );
     restoredFacilities.restore(gameState.generatedStationFacilities ?? null);
     const previousFleet = new StationTradeFleet(
-      [this.stationTradeRoute, this.secondStationTradeRoute].filter(Boolean),
+      [
+        this.stationTradeRoute,
+        this.secondStationTradeRoute,
+        ...this.populationTradeFleet.traders,
+      ].filter(Boolean),
     );
 
     const restoredFleet = new StationTradeFleet(
-      [restoredStationTradeRoute, restoredSecondStationTradeRoute].filter(Boolean),
+      [
+        restoredStationTradeRoute,
+        restoredSecondStationTradeRoute,
+        ...restoredPopulationTradeFleet.traders,
+      ].filter(Boolean),
     );
 
     StationTradeFleet.replaceReservations(previousFleet, restoredFleet);
@@ -1442,6 +1508,11 @@ export class PlanetaryExplorationEnvironment {
     this.marketTrader = restoredMarketTrader;
     this.stationTradeRoute = restoredStationTradeRoute;
     this.secondStationTradeRoute = restoredSecondStationTradeRoute;
+    this.populationTradeFleet = restoredPopulationTradeFleet;
+
+    if (this.populationTradeRouteVisuals) {
+      this.rebuildPopulationTradeVisuals();
+    }
     const inventory = this.stationStorage.forStation(this.homeStationId);
     this.productionFacilities.forEach((facility, index) => {
       facility.setInventory(inventory);
@@ -2489,6 +2560,9 @@ export class PlanetaryExplorationEnvironment {
     this.trafficVisuals?.dispose();
     this.stationTradeRouteVisual?.dispose();
     this.secondStationTradeRouteVisual?.dispose();
+    for (const visual of this.populationTradeRouteVisuals ?? []) {
+      visual.dispose();
+    }
     this.travel?.dispose();
   }
 }

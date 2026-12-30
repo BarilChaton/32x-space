@@ -17,6 +17,14 @@ import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryEx
 import { StationStorage } from '../src/game/stations/stationStorage.js';
 import { FACILITY_TYPES } from '../src/game/resources/productionRecipes.js';
 import { SuitInventory } from '../src/game/resources/suitInventory.js';
+import {
+  buildExpandedPopulationFleet,
+} from '../src/game/economy/expandedTraderPopulation.js';
+
+import {
+  StationPortReservations,
+  generateExteriorBays,
+} from '../src/game/stations/stationLayout.js';
 
 function count(inventory, goodId) {
   return inventory.slots.reduce(
@@ -276,7 +284,15 @@ function explorationFixture(options = {}) {
     new SpaceshipStateComponent({ state: SpaceshipStateComponent.LANDED }),
   );
   const demo = new PlanetaryExplorationEnvironment({ world }, {}, options);
-  demo.starterStation = { id: 'starter-station:test' };
+  demo.starterStation = {
+    id: 'starter-station:test',
+    portReservations: new StationPortReservations(
+      generateExteriorBays({
+        seed: 'test',
+        stationId: 'starter-station:test',
+      }),
+    ),
+  };
   demo.travel = {
     jump: { pending: false },
     flight: {
@@ -650,14 +666,11 @@ test('route survives environment unloading and save/load during travel without r
       source.stationTradeRoute.route.sourceStationId,
       'route-destination',
     );
-    assert.equal(
-      count(source.stationMarket.forStation('route-source').inventory, 'refined_metal'),
-      99,
-    );
-    assert.equal(
-      count(source.stationMarket.forStation('route-destination').inventory, 'refined_metal'),
-      1,
-    );
+    // Other population traders can also change the station stock.
+    assert.equal(source.stationTradeRoute.lastTradeResult.success, true);
+    assert.equal(source.stationTradeRoute.lastTradeResult.direction, 'sell');
+    assert.equal(source.stationTradeRoute.lastTradeResult.goodId, 'refined_metal');
+    assert.equal(source.stationTradeRoute.lastTradeResult.quantity, 1);
     assert.deepEqual(
       destination.stationTradeRoute.serialize(),
       source.stationTradeRoute.serialize(),
@@ -704,6 +717,7 @@ test('route survives environment unloading and save/load during travel without r
     assert.deepEqual(destination.stationMarket.serialize(), savedMarket);
     delete state.stationMarket;
     delete state.secondStationTradeRoute;
+    delete state.populationTradeFleet;
     destination.restoreStationState(state);
     assert.equal(destination.marketTrader.elapsedSeconds, 0);
   } finally {
@@ -781,6 +795,7 @@ test('older saves without market data start a fresh market and timers', () => {
     delete state.stationMarket;
     delete state.stationTradeRoute;
     delete state.secondStationTradeRoute;
+    delete state.populationTradeFleet;
     demo.restoreStationState(state);
     assert.equal(demo.stationMarket.quote(demo.starterStation.id, 'electronics').stock, 10);
     assert.deepEqual(demo.marketConsumption.serialize().elapsedSeconds, {
@@ -1490,6 +1505,13 @@ test('environment restores and completes a real interstellar trade', () => {
     for (const demo of [source, destination]) {
       demo.travel.universe.settledSystemIds.push('near-system');
       demo.travel.universe.stations.push({ id: 'remote-station', systemId: 'near-system' });
+      demo.populationTradeFleet = buildExpandedPopulationFleet({
+        universe: demo.travel.universe,
+        market: demo.stationMarket,
+        getReservations: (id) =>
+          demo.getStationPortReservations(id),
+        reservedLegacyCounts: demo.populationReservedLegacyCounts(),
+      });
     }
     for (const id of ['route-source', 'route-destination', 'starter-station:test']) {
       source.stationMarket.forStation(id).inventory.add('iron', 100);
@@ -1518,5 +1540,291 @@ test('environment restores and completes a real interstellar trade', () => {
   } finally {
     source.engine.world.dispose();
     destination.engine.world.dispose();
+  }
+});
+
+function populationEnvironmentFixture() {
+  const demo = explorationFixture();
+
+  demo.engine.world.removeSystem(demo.productionSystem);
+
+  demo.travel.universe.settledSystemIds.push('population-system');
+
+  demo.travel.universe.stations.push(
+    { id: 'population-a', systemId: 'population-system' },
+    { id: 'population-b', systemId: 'population-system' },
+  );
+
+  demo.initializeStarterStationProduction();
+
+  return demo;
+}
+
+test('population advances, saves, restores and preserves bay ownership', () => {
+  const source = populationEnvironmentFixture();
+  const target = populationEnvironmentFixture();
+
+  try {
+    const trader = source.populationTradeFleet.traders.find(
+      (item) => item.id === 'population-trader:population-system',
+    );
+
+    assert.ok(trader);
+
+    assert.equal(
+      trader.id,
+      'population-trader:population-system',
+    );
+
+    source.engine.world.fixedUpdate(10);
+
+    assert.equal(trader.dockingPhase, 'approach');
+
+    const saved = structuredClone(source.captureSaveState().gameState);
+
+    target.restoreStationState(saved);
+
+    const restored = target.populationTradeFleet.traders.find(
+      (item) => item.id === trader.id,
+    );
+
+    assert.deepEqual(restored.serialize(), trader.serialize());
+
+    assert.equal(
+      target
+        .getStationPortReservations(restored.stationId)
+        .owners.get(restored.bayId),
+      restored.id,
+    );
+
+    assert.deepEqual(target.stationMarket.serialize(), saved.stationMarket);
+
+    const bad = structuredClone(saved);
+
+    const badTrader = bad.populationTradeFleet.traders.find(
+      (item) => item.traderId === trader.id,
+    );
+
+    badTrader.route.sourceStationId = 'missing';
+
+    const previousMarket = target.stationMarket;
+
+    assert.throws(() => target.restoreStationState(bad), TypeError);
+
+    assert.strictEqual(target.stationMarket, previousMarket);
+    assert.strictEqual(
+      target.populationTradeFleet.traders.find(
+        (item) => item.id === trader.id,
+      ),
+      restored,
+    );
+
+    assert.equal(
+      target
+        .getStationPortReservations(restored.stationId)
+        .owners.get(restored.bayId),
+      restored.id,
+    );
+  } finally {
+    source.engine.world.dispose();
+    target.engine.world.dispose();
+  }
+});
+
+test('older saves create a fresh population with no offline progress', () => {
+  const source = populationEnvironmentFixture();
+  const target = populationEnvironmentFixture();
+
+  try {
+    source.engine.world.fixedUpdate(10);
+
+    const saved = structuredClone(source.captureSaveState().gameState);
+
+    delete saved.populationTradeFleet;
+
+    target.restoreStationState(saved);
+
+    const trader = target.populationTradeFleet.traders[0];
+
+    assert.equal(trader.phase, 'buying');
+    assert.equal(trader.dockingPhase, 'waiting');
+    assert.equal(trader.elapsedSeconds, 0);
+    assert.equal(trader.bayId, null);
+  } finally {
+    source.engine.world.dispose();
+    target.engine.world.dispose();
+  }
+});
+
+test('population visuals follow restored traders', () => {
+  const demo = populationEnvironmentFixture();
+
+  try {
+    demo.engine.scene = new THREE.Scene();
+    demo.rebuildPopulationTradeVisuals();
+
+    const oldVisual = demo.populationTradeRouteVisuals[0];
+
+    const state = structuredClone(demo.captureSaveState().gameState);
+
+    demo.restoreStationState(state);
+
+    assert.notStrictEqual(
+      demo.populationTradeRouteVisuals[0],
+      oldVisual,
+    );
+
+    assert.strictEqual(
+      demo.populationTradeRouteVisuals[0].getTrader(),
+      demo.populationTradeFleet.traders[0],
+    );
+  } finally {
+    for (const visual of demo.populationTradeRouteVisuals ?? []) {
+      visual.dispose();
+    }
+
+    demo.engine.world.dispose();
+  }
+});
+
+test('paused simulation freezes the population fleet', () => {
+  const demo = populationEnvironmentFixture();
+  const originalRequest = globalThis.requestAnimationFrame;
+
+  const engine = Object.assign(Object.create(Engine.prototype), {
+    world: demo.engine.world,
+    isRunning: true,
+    simulationPaused: false,
+    accumulator: 0,
+    previousTimestamp: 0,
+    debugTimeScale: 1,
+    config: { fixedTimeStep: 1, maximumFrameDelta: 1 },
+    input: { beginStep() { }, endStep() { } },
+    renderer: { render() { } },
+    fpsCounter: { update() { } },
+    update() { },
+  });
+
+  try {
+    globalThis.requestAnimationFrame = () => 1;
+
+    demo.engine.world.fixedUpdate(1);
+
+    const saved = structuredClone(
+      demo.populationTradeFleet.serialize(),
+    );
+
+    engine.pauseSimulation();
+    engine.frame(1000);
+    engine.frame(2000);
+
+    assert.deepEqual(
+      demo.populationTradeFleet.serialize(),
+      saved,
+    );
+
+    engine.resumeSimulation();
+    engine.frame(3000);
+
+    assert.notDeepEqual(
+      demo.populationTradeFleet.serialize(),
+      saved,
+    );
+  } finally {
+    globalThis.requestAnimationFrame = originalRequest;
+    demo.engine.world.dispose();
+  }
+});
+
+test('environment migrates a saved population and adds traders to one-station systems', async () => {
+  const { createPopulationFleet } = await import(
+    '../src/game/economy/traderPopulation.js'
+  );
+
+  const source = populationEnvironmentFixture();
+  const target = populationEnvironmentFixture();
+
+  try {
+    for (const demo of [source, target]) {
+      demo.travel.universe.settledSystemIds.push('single-system');
+
+      demo.travel.universe.stations.push({
+        id: 'single-station',
+        systemId: 'single-system',
+      });
+    }
+
+    // Create a fleet in the previous one-trader-per-system format.
+    const old = createPopulationFleet({
+      universe: source.travel.universe,
+      market: source.stationMarket,
+      getReservations: (id) =>
+        source.getStationPortReservations(id),
+      excludedSystemIds: ['system'],
+    });
+
+    source.populationTradeFleet = old;
+
+    old.fixedUpdate(10);
+
+    const original = old.traders[0];
+
+    const saved = structuredClone(
+      source.captureSaveState().gameState,
+    );
+
+    assert.equal(
+      saved.populationTradeFleet.populationVersion,
+      undefined,
+    );
+
+    target.restoreStationState(saved);
+
+    const restored = target.populationTradeFleet.traders.find(
+      (trader) => trader.id === original.id,
+    );
+
+    assert.deepEqual(restored.serialize(), original.serialize());
+
+    assert.equal(
+      target
+        .getStationPortReservations(restored.stationId)
+        .owners.get(restored.bayId),
+      restored.id,
+    );
+
+    for (const id of [
+      'system',
+      'population-system',
+      'single-system',
+    ]) {
+      const populationCount = target.populationTradeFleet.traders.filter(
+        (trader) => trader.route.systemId === id,
+      ).length;
+
+      const total = populationCount + (id === 'system' ? 2 : 0);
+
+      assert.ok(total >= 3 && total <= 8, `${id}: ${total}`);
+    }
+
+    // The migrated format must also survive another save/load.
+    const roundTrip = structuredClone(
+      target.captureSaveState().gameState,
+    );
+
+    assert.equal(
+      roundTrip.populationTradeFleet.populationVersion,
+      2,
+    );
+
+    source.restoreStationState(roundTrip);
+
+    assert.deepEqual(
+      source.populationTradeFleet.serialize(),
+      target.populationTradeFleet.serialize(),
+    );
+  } finally {
+    source.engine.world.dispose();
+    target.engine.world.dispose();
   }
 });
