@@ -1,10 +1,17 @@
 import { SeededRandom } from '../../engine/procedural/index.js';
+import { COMPACT_STATION_LAYOUT_VERSION } from './stationLayout.js';
 
 /**
  * Builds a station-local, metre-scaled deck connecting all exterior bays.
  * The union boundary leaves junctions open; bays retain open docking shafts.
+ * The returned version is 2 for compact layouts and 1 for legacy spacing.
  */
-export function generateStationInterior({ seed, stationId, bays }) {
+export function generateStationInterior({
+  seed,
+  stationId,
+  bays,
+  layoutVersion = COMPACT_STATION_LAYOUT_VERSION,
+}) {
   if (
     !bays.length ||
     bays.some((bay) => bay.position[1] !== bays[0].position[1])
@@ -13,8 +20,14 @@ export function generateStationInterior({ seed, stationId, bays }) {
   }
   const random = new SeededRandom(`${seed}:${stationId}:interior-v1`);
   const floorY = bays[0].position[1];
+  const compact = layoutVersion >= COMPACT_STATION_LAYOUT_VERSION;
   const room = {
-    position: [0, floorY, random.integer(140, 180)],
+    // The compact room sits between the primary hangar and the side corridors.
+    position: [
+      0,
+      floorY,
+      compact ? random.integer(90, 110) : random.integer(140, 180),
+    ],
     size: [random.integer(48, 64), 8, random.integer(48, 64)],
   };
   const regions = [];
@@ -123,7 +136,14 @@ export function generateStationInterior({ seed, stationId, bays }) {
       add([64, 4, 18], [x, floorY + 75, z + side * 41], 'ceiling');
     }
   }
-  return { version: 1, stationId, floorY, room, regions, solidParts };
+  return {
+    version: compact ? 2 : 1,
+    stationId,
+    floorY,
+    room,
+    regions,
+    solidParts,
+  };
 }
 
 /** Checks a saved capsule centre against deck support and interior headroom. */

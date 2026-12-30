@@ -75,6 +75,93 @@ test('each generated bay has tall enclosed walls and a clear full-height docking
   }
 });
 
+test('compact corridors shorten every route while legacy layouts stay unchanged', () => {
+  const options = { seed: 'compact', stationId: 'station' };
+  const layouts = [4, 5].map((layoutVersion) => {
+    const bays = generateExteriorBays({ ...options, layoutVersion });
+    const interior = generateStationInterior({
+      ...options,
+      bays,
+      layoutVersion,
+    });
+    return { bays, interior };
+  });
+  const [legacy, compact] = layouts;
+  assert.equal(legacy.interior.version, 1);
+  assert.equal(compact.interior.version, 2);
+  assert.deepEqual(
+    legacy.bays.slice(1).map((bay) => bay.position.map(Math.abs)),
+    Array(4).fill([360, 200, 320]),
+  );
+  assert.deepEqual(
+    compact.bays.map((bay) => bay.id),
+    legacy.bays.map((bay) => bay.id),
+  );
+
+  const walkLength = (bay) =>
+    Math.abs(bay.position[0]) + Math.abs(bay.position[2]);
+  for (const [index, bay] of compact.bays.slice(1).entries()) {
+    assert.ok(walkLength(bay) <= walkLength(legacy.bays[index + 1]) * 0.6);
+  }
+
+  for (const { bays, interior } of layouts) {
+    const boxes = interior.solidParts.map((part) =>
+      new THREE.Box3().setFromCenterAndSize(
+        new THREE.Vector3(...part.position),
+        new THREE.Vector3(...part.size),
+      ),
+    );
+    const blocked = ([x, z]) => {
+      const body = new THREE.Box3(
+        new THREE.Vector3(x - 0.5, interior.floorY + 0.1, z - 0.5),
+        new THREE.Vector3(x + 0.5, interior.floorY + 2, z + 0.5),
+      );
+      return boxes.some((box) => box.intersectsBox(body));
+    };
+    const walk = (points) => {
+      for (let i = 1; i < points.length; i++) {
+        const [a, b] = [points[i - 1], points[i]];
+        const steps = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]));
+        for (let step = 0; step <= steps; step++) {
+          const t = step / steps;
+          const point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+          assert.ok(!blocked(point), `route blocked at ${point}`);
+        }
+      }
+    };
+    for (const bay of bays.slice(1)) {
+      const [x, , z] = bay.position;
+      walk([
+        [0, 0],
+        [0, z],
+        [x, z],
+      ]);
+    }
+    const [consoleX, , consoleZ] = stationConsolePosition(interior);
+    walk([
+      [0, 0],
+      [0, consoleZ],
+      [consoleX - 1.5, consoleZ],
+    ]);
+
+    // Hangars and the shared room stay separate, with space for their walls.
+    const rooms = interior.regions.filter(
+      (region) => region.bayId || region === interior.regions.at(-1),
+    );
+    for (const [i, a] of rooms.entries()) {
+      for (const b of rooms.slice(i + 1)) {
+        assert.ok(
+          a.maxX + 4 < b.minX ||
+            b.maxX + 4 < a.minX ||
+            a.maxZ + 4 < b.minZ ||
+            b.maxZ + 4 < a.minZ,
+          'rooms overlap',
+        );
+      }
+    }
+  }
+});
+
 test('station details vary deterministically by seed and role and keep room walkways clear', () => {
   const options = { seed: 'details', stationId: 'station', role: 'industrial' };
   const bays = generateExteriorBays(options);
@@ -304,6 +391,12 @@ function createStationFixture() {
   return { generator, universe, starter };
 }
 
+function stationBoxes(visual) {
+  return visual.group.children.flatMap((mesh) =>
+    (mesh.userData.stationBoxes ?? []).map((box) => ({ ...box, mesh })),
+  );
+}
+
 function createScene() {
   const children = [];
   return {
@@ -327,27 +420,28 @@ test('corridor roofs and hangar walls have no coplanar rendered junction faces',
       generator.generateSolarSystem(universe, starter.systemId),
     );
     for (const visual of visuals.visuals) {
-      const walls = visual.group.children.filter(
-        (mesh) => mesh.userData.stationInteriorPart?.omitBottom,
+      const boxes = stationBoxes(visual);
+      const walls = boxes.filter(
+        (box) => box.stationInteriorPart?.omitBottom,
       );
-      const roofs = visual.group.children.filter((mesh) => {
-        const part = mesh.userData.stationInteriorPart;
+      const roofs = boxes.filter((box) => {
+        const part = box.stationInteriorPart;
         return (
           part?.surface === 'ceiling' &&
           part.position[1] === visual.interior.floorY + 9
         );
       });
       assert.equal(walls.length, visual.bays.length * 4);
-      const hasNormal = (mesh, axis, sign) => {
+      const hasNormal = ({ mesh, start, count }, axis, sign) => {
         const normals = mesh.geometry.getAttribute('normal');
-        return Array.from(mesh.geometry.index.array).some(
-          (index) => normals.getComponent(index, axis) === sign,
-        );
+        return Array.from(
+          mesh.geometry.index.array.slice(start, start + count),
+        ).some((index) => normals.getComponent(index, axis) === sign);
       };
       let junctions = 0;
       for (const wall of walls) {
-        const part = wall.userData.stationInteriorPart;
-        assert.equal(wall.geometry.index.count, 30);
+        const part = wall.stationInteriorPart;
+        assert.equal(wall.count, 30);
         assert.equal(
           hasNormal(wall, 1, -1),
           false,
@@ -356,7 +450,7 @@ test('corridor roofs and hangar walls have no coplanar rendered junction faces',
         assert.ok(
           visual.solidParts.some(
             (collider) =>
-              collider.position.equals(wall.position) &&
+              collider.position.equals(new THREE.Vector3(...part.position)) &&
               collider.halfExtents.equals(
                 new THREE.Vector3(...part.size).multiplyScalar(0.5),
               ),
@@ -364,7 +458,7 @@ test('corridor roofs and hangar walls have no coplanar rendered junction faces',
           'wall collider remains a complete box',
         );
         for (const roof of roofs) {
-          const other = roof.userData.stationInteriorPart;
+          const other = roof.stationInteriorPart;
           assert.equal(hasNormal(roof, 1, -1), true, 'roof underside remains');
           for (const axis of [0, 2]) {
             const otherAxes = [0, 1, 2].filter((value) => value !== axis);
@@ -516,10 +610,12 @@ test('only active-system station visuals are loaded and prior visuals are cleane
       corridorDetails.map((detail) => key(detail.position)).sort(),
     );
     assert.ok(
-      visual.group.children.some(
-        (mesh) => mesh.userData.stationInteriorDetail === 'bench',
+      stationBoxes(visual).some(
+        (box) => box.stationInteriorDetail === 'bench',
       ),
     );
+    // One merged mesh per material plus instanced corridor details.
+    assert.ok(visual.group.children.length <= 16);
     assert.deepEqual(
       visual.group.position,
       bodyPosition.clone().add(visual.offset),

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { deriveSeed, SeededRandom } from '../../engine/procedural/index.js';
 import { starterStationId } from './stationGenerator.js';
 import {
+  COMPACT_STATION_LAYOUT_VERSION,
   generateExteriorBays,
   StationPortReservations,
 } from './stationLayout.js';
@@ -58,7 +60,12 @@ export class StationVisuals {
           `Station ${station.id} references an unknown body: ${station.bodyId}`,
         );
       }
-      const visual = createStationVisual(station, system, body);
+      const visual = createStationVisual(
+        station,
+        system,
+        body,
+        this.demo?.stationLayoutVersion,
+      );
       if (this.demo?.getStationPortReservations) {
         visual.portReservations = this.demo.getStationPortReservations(station.id);
       }
@@ -215,7 +222,35 @@ export function getStationVisualOffset(station, system, body) {
   return direction.multiplyScalar(radiusMetres + altitude);
 }
 
-function createStationVisual(station, system, body) {
+/**
+ * Copies scaled, translated boxes into one mesh. `userData.stationBoxes` records
+ * each box's index range and source metadata for inspection.
+ */
+function mergeStaticBoxes(boxes, material) {
+  let start = 0;
+  const stationBoxes = [];
+  const copies = boxes.map(({ geometry, position, scale, source }) => {
+    const copy = geometry.clone().scale(...scale).translate(...position);
+    copy.clearGroups();
+    stationBoxes.push({ ...source, start, count: copy.index.count });
+    start += copy.index.count;
+    return copy;
+  });
+  const merged = mergeGeometries(copies);
+  for (const copy of copies) copy.dispose();
+  if (!merged) throw new Error('Could not merge station geometry.');
+  merged.computeBoundingSphere();
+  const mesh = new THREE.Mesh(merged, material);
+  mesh.userData.stationBoxes = stationBoxes;
+  return mesh;
+}
+
+function createStationVisual(
+  station,
+  system,
+  body,
+  layoutVersion = COMPACT_STATION_LAYOUT_VERSION,
+) {
   const random = new SeededRandom(
     deriveSeed(system.seed, 'station-visual-model-v1', station.id),
   );
@@ -253,10 +288,19 @@ function createStationVisual(station, system, body) {
   group.name = station.id;
   group.userData.stationId = station.id;
 
-  const addMesh = (geometry, material, position) => {
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(...position);
-    group.add(mesh);
+  // Static boxes are merged into one mesh per material to limit draw calls.
+  const batches = new Map();
+  const addBox = (
+    geometry,
+    material,
+    position,
+    { scale = [1, 1, 1], source = {} } = {},
+  ) => {
+    if (!batches.has(material)) batches.set(material, []);
+    batches.get(material).push({ geometry, position, scale, source });
+  };
+  const addSolid = (geometry, material, position, source) => {
+    addBox(geometry, material, position, { source });
     geometry.computeBoundingBox();
     solidParts.push({
       position: new THREE.Vector3(...position),
@@ -264,33 +308,38 @@ function createStationVisual(station, system, body) {
         .getSize(new THREE.Vector3())
         .multiplyScalar(0.5),
     });
-    return mesh;
   };
-  addMesh(geometries[0], materials[0], [0, 0, 0]);
-  addMesh(geometries[1], materials[1], [0, 0, 0]);
+  addSolid(geometries[0], materials[0], [0, 0, 0]);
+  addSolid(geometries[1], materials[1], [0, 0, 0]);
   for (const side of [-1, 1]) {
-    addMesh(geometries[2], materials[0], [side * 540, 0, 0]);
-    addMesh(geometries[3], materials[3], [0, 0, side * 190]);
-    addMesh(geometries[2], materials[2], [side * 170, 110, 0]);
+    addSolid(geometries[2], materials[0], [side * 540, 0, 0]);
+    addSolid(geometries[3], materials[3], [0, 0, side * 190]);
+    addSolid(geometries[2], materials[2], [side * 170, 110, 0]);
   }
-  addMesh(geometries[4], materials[1], [0, 144, 0]);
+  addSolid(geometries[4], materials[1], [0, 144, 0]);
 
   const bays = generateExteriorBays({
     seed: system.seed,
     stationId: station.id,
+    layoutVersion,
   });
   const interior = generateStationInterior({
     seed: system.seed,
     stationId: station.id,
     bays,
+    layoutVersion,
   });
   const supportGeometry = new THREE.BoxGeometry(12, 198, 12);
-  const bridgeGeometry = new THREE.BoxGeometry(12, 12, 320);
-  geometries.push(supportGeometry, bridgeGeometry);
+  geometries.push(supportGeometry);
   for (const bay of bays.slice(1)) {
     const [x, , z] = bay.position;
-    addMesh(bridgeGeometry, materials[1], [x, 0, z / 2]);
-    addMesh(supportGeometry, materials[1], [x, 100, z]);
+    // Compact bridges cross the solar panels, so keep their faces inside them.
+    const bridgeHeight =
+      layoutVersion >= COMPACT_STATION_LAYOUT_VERSION ? 10 : 12;
+    const bridgeGeometry = new THREE.BoxGeometry(12, bridgeHeight, Math.abs(z));
+    geometries.push(bridgeGeometry);
+    addSolid(bridgeGeometry, materials[1], [x, 0, z / 2]);
+    addSolid(supportGeometry, materials[1], [x, 100, z]);
   }
   for (const part of interior.solidParts) {
     const geometry = new THREE.BoxGeometry(...part.size);
@@ -305,21 +354,20 @@ function createStationVisual(station, system, body) {
           Array.from(source.slice(group.start, group.start + group.count)),
         );
       geometry.setIndex(indices);
-      geometry.clearGroups();
     }
+    geometry.clearGroups();
     geometries.push(geometry);
-    const mesh = addMesh(
+    addSolid(
       geometry,
       materials[part.surface === 'floor' ? 3 : part.surface === 'wall' ? 0 : 1],
       part.position,
+      { stationInteriorPart: part },
     );
-    mesh.userData.stationInteriorPart = part;
     if (part.surface === 'wall' && Math.max(part.size[0], part.size[2]) > 4) {
-      const strip = new THREE.Mesh(geometry, materials[2]);
-      strip.position.set(...part.position);
-      strip.position.y += 1.5;
-      strip.scale.set(1.02, 0.035, 1.02);
-      group.add(strip);
+      const [x, y, z] = part.position;
+      addBox(geometry, materials[2], [x, y + 1.5, z], {
+        scale: [1.02, 0.035, 1.02],
+      });
     }
   }
   const markings = [
@@ -330,12 +378,10 @@ function createStationVisual(station, system, body) {
   for (const bay of bays) {
     for (const side of [-1, 1]) {
       for (const [axis, geometry] of markings.entries()) {
-        const mesh = new THREE.Mesh(geometry, materials[2]);
-        mesh.position.set(...bay.position);
-        mesh.position.y += 0.04;
-        if (axis === 0) mesh.position.x += side * 25;
-        else mesh.position.z += side * 25;
-        group.add(mesh);
+        const position = [...bay.position];
+        position[1] += 0.04;
+        position[axis === 0 ? 0 : 2] += side * 25;
+        addBox(geometry, materials[2], position);
       }
     }
   }
@@ -364,11 +410,22 @@ function createStationVisual(station, system, body) {
       detailGeometries.set(key, geometry);
       geometries.push(geometry);
     }
-    const mesh = new THREE.Mesh(geometry, detailMaterials[detail.material]);
-    mesh.userData.stationInteriorDetail = detail.kind;
-    mesh.position.set(...detail.position);
+    addBox(geometry, detailMaterials[detail.material], detail.position, {
+      source: { stationInteriorDetail: detail.kind },
+    });
+  }
+
+  const mergedGeometries = [];
+  for (const [material, boxes] of batches) {
+    const mesh = mergeStaticBoxes(boxes, material);
+    mergedGeometries.push(mesh.geometry);
     group.add(mesh);
   }
+  // The box templates are copied into the merged buffers and never uploaded.
+  for (const geometry of geometries) geometry.dispose();
+  geometries.length = 0;
+  geometries.push(...mergedGeometries);
+
   const instancedDetails = [];
   if (corridorDetails.size) {
     const geometry = new THREE.BoxGeometry(1, 1, 1);

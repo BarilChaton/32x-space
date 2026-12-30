@@ -329,7 +329,7 @@ function validateStationDocking(data) {
   if (
     !data ||
     ![1, 2].includes(data.version) ||
-    (data.version === 2 && data.interiorVersion !== 1) ||
+    (data.version === 2 && ![1, 2].includes(data.interiorVersion)) ||
     ![data.stationId, data.bodyId, data.portId].every(
       (id) => typeof id === 'string' && id.length > 0,
     ) ||

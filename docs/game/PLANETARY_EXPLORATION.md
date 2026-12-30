@@ -83,7 +83,10 @@ copper (60 seconds each). The component factory converts 20 refined metal and
 component batch. Jobs are started manually and facilities share storage.
 
 Generated stations have five enclosed docking bays facing away from their
-host body, each with a clear opening in its roof. Approach above a bay in conventional flight and slow to at most
+host body, each with a clear opening in its roof. New games use station layout
+version 5 (interior version 2), with corner bays 180 m from the centre on each
+axis and shorter corridors and room. Saves with layout version 4 or earlier keep
+the longer 360 m by 320 m corner spacing and interior version 1. Approach above a bay in conventional flight and slow to at most
 40 m/s relative to the station; docking engages automatically. Q cancels the
 assist. Once fully docked, E (gamepad west) exits beside the ship at its assigned
 bay. Enclosed, lit corridors connect every bay to a shared room. Floors, walls

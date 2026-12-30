@@ -47,32 +47,37 @@ export function findInterstellarTradeOpportunity({
     return null;
   }
 
+  // Filter by jump range before sorting: only a few stations are reachable.
+  const distances = new Map();
   const candidates = universe.stations
-    .filter(
-      (station) =>
-        station.systemId !== sourceStation.systemId &&
-        settled.has(station.systemId) &&
-        universe.query.findByIdentifier(station.systemId),
-    )
+    .filter((station) => {
+      const systemId = station.systemId;
+      if (systemId === sourceStation.systemId || !settled.has(systemId)) {
+        return false;
+      }
+      let distanceLy = distances.get(systemId);
+      if (distanceLy === undefined) {
+        distanceLy = universe.query.findByIdentifier(systemId)
+          ? universe.query.calculateInterstellarDistance(
+            sourceStation.systemId,
+            systemId,
+          )
+          : null;
+        distances.set(systemId, distanceLy);
+      }
+      return (
+        Number.isFinite(distanceLy) &&
+        distanceLy >= 0 &&
+        distanceLy <= jumpRangeLy
+      );
+    })
     .sort((a, b) => a.id.localeCompare(b.id));
 
   let best = null;
   let previewMarket = null;
 
   for (const station of candidates) {
-    const distanceLy = universe.query.calculateInterstellarDistance(
-      sourceStation.systemId,
-      station.systemId,
-    );
-
-    if (
-      !Number.isFinite(distanceLy) ||
-      distanceLy < 0 ||
-      distanceLy > jumpRangeLy
-    ) {
-      continue;
-    }
-
+    const distanceLy = distances.get(station.systemId);
     const estimatedJumpCost = Math.ceil(distanceLy * jumpCostPerLy);
 
     if (

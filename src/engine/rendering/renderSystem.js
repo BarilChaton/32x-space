@@ -171,6 +171,8 @@ export class RenderSystem {
   }
 
   disposeUnusedResources() {
+    // Walking the whole scene is costly, so only do it when something is queued.
+    if (this.pendingDisposal.size === 0) return;
     const sceneResources = getSceneResources(this.scene);
     for (const [resource, owner] of this.pendingDisposal) {
       if (sceneResources.has(resource)) continue;

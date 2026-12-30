@@ -7,7 +7,12 @@ export class UniverseQuery {
   }
 
   findByIdentifier(identifier) {
-    return this.systems.find((system) => system.id === identifier) ?? null;
+    // Trade planning calls this per station, so avoid scanning every system.
+    if (this.indexedCount !== this.systems.length) {
+      this.index = new Map(this.systems.map((system) => [system.id, system]));
+      this.indexedCount = this.systems.length;
+    }
+    return this.index.get(identifier) ?? null;
   }
 
   findById(identifier) {

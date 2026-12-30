@@ -2,16 +2,26 @@ import {
   SeededRandom,
 } from '../../engine/procedural/index.js';
 
+/** First station layout version with shorter generated-station corridors. */
+export const COMPACT_STATION_LAYOUT_VERSION = 5;
+
 /**
  * Station-local exterior berths. Positions are pad surfaces in metres;
  * parentId identifies the module to which a future interior can connect.
+ * Layout versions below 5 keep the wider spacing used by existing saves.
  */
-export function generateExteriorBays({ seed, stationId }) {
+export function generateExteriorBays({
+  seed,
+  stationId,
+  layoutVersion = COMPACT_STATION_LAYOUT_VERSION,
+}) {
   if (typeof stationId !== 'string' || !stationId) {
     throw new TypeError('Station bays require an ID.');
   }
   const random = new SeededRandom(`${seed}:${stationId}:exterior-bays-v1`);
-  const sites = [[-360, -320], [-360, 320], [360, -320], [360, 320]];
+  const [sx, sz] =
+    layoutVersion >= COMPACT_STATION_LAYOUT_VERSION ? [180, 180] : [360, 320];
+  const sites = [[-sx, -sz], [-sx, sz], [sx, -sz], [sx, sz]];
   for (let i = sites.length - 1; i > 0; i--) {
     const j = Math.floor(random.float() * (i + 1));
     [sites[i], sites[j]] = [sites[j], sites[i]];

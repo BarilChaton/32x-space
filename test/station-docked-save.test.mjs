@@ -54,7 +54,7 @@ import { StationVisuals } from '../src/game/stations/stationVisuals.js';
 import { stationConsolePosition } from '../src/game/stations/stationInteriorDetails.js';
 import { buildExpandedPopulationFleet, } from '../src/game/economy/expandedTraderPopulation.js';
 
-async function fixture() {
+async function fixture(layoutVersion = 4) {
   const world = new World();
   const frames = world.addSystem(new ReferenceFrameSystem(world));
   const physics = world.addSystem(await PhysicsSystem.create());
@@ -260,7 +260,7 @@ async function fixture() {
   } finally {
     globalThis.document = previousDocument;
   }
-  demo.stationLayoutVersion = 4;
+  demo.stationLayoutVersion = layoutVersion;
   const generated = {
     id: 'system:station-1',
     name: 'Generated station',
@@ -715,44 +715,58 @@ test('generated console and active job survive an on-foot docked save and load',
   }
 });
 
-test('generated corridor on-foot save/load preserves the local walking pose', async () => {
-  const source = await fixture();
-  const target = await fixture();
-  try {
-    const { station, bay } = dockGenerated(source, 2);
-    source.demo.surface.requestStationExit();
-    const local = new THREE.Vector3(0, station.interior.floorY + 0.93, -160);
-    source.frames.teleport(source.player, {
-      position: local
-        .clone()
-        .applyQuaternion(station.group.quaternion)
-        .add(source.demo.getBodyPosition(station.bodyId).add(station.offset)),
-      rotation: station.group.quaternion,
-    });
-    const state = structuredClone(source.demo.captureSaveState().gameState);
-    target.bodyPosition.addMeters(new THREE.Vector3(8000, -5000, 2000));
-    await target.demo.restorePlanetaryExplorationGameState(state);
-    const restored = target.demo.stationDocking.reservedStation;
-    assert.equal(target.demo.stationDocking.reservedPortId, bay.id);
-    assert.equal(target.demo.surface.stationOnFoot, true);
-    assert.ok(
-      stationLocal(target, target.player, restored).distanceTo(local) < 1e-5,
-    );
-    for (let tick = 0; tick < 30; tick++) {
-      target.physics.fixedUpdate(1 / 60);
-      target.demo.surface.characterSystem.fixedUpdate(1 / 60, {
-        getAction: () => ({ value: 0, held: false, pressed: false }),
+for (const layoutVersion of [4, 5]) {
+  test(`generated corridor on-foot save/load preserves the local walking pose in layout ${layoutVersion}`, async () => {
+    const source = await fixture(layoutVersion);
+    const target = await fixture(layoutVersion);
+    const mismatched = await fixture(layoutVersion === 4 ? 5 : 4);
+    try {
+      const { station, bay } = dockGenerated(source, 2);
+      source.demo.surface.requestStationExit();
+      const local = new THREE.Vector3(0, station.interior.floorY + 0.93, -160);
+      source.frames.teleport(source.player, {
+        position: local
+          .clone()
+          .applyQuaternion(station.group.quaternion)
+          .add(source.demo.getBodyPosition(station.bodyId).add(station.offset)),
+        rotation: station.group.quaternion,
       });
+      const state = structuredClone(source.demo.captureSaveState().gameState);
+      assert.equal(state.stationLayoutVersion, layoutVersion);
+      assert.equal(
+        state.planetaryExploration.docking.interiorVersion,
+        layoutVersion === 4 ? 1 : 2,
+      );
+      await assert.rejects(
+        mismatched.demo.restorePlanetaryExplorationGameState(
+          structuredClone(state),
+        ),
+      );
+      target.bodyPosition.addMeters(new THREE.Vector3(8000, -5000, 2000));
+      await target.demo.restorePlanetaryExplorationGameState(state);
+      const restored = target.demo.stationDocking.reservedStation;
+      assert.equal(target.demo.stationDocking.reservedPortId, bay.id);
+      assert.equal(target.demo.surface.stationOnFoot, true);
+      assert.ok(
+        stationLocal(target, target.player, restored).distanceTo(local) < 1e-5,
+      );
+      for (let tick = 0; tick < 30; tick++) {
+        target.physics.fixedUpdate(1 / 60);
+        target.demo.surface.characterSystem.fixedUpdate(1 / 60, {
+          getAction: () => ({ value: 0, held: false, pressed: false }),
+        });
+      }
+      assert.equal(target.demo.surface.character.grounded, true);
+      assert.ok(
+        stationLocal(target, target.player, restored).distanceTo(local) < 0.06,
+      );
+    } finally {
+      source.close();
+      target.close();
+      mismatched.close();
     }
-    assert.equal(target.demo.surface.character.grounded, true);
-    assert.ok(
-      stationLocal(target, target.player, restored).distanceTo(local) < 0.06,
-    );
-  } finally {
-    source.close();
-    target.close();
-  }
-});
+  });
+}
 
 test('generated on-foot loads reject unsupported interiors and unsupported or obstructed poses', async () => {
   const source = await fixture();

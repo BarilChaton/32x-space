@@ -60,6 +60,7 @@ import { StationVisuals } from '../stations/stationVisuals.js';
 import { getStationDestination } from '../stations/stationPositions.js';
 import { StationDockingSystem } from '../stations/stationDockingSystem.js';
 import {
+  COMPACT_STATION_LAYOUT_VERSION,
   generateExteriorBays,
   StationPortReservations,
 } from '../stations/stationLayout.js';
@@ -287,7 +288,8 @@ export class PlanetaryExplorationEnvironment {
     });
     this.activeSystemId = this.travel.navigation.currentSystemId;
     this.activeBodyId = this.terrain.selectedBody?.id ?? null;
-    this.stationLayoutVersion = this.options.stationLayoutVersion ?? 4;
+    this.stationLayoutVersion =
+      this.options.stationLayoutVersion ?? COMPACT_STATION_LAYOUT_VERSION;
 
     if (this.activeBodyId !== initialBodyId) {
       throw new Error(
@@ -300,7 +302,8 @@ export class PlanetaryExplorationEnvironment {
           systemId: initialSystemId,
           bodyId: this.terrain.selectedBody.id,
           seed,
-          layoutVersion: this.stationLayoutVersion,
+          // The starter station has its own layout history, which ends at 4.
+          layoutVersion: Math.min(this.stationLayoutVersion, 4),
         })
         : null;
     this.stationVisuals = new StationVisuals(this.engine.scene, universe, this);
@@ -656,7 +659,11 @@ export class PlanetaryExplorationEnvironment {
       if (!system)
         throw new RangeError(`Unknown station system: ${station.systemId}`);
       reservations = new StationPortReservations(
-        generateExteriorBays({ seed: system.seed, stationId }),
+        generateExteriorBays({
+          seed: system.seed,
+          stationId,
+          layoutVersion: this.stationLayoutVersion,
+        }),
       );
       this.stationPortReservations.set(stationId, reservations);
     }
