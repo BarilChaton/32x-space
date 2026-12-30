@@ -555,3 +555,15 @@ test('a trader is hidden during a jump and reappears afterwards', () => {
     visual.dispose();
   }
 });
+
+test('arrival at a station renders even when the origin is in another system', () => {
+  const { demo, visual, frame } = setup();
+  try {
+    demo.stationTradeRoute.route.sourceStationId = 'other-system-station';
+    demo.stationTradeRoute.phase = 'selling';
+    demo.stationTradeRoute.dockingPhase = 'waiting';
+    frame();
+    assert.ok(visual.model);
+    assert.equal(visual.model.visible, true);
+  } finally { visual.dispose(); }
+});

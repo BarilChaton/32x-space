@@ -638,22 +638,23 @@ export class PlanetaryExplorationEnvironment {
         universe?.settledSystemIds?.includes(route.systemId);
 
       const source = universe?.stations?.find(
-        (station) =>
-          station.id === route?.sourceStationId &&
-          station.systemId === route?.systemId,
+        (station) => station.id === route?.sourceStationId,
       );
 
       const destination = universe?.stations?.find(
-        (station) =>
-          station.id === route?.destinationStationId &&
-          station.systemId === route?.systemId,
+        (station) => station.id === route?.destinationStationId,
       );
 
       if (
         !validSystem ||
         !source ||
         !destination ||
-        source.id === destination.id
+        source.id === destination.id ||
+        ((saved.phase === 'buying' || saved.phase === 'returning')
+          ? source.systemId !== route.systemId
+          : destination.systemId !== route.systemId) ||
+        (saved.dockingPhase === 'travel' &&
+          source.systemId !== destination.systemId)
       ) {
         throw new TypeError('Saved station trade route is unavailable');
       }
@@ -678,6 +679,7 @@ export class PlanetaryExplorationEnvironment {
       chooseProfitableGoods: true,
       getStations: () => this.travel.universe.stations,
       universe: this.travel.universe,
+      interstellarEnabled: true,
     });
     trader.restore(saved, { reserve: false });
     // Enable the new selection behavior for saves created before this setting.
@@ -705,22 +707,23 @@ export class PlanetaryExplorationEnvironment {
         universe?.settledSystemIds?.includes(route.systemId);
 
       const source = universe?.stations?.find(
-        (station) =>
-          station.id === route?.sourceStationId &&
-          station.systemId === route?.systemId,
+        (station) => station.id === route?.sourceStationId,
       );
 
       const destination = universe?.stations?.find(
-        (station) =>
-          station.id === route?.destinationStationId &&
-          station.systemId === route?.systemId,
+        (station) => station.id === route?.destinationStationId,
       );
 
       if (
         !validSystem ||
         !source ||
         !destination ||
-        source.id === destination.id
+        source.id === destination.id ||
+        ((saved.phase === 'buying' || saved.phase === 'returning')
+          ? source.systemId !== route.systemId
+          : destination.systemId !== route.systemId) ||
+        (saved.dockingPhase === 'travel' &&
+          source.systemId !== destination.systemId)
       ) {
         throw new TypeError('Saved second trader route is unavailable');
       }
@@ -741,6 +744,7 @@ export class PlanetaryExplorationEnvironment {
       chooseProfitableGoods: true,
       getStations: () => this.travel.universe.stations,
       universe: this.travel.universe,
+      interstellarEnabled: true,
     });
 
     trader.restore(saved, { reserve: false });

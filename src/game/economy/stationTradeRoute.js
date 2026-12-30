@@ -13,7 +13,7 @@ export const ROUTE_SHIP_SIZE = Object.freeze([24, 12, 24]);
 const STARTING_CREDITS = 250;
 const GOOD_ID = 'refined_metal';
 const PHASES = ['buying', 'outbound', 'selling', 'returning'];
-const DOCKING_PHASES = ['waiting', 'approach', 'docked', 'departure', 'travel'];
+const DOCKING_PHASES = ['waiting', 'approach', 'docked', 'departure', 'travel', 'jumping'];
 
 /** Selects one settled, same-system pair, preferring to leave the starter alone. */
 export function selectStationTradeRoute(universe, starterStationId) {
@@ -77,6 +77,7 @@ export class StationTradeRoute {
       traderId = null,
       getStations = null,
       universe = null,
+      interstellarEnabled = false,
     } = {},
   ) {
     if (
@@ -102,6 +103,7 @@ export class StationTradeRoute {
     this.getReservations = getReservations;
     this.getStations = getStations;
     this.universe = universe;
+    this.interstellarEnabled = interstellarEnabled;
     this.chooseProfitableGoods = chooseProfitableGoods;
     this.traderId = traderId;
     this.restore(null);
@@ -177,6 +179,19 @@ export class StationTradeRoute {
     }
     let remaining = deltaSeconds;
     while (remaining > 0) {
+      if (this.dockingPhase === 'jumping') {
+        remaining = this.traderJump.fixedUpdate(remaining);
+        if (this.traderJump.jump) return;
+        const trip = this.pendingInterstellarTrade;
+        this.route.systemId = trip.destinationSystemId;
+        this.route.destinationStationId = trip.destinationStationId;
+        this.market.forStation(trip.destinationStationId);
+        this.pendingInterstellarTrade = null;
+        this.phase = 'selling';
+        this.dockingPhase = 'waiting';
+        this.elapsedSeconds = 0;
+        continue;
+      }
       if (this.dockingPhase === 'waiting') {
         const reservations = this.getReservations(this.stationId);
         const port = [...reservations.ports.values()].find((candidate) =>
@@ -207,9 +222,8 @@ export class StationTradeRoute {
         this.serviceSequence += 1;
       } else if (this.dockingPhase === 'docked') {
         const buying = this.phase === 'buying';
+        let opportunity = null;
         if (buying && this.chooseProfitableGoods) {
-          let opportunity;
-
           if (this.getStations) {
             const stations = this.getStations();
 
@@ -220,13 +234,15 @@ export class StationTradeRoute {
               }
             }
 
-            opportunity = findTradeDestination({
-              stations,
-              systemId: this.route.systemId,
-              sourceStationId: this.route.sourceStationId,
-              market: this.market,
-              trader: this.account,
-            });
+            opportunity = this.interstellarEnabled && this.universe
+              ? this.planNextTrade({ jumpRangeLy: 12, jumpDurationSeconds: 30 })
+              : findTradeDestination({
+                stations,
+                systemId: this.route.systemId,
+                sourceStationId: this.route.sourceStationId,
+                market: this.market,
+                trader: this.account,
+              });
           } else {
             // Preserve the fixed-route behavior for callers without station records.
             const source = this.market.forStation(this.route.sourceStationId);
@@ -245,21 +261,29 @@ export class StationTradeRoute {
             this.serviceRemaining = this.intervalSeconds;
             continue;
           }
-
-          this.goodId = opportunity.goodId;
-
-          if (opportunity.destinationStationId) {
-            this.route.destinationStationId = opportunity.destinationStationId;
-          }
         }
 
         this.lastTradeResult = this.market.tradeForAccount(
           this.stationId,
           this.account,
-          this.goodId,
+          opportunity?.goodId ?? this.goodId,
           1,
           buying ? 'buy' : 'sell',
         );
+
+        if (buying && this.lastTradeResult.success && opportunity) {
+          this.goodId = opportunity.goodId;
+          if (opportunity.kind === 'interstellar') {
+            this.pendingInterstellarTrade = {
+              destinationSystemId: opportunity.destinationSystemId,
+              destinationStationId: opportunity.destinationStationId,
+              jumpRangeLy: 12,
+              jumpDurationSeconds: 30,
+            };
+          } else if (opportunity.destinationStationId) {
+            this.route.destinationStationId = opportunity.destinationStationId;
+          }
+        }
 
         if (
           this.lastTradeResult.success &&
@@ -285,9 +309,26 @@ export class StationTradeRoute {
           this.serviceRemaining = this.intervalSeconds;
         }
       } else if (this.dockingPhase === 'departure') {
-        this.releaseReservation();
-        this.phase = this.phase === 'buying' ? 'outbound' : 'returning';
-        this.dockingPhase = 'travel';
+        if (this.pendingInterstellarTrade) {
+          const trip = this.pendingInterstellarTrade;
+          this.traderJump.validateStart(trip.destinationSystemId, {
+            jumpRangeLy: trip.jumpRangeLy,
+            durationSeconds: trip.jumpDurationSeconds,
+            destinationStationId: trip.destinationStationId,
+          });
+          this.releaseReservation();
+          this.traderJump.start(trip.destinationSystemId, {
+            jumpRangeLy: trip.jumpRangeLy,
+            durationSeconds: trip.jumpDurationSeconds,
+            destinationStationId: trip.destinationStationId,
+          });
+          this.phase = 'outbound';
+          this.dockingPhase = 'jumping';
+        } else {
+          this.releaseReservation();
+          this.phase = this.phase === 'buying' ? 'outbound' : 'returning';
+          this.dockingPhase = 'travel';
+        }
         this.elapsedSeconds = 0;
       } else {
         this.phase = this.phase === 'outbound' ? 'selling' : 'buying';
@@ -336,6 +377,9 @@ export class StationTradeRoute {
       traderId: this.traderId,
       stableId: this.stableId,
       traderJump: this.traderJump?.serialize() ?? null,
+      pendingInterstellarTrade: this.pendingInterstellarTrade
+        ? { ...this.pendingInterstellarTrade }
+        : null,
     };
   }
 
@@ -354,6 +398,7 @@ export class StationTradeRoute {
       this.bayId = null;
       this.account = { credits: STARTING_CREDITS, inventory };
       this.lastTradeResult = null;
+      this.pendingInterstellarTrade = null;
       this.goodId = GOOD_ID;
       this.traderJump = this.universe
         ? new TraderJump(this.universe, this.route.systemId)
@@ -416,7 +461,7 @@ export class StationTradeRoute {
       !validDuration(data.intervalSeconds) ||
       !PHASES.includes(data.phase) ||
       !DOCKING_PHASES.includes(dockingPhase) ||
-      travelling !== (dockingPhase === 'travel') ||
+      travelling !== (dockingPhase === 'travel' || dockingPhase === 'jumping') ||
       !Number.isFinite(data.elapsedSeconds) ||
       data.elapsedSeconds < 0 ||
       (legacy &&
@@ -440,6 +485,41 @@ export class StationTradeRoute {
       data.inventory == null
     ) {
       throw new TypeError('Invalid station trade route save');
+    }
+    let pendingInterstellarTrade = null;
+    if (data.pendingInterstellarTrade != null) {
+      const trip = data.pendingInterstellarTrade;
+      if (
+        !restoredJump || typeof trip !== 'object' ||
+        typeof trip.destinationStationId !== 'string' || !trip.destinationStationId ||
+        !Number.isFinite(trip.jumpRangeLy) || trip.jumpRangeLy < 0 ||
+        !validDuration(trip.jumpDurationSeconds) ||
+        restoredJump.currentSystemId !== this.route.systemId ||
+        trip.destinationSystemId === this.route.systemId ||
+        !((data.phase === 'buying' && dockingPhase === 'departure') ||
+          (data.phase === 'outbound' && dockingPhase === 'jumping'))
+      ) throw new TypeError('Invalid pending interstellar trade');
+      restoredJump.validateSystem(trip.destinationSystemId);
+      restoredJump.validateDestinationStation(trip.destinationSystemId, trip.destinationStationId);
+      const distance = this.universe.query.calculateInterstellarDistance(this.route.systemId, trip.destinationSystemId);
+      if (!Number.isFinite(distance) || distance < 0 || distance > trip.jumpRangeLy)
+        throw new TypeError('Invalid pending interstellar trade distance');
+      if (dockingPhase === 'jumping' && (
+        !restoredJump.jump ||
+        restoredJump.jump.destinationSystemId !== trip.destinationSystemId ||
+        restoredJump.jump.destinationStationId !== trip.destinationStationId ||
+        restoredJump.jump.durationSeconds !== trip.jumpDurationSeconds
+      )) throw new TypeError('Invalid pending interstellar jump');
+      if (dockingPhase === 'departure' && restoredJump.jump)
+        throw new TypeError('Invalid pending interstellar jump');
+      pendingInterstellarTrade = {
+        destinationSystemId: trip.destinationSystemId,
+        destinationStationId: trip.destinationStationId,
+        jumpRangeLy: trip.jumpRangeLy,
+        jumpDurationSeconds: trip.jumpDurationSeconds,
+      };
+    } else if (dockingPhase === 'jumping') {
+      throw new TypeError('Missing pending interstellar trade');
     }
     inventory.restore(data.inventory);
     const cargo = inventory.slots.filter(Boolean);
@@ -488,6 +568,7 @@ export class StationTradeRoute {
       account: { credits: data.credits, inventory },
       lastTradeResult: null,
       traderJump: restoredJump,
+      pendingInterstellarTrade,
     });
   }
 }

@@ -57,14 +57,15 @@ export class StationTradeRouteVisual {
       homeward ? destinationStationId : sourceStationId,
       alpha,
     );
-    const to = this.getEndpoint(
+    let to = this.getEndpoint(
       homeward ? sourceStationId : destinationStationId,
       alpha,
     );
-    if (!from || !to) {
+    if (!from || (!to && trader.dockingPhase === 'travel')) {
       if (this.model) this.model.visible = false;
       return;
     }
+    if (!to) to = from;
 
     if (this.model?.name !== trader.id) this.createModel(trader.id);
 

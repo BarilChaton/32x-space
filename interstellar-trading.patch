@@ -1,0 +1,417 @@
+diff --git a/src/game/economy/stationTradeRoute.js b/src/game/economy/stationTradeRoute.js
+index 357e9f4..30d5318 100644
+--- a/src/game/economy/stationTradeRoute.js
++++ b/src/game/economy/stationTradeRoute.js
+@@ -15,3 +15,3 @@ const GOOD_ID = 'refined_metal';
+ const PHASES = ['buying', 'outbound', 'selling', 'returning'];
+-const DOCKING_PHASES = ['waiting', 'approach', 'docked', 'departure', 'travel'];
++const DOCKING_PHASES = ['waiting', 'approach', 'docked', 'departure', 'travel', 'jumping'];
+ 
+@@ -79,2 +79,3 @@ export class StationTradeRoute {
+       universe = null,
++      interstellarEnabled = false,
+     } = {},
+@@ -104,2 +105,3 @@ export class StationTradeRoute {
+     this.universe = universe;
++    this.interstellarEnabled = interstellarEnabled;
+     this.chooseProfitableGoods = chooseProfitableGoods;
+@@ -179,2 +181,15 @@ export class StationTradeRoute {
+     while (remaining > 0) {
++      if (this.dockingPhase === 'jumping') {
++        remaining = this.traderJump.fixedUpdate(remaining);
++        if (this.traderJump.jump) return;
++        const trip = this.pendingInterstellarTrade;
++        this.route.systemId = trip.destinationSystemId;
++        this.route.destinationStationId = trip.destinationStationId;
++        this.market.forStation(trip.destinationStationId);
++        this.pendingInterstellarTrade = null;
++        this.phase = 'selling';
++        this.dockingPhase = 'waiting';
++        this.elapsedSeconds = 0;
++        continue;
++      }
+       if (this.dockingPhase === 'waiting') {
+@@ -209,5 +224,4 @@ export class StationTradeRoute {
+         const buying = this.phase === 'buying';
++        let opportunity = null;
+         if (buying && this.chooseProfitableGoods) {
+-          let opportunity;
+-
+           if (this.getStations) {
+@@ -222,9 +236,11 @@ export class StationTradeRoute {
+ 
+-            opportunity = findTradeDestination({
+-              stations,
+-              systemId: this.route.systemId,
+-              sourceStationId: this.route.sourceStationId,
+-              market: this.market,
+-              trader: this.account,
+-            });
++            opportunity = this.interstellarEnabled && this.universe
++              ? this.planNextTrade({ jumpRangeLy: 12, jumpDurationSeconds: 30 })
++              : findTradeDestination({
++                stations,
++                systemId: this.route.systemId,
++                sourceStationId: this.route.sourceStationId,
++                market: this.market,
++                trader: this.account,
++              });
+           } else {
+@@ -247,8 +263,2 @@ export class StationTradeRoute {
+           }
+-
+-          this.goodId = opportunity.goodId;
+-
+-          if (opportunity.destinationStationId) {
+-            this.route.destinationStationId = opportunity.destinationStationId;
+-          }
+         }
+@@ -258,3 +268,3 @@ export class StationTradeRoute {
+           this.account,
+-          this.goodId,
++          opportunity?.goodId ?? this.goodId,
+           1,
+@@ -263,2 +273,16 @@ export class StationTradeRoute {
+ 
++        if (buying && this.lastTradeResult.success && opportunity) {
++          this.goodId = opportunity.goodId;
++          if (opportunity.kind === 'interstellar') {
++            this.pendingInterstellarTrade = {
++              destinationSystemId: opportunity.destinationSystemId,
++              destinationStationId: opportunity.destinationStationId,
++              jumpRangeLy: 12,
++              jumpDurationSeconds: 30,
++            };
++          } else if (opportunity.destinationStationId) {
++            this.route.destinationStationId = opportunity.destinationStationId;
++          }
++        }
++
+         if (
+@@ -287,5 +311,22 @@ export class StationTradeRoute {
+       } else if (this.dockingPhase === 'departure') {
+-        this.releaseReservation();
+-        this.phase = this.phase === 'buying' ? 'outbound' : 'returning';
+-        this.dockingPhase = 'travel';
++        if (this.pendingInterstellarTrade) {
++          const trip = this.pendingInterstellarTrade;
++          this.traderJump.validateStart(trip.destinationSystemId, {
++            jumpRangeLy: trip.jumpRangeLy,
++            durationSeconds: trip.jumpDurationSeconds,
++            destinationStationId: trip.destinationStationId,
++          });
++          this.releaseReservation();
++          this.traderJump.start(trip.destinationSystemId, {
++            jumpRangeLy: trip.jumpRangeLy,
++            durationSeconds: trip.jumpDurationSeconds,
++            destinationStationId: trip.destinationStationId,
++          });
++          this.phase = 'outbound';
++          this.dockingPhase = 'jumping';
++        } else {
++          this.releaseReservation();
++          this.phase = this.phase === 'buying' ? 'outbound' : 'returning';
++          this.dockingPhase = 'travel';
++        }
+         this.elapsedSeconds = 0;
+@@ -338,2 +379,5 @@ export class StationTradeRoute {
+       traderJump: this.traderJump?.serialize() ?? null,
++      pendingInterstellarTrade: this.pendingInterstellarTrade
++        ? { ...this.pendingInterstellarTrade }
++        : null,
+     };
+@@ -356,2 +400,3 @@ export class StationTradeRoute {
+       this.lastTradeResult = null;
++      this.pendingInterstellarTrade = null;
+       this.goodId = GOOD_ID;
+@@ -418,3 +463,3 @@ export class StationTradeRoute {
+       !DOCKING_PHASES.includes(dockingPhase) ||
+-      travelling !== (dockingPhase === 'travel') ||
++      travelling !== (dockingPhase === 'travel' || dockingPhase === 'jumping') ||
+       !Number.isFinite(data.elapsedSeconds) ||
+@@ -443,2 +488,37 @@ export class StationTradeRoute {
+     }
++    let pendingInterstellarTrade = null;
++    if (data.pendingInterstellarTrade != null) {
++      const trip = data.pendingInterstellarTrade;
++      if (
++        !restoredJump || typeof trip !== 'object' ||
++        typeof trip.destinationStationId !== 'string' || !trip.destinationStationId ||
++        !Number.isFinite(trip.jumpRangeLy) || trip.jumpRangeLy < 0 ||
++        !validDuration(trip.jumpDurationSeconds) ||
++        restoredJump.currentSystemId !== this.route.systemId ||
++        trip.destinationSystemId === this.route.systemId ||
++        !((data.phase === 'buying' && dockingPhase === 'departure') ||
++          (data.phase === 'outbound' && dockingPhase === 'jumping'))
++      ) throw new TypeError('Invalid pending interstellar trade');
++      restoredJump.validateSystem(trip.destinationSystemId);
++      restoredJump.validateDestinationStation(trip.destinationSystemId, trip.destinationStationId);
++      const distance = this.universe.query.calculateInterstellarDistance(this.route.systemId, trip.destinationSystemId);
++      if (!Number.isFinite(distance) || distance < 0 || distance > trip.jumpRangeLy)
++        throw new TypeError('Invalid pending interstellar trade distance');
++      if (dockingPhase === 'jumping' && (
++        !restoredJump.jump ||
++        restoredJump.jump.destinationSystemId !== trip.destinationSystemId ||
++        restoredJump.jump.destinationStationId !== trip.destinationStationId ||
++        restoredJump.jump.durationSeconds !== trip.jumpDurationSeconds
++      )) throw new TypeError('Invalid pending interstellar jump');
++      if (dockingPhase === 'departure' && restoredJump.jump)
++        throw new TypeError('Invalid pending interstellar jump');
++      pendingInterstellarTrade = {
++        destinationSystemId: trip.destinationSystemId,
++        destinationStationId: trip.destinationStationId,
++        jumpRangeLy: trip.jumpRangeLy,
++        jumpDurationSeconds: trip.jumpDurationSeconds,
++      };
++    } else if (dockingPhase === 'jumping') {
++      throw new TypeError('Missing pending interstellar trade');
++    }
+     inventory.restore(data.inventory);
+@@ -490,2 +570,3 @@ export class StationTradeRoute {
+       traderJump: restoredJump,
++      pendingInterstellarTrade,
+     });
+diff --git a/src/game/planets/planetaryExplorationEnvironment.js b/src/game/planets/planetaryExplorationEnvironment.js
+index de1cac2..55504d0 100644
+--- a/src/game/planets/planetaryExplorationEnvironment.js
++++ b/src/game/planets/planetaryExplorationEnvironment.js
+@@ -640,5 +640,3 @@ export class PlanetaryExplorationEnvironment {
+       const source = universe?.stations?.find(
+-        (station) =>
+-          station.id === route?.sourceStationId &&
+-          station.systemId === route?.systemId,
++        (station) => station.id === route?.sourceStationId,
+       );
+@@ -646,5 +644,3 @@ export class PlanetaryExplorationEnvironment {
+       const destination = universe?.stations?.find(
+-        (station) =>
+-          station.id === route?.destinationStationId &&
+-          station.systemId === route?.systemId,
++        (station) => station.id === route?.destinationStationId,
+       );
+@@ -655,3 +651,8 @@ export class PlanetaryExplorationEnvironment {
+         !destination ||
+-        source.id === destination.id
++        source.id === destination.id ||
++        ((saved.phase === 'buying' || saved.phase === 'returning')
++          ? source.systemId !== route.systemId
++          : destination.systemId !== route.systemId) ||
++        (saved.dockingPhase === 'travel' &&
++          source.systemId !== destination.systemId)
+       ) {
+@@ -680,2 +681,3 @@ export class PlanetaryExplorationEnvironment {
+       universe: this.travel.universe,
++      interstellarEnabled: true,
+     });
+@@ -707,5 +709,3 @@ export class PlanetaryExplorationEnvironment {
+       const source = universe?.stations?.find(
+-        (station) =>
+-          station.id === route?.sourceStationId &&
+-          station.systemId === route?.systemId,
++        (station) => station.id === route?.sourceStationId,
+       );
+@@ -713,5 +713,3 @@ export class PlanetaryExplorationEnvironment {
+       const destination = universe?.stations?.find(
+-        (station) =>
+-          station.id === route?.destinationStationId &&
+-          station.systemId === route?.systemId,
++        (station) => station.id === route?.destinationStationId,
+       );
+@@ -722,3 +720,8 @@ export class PlanetaryExplorationEnvironment {
+         !destination ||
+-        source.id === destination.id
++        source.id === destination.id ||
++        ((saved.phase === 'buying' || saved.phase === 'returning')
++          ? source.systemId !== route.systemId
++          : destination.systemId !== route.systemId) ||
++        (saved.dockingPhase === 'travel' &&
++          source.systemId !== destination.systemId)
+       ) {
+@@ -743,2 +746,3 @@ export class PlanetaryExplorationEnvironment {
+       universe: this.travel.universe,
++      interstellarEnabled: true,
+     });
+diff --git a/src/game/simulation/stationTradeRouteVisual.js b/src/game/simulation/stationTradeRouteVisual.js
+index a7ff375..177b46d 100644
+--- a/src/game/simulation/stationTradeRouteVisual.js
++++ b/src/game/simulation/stationTradeRouteVisual.js
+@@ -59,3 +59,3 @@ export class StationTradeRouteVisual {
+     );
+-    const to = this.getEndpoint(
++    let to = this.getEndpoint(
+       homeward ? sourceStationId : destinationStationId,
+@@ -63,3 +63,3 @@ export class StationTradeRouteVisual {
+     );
+-    if (!from || !to) {
++    if (!from || (!to && trader.dockingPhase === 'travel')) {
+       if (this.model) this.model.visible = false;
+@@ -67,2 +67,3 @@ export class StationTradeRouteVisual {
+     }
++    if (!to) to = from;
+ 
+diff --git a/test/interstellar-route-integration.test.mjs b/test/interstellar-route-integration.test.mjs
+new file mode 100644
+index 0000000..748b823
+--- /dev/null
++++ b/test/interstellar-route-integration.test.mjs
+@@ -0,0 +1,96 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { StationMarket } from '../src/game/economy/stationMarket.js';
++import { StationTradeRoute, ROUTE_DOCKING_SECONDS } from '../src/game/economy/stationTradeRoute.js';
++import { StationPortReservations, generateExteriorBays } from '../src/game/stations/stationLayout.js';
++
++function setup() {
++  const universe = {
++    settledSystemIds: ['home', 'near'],
++    stations: [
++      { id: 'source', systemId: 'home' },
++      { id: 'local', systemId: 'home' },
++      { id: 'remote', systemId: 'near' },
++    ],
++    query: {
++      findByIdentifier: id => ['home', 'near'].includes(id) ? { id } : null,
++      calculateInterstellarDistance: (a, b) => a === b ? 0 : 5,
++    },
++  };
++  const market = new StationMarket({ initialStockForStation: id => ({ iron: id === 'remote' ? 1 : 200 }) });
++  const reservations = new Map(universe.stations.map(s => [s.id, new StationPortReservations(generateExteriorBays({ seed: 'seed', stationId: s.id }))]));
++  const make = (route = { systemId: 'home', sourceStationId: 'source', destinationStationId: 'local' }) => new StationTradeRoute(market, route, {
++    getReservations: id => reservations.get(id), universe,
++    getStations: () => universe.stations,
++    chooseProfitableGoods: true, interstellarEnabled: true,
++  });
++  return { universe, market, reservations, make, trader: make() };
++}
++
++test('buys, saves a jump, arrives and sells in a different system', () => {
++  const ctx = setup();
++  const t = ctx.trader;
++  t.fixedUpdate(ROUTE_DOCKING_SECONDS);
++  t.fixedUpdate(t.serviceRemaining);
++  assert.equal(t.dockingPhase, 'departure');
++  assert.equal(t.pendingInterstellarTrade.destinationStationId, 'remote');
++  assert.equal(t.account.inventory.slots.filter(Boolean)[0].resource, 'iron');
++  assert.equal(ctx.market.stations.has('remote'), false);
++  t.fixedUpdate(ROUTE_DOCKING_SECONDS + 12);
++  assert.equal(t.dockingPhase, 'jumping');
++  const saved = structuredClone(t.serialize());
++  const restored = ctx.make(saved.route);
++  restored.restore(saved);
++  assert.deepEqual(restored.serialize(), saved);
++  restored.fixedUpdate(18);
++  assert.equal(restored.route.systemId, 'near');
++  assert.equal(restored.phase, 'selling');
++  restored.fixedUpdate(ROUTE_DOCKING_SECONDS);
++  assert.equal(restored.dockingPhase, 'docked');
++  restored.fixedUpdate(restored.serviceRemaining);
++  assert.equal(restored.phase, 'buying');
++  assert.equal(restored.route.sourceStationId, 'remote');
++  assert.equal(restored.account.inventory.slots.filter(Boolean).length, 0);
++});
++
++test('blocked sale retains the cargo until the remote market can pay', () => {
++  const ctx = setup();
++  const t = ctx.trader;
++  t.fixedUpdate(30);
++  t.fixedUpdate(t.serviceRemaining);
++  t.fixedUpdate(60);
++  assert.equal(t.phase, 'selling');
++  t.fixedUpdate(30);
++  const market = ctx.market.forStation('remote');
++  market.credits = 0;
++  const credits = t.account.credits;
++  t.fixedUpdate(t.serviceRemaining);
++  assert.equal(t.lastTradeResult.success, false);
++  assert.equal(t.account.inventory.slots.filter(Boolean)[0].resource, 'iron');
++  assert.equal(t.account.credits, credits);
++  market.credits = 10000;
++  t.fixedUpdate(t.intervalSeconds);
++  assert.equal(t.phase, 'buying');
++  assert.equal(t.account.inventory.slots.filter(Boolean).length, 0);
++});
++
++test('saved departure rejects an altered destination without replacing live state', () => {
++  const ctx = setup();
++  const t = ctx.trader;
++  t.fixedUpdate(30);
++  t.fixedUpdate(t.serviceRemaining);
++  const saved = structuredClone(t.serialize());
++  const bad = structuredClone(saved);
++  bad.pendingInterstellarTrade.destinationStationId = 'missing';
++  assert.throws(() => t.restore(bad), TypeError);
++  assert.deepEqual(t.serialize(), saved);
++});
++
++test('a batched interstellar journey matches fixed steps', () => {
++  const a = setup();
++  const b = setup();
++  for (let i = 0; i < 600; i++) a.trader.fixedUpdate(1);
++  b.trader.fixedUpdate(600);
++  assert.deepEqual(a.trader.serialize(), b.trader.serialize());
++  assert.deepEqual(a.market.serialize(), b.market.serialize());
++});
+diff --git a/test/production-facility.test.mjs b/test/production-facility.test.mjs
+index 68490e7..14649ee 100644
+--- a/test/production-facility.test.mjs
++++ b/test/production-facility.test.mjs
+@@ -1484,2 +1484,39 @@ test('environment save restores a trader jump in progress', () => {
+   }
+-});
+\ No newline at end of file
++});
++test('environment restores and completes a real interstellar trade', () => {
++  const source = explorationFixture();
++  const destination = explorationFixture();
++  try {
++    for (const demo of [source, destination]) {
++      demo.travel.universe.settledSystemIds.push('near-system');
++      demo.travel.universe.stations.push({ id: 'remote-station', systemId: 'near-system' });
++    }
++    for (const id of ['route-source', 'route-destination', 'starter-station:test']) {
++      source.stationMarket.forStation(id).inventory.add('iron', 100);
++    }
++    const remote = source.stationMarket.forStation('remote-station');
++    remote.inventory.slots = remote.inventory.slots.map(slot => slot?.resource === 'iron' ? null : slot);
++    const trader = source.stationTradeRoute;
++    trader.fixedUpdate(30);
++    trader.fixedUpdate(trader.serviceRemaining);
++    assert.equal(trader.pendingInterstellarTrade?.destinationStationId, 'remote-station');
++    trader.fixedUpdate(42);
++    assert.equal(trader.dockingPhase, 'jumping');
++    const state = structuredClone(source.captureSaveState().gameState);
++    destination.restoreStationState(state);
++    const restored = destination.stationTradeRoute;
++    assert.equal(restored.dockingPhase, 'jumping');
++    restored.fixedUpdate(18);
++    assert.equal(restored.phase, 'selling');
++    const arrived = structuredClone(destination.captureSaveState().gameState);
++    source.restoreStationState(arrived);
++    assert.equal(source.stationTradeRoute.stationId, 'remote-station');
++    source.stationTradeRoute.fixedUpdate(30);
++    source.stationTradeRoute.fixedUpdate(source.stationTradeRoute.serviceRemaining);
++    assert.equal(source.stationTradeRoute.phase, 'buying');
++    assert.equal(source.stationTradeRoute.route.sourceStationId, 'remote-station');
++  } finally {
++    source.engine.world.dispose();
++    destination.engine.world.dispose();
++  }
++});
+diff --git a/test/station-trade-route-visual.test.mjs b/test/station-trade-route-visual.test.mjs
+index 25f614c..fbbf4a7 100644
+--- a/test/station-trade-route-visual.test.mjs
++++ b/test/station-trade-route-visual.test.mjs
+@@ -557 +557,13 @@ test('a trader is hidden during a jump and reappears afterwards', () => {
+ });
++
++test('arrival at a station renders even when the origin is in another system', () => {
++  const { demo, visual, frame } = setup();
++  try {
++    demo.stationTradeRoute.route.sourceStationId = 'other-system-station';
++    demo.stationTradeRoute.phase = 'selling';
++    demo.stationTradeRoute.dockingPhase = 'waiting';
++    frame();
++    assert.ok(visual.model);
++    assert.equal(visual.model.visible, true);
++  } finally { visual.dispose(); }
++});

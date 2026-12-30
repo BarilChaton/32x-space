@@ -147,3 +147,25 @@ test('previews an unvisited station without changing saved markets', () => {
   assert.equal(market.stations.has('not-created'), false);
   assert.equal(JSON.stringify(market.serialize()), before);
 });
+
+test('rejects invalid negative distances without changing markets', () => {
+  const { universe, market, trader } = setup();
+
+  universe.query.calculateInterstellarDistance = () => -5;
+
+  const before = structuredClone(market.serialize());
+  const credits = trader.credits;
+
+  const result = findInterstellarTradeOpportunity({
+    universe,
+    sourceStationId: 'source',
+    market,
+    trader,
+    jumpRangeLy: 10,
+    jumpCostPerLy: 1,
+  });
+
+  assert.equal(result, null);
+  assert.deepEqual(market.serialize(), before);
+  assert.equal(trader.credits, credits);
+});

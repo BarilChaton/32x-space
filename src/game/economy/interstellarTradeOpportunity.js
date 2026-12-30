@@ -65,7 +65,13 @@ export function findInterstellarTradeOpportunity({
       station.systemId,
     );
 
-    if (!Number.isFinite(distanceLy) || distanceLy > jumpRangeLy) continue;
+    if (
+      !Number.isFinite(distanceLy) ||
+      distanceLy < 0 ||
+      distanceLy > jumpRangeLy
+    ) {
+      continue;
+    }
 
     const estimatedJumpCost = Math.ceil(distanceLy * jumpCostPerLy);
 

@@ -1483,3 +1483,40 @@ test('environment save restores a trader jump in progress', () => {
     destination.engine.world.dispose();
   }
 });
+test('environment restores and completes a real interstellar trade', () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+  try {
+    for (const demo of [source, destination]) {
+      demo.travel.universe.settledSystemIds.push('near-system');
+      demo.travel.universe.stations.push({ id: 'remote-station', systemId: 'near-system' });
+    }
+    for (const id of ['route-source', 'route-destination', 'starter-station:test']) {
+      source.stationMarket.forStation(id).inventory.add('iron', 100);
+    }
+    const remote = source.stationMarket.forStation('remote-station');
+    remote.inventory.slots = remote.inventory.slots.map(slot => slot?.resource === 'iron' ? null : slot);
+    const trader = source.stationTradeRoute;
+    trader.fixedUpdate(30);
+    trader.fixedUpdate(trader.serviceRemaining);
+    assert.equal(trader.pendingInterstellarTrade?.destinationStationId, 'remote-station');
+    trader.fixedUpdate(42);
+    assert.equal(trader.dockingPhase, 'jumping');
+    const state = structuredClone(source.captureSaveState().gameState);
+    destination.restoreStationState(state);
+    const restored = destination.stationTradeRoute;
+    assert.equal(restored.dockingPhase, 'jumping');
+    restored.fixedUpdate(18);
+    assert.equal(restored.phase, 'selling');
+    const arrived = structuredClone(destination.captureSaveState().gameState);
+    source.restoreStationState(arrived);
+    assert.equal(source.stationTradeRoute.stationId, 'remote-station');
+    source.stationTradeRoute.fixedUpdate(30);
+    source.stationTradeRoute.fixedUpdate(source.stationTradeRoute.serviceRemaining);
+    assert.equal(source.stationTradeRoute.phase, 'buying');
+    assert.equal(source.stationTradeRoute.route.sourceStationId, 'remote-station');
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
+  }
+});
