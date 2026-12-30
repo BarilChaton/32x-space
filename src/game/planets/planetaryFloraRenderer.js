@@ -15,6 +15,26 @@ function makeGeometry(parts) {
   return result;
 }
 
+function stem(from, to, bottomRadius, topRadius) {
+  const start = new THREE.Vector3(...from);
+  const end = new THREE.Vector3(...to);
+  const direction = end.clone().sub(start);
+  const geometry = new THREE.CylinderGeometry(
+    topRadius,
+    bottomRadius,
+    direction.length(),
+    5,
+  );
+  geometry.applyQuaternion(
+    new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      direction.normalize(),
+    ),
+  );
+  geometry.translate(...start.add(end).multiplyScalar(0.5).toArray());
+  return colored(geometry, 0xb9b9b9);
+}
+
 /** Owns shared flora assets and per-terrain-chunk instance buffers. */
 export class PlanetaryFloraRenderer {
   constructor() {
@@ -25,19 +45,50 @@ export class PlanetaryFloraRenderer {
     ].map(([x, z, radius, height]) => {
       const blade = new THREE.ConeGeometry(radius, height, 5);
       blade.translate(x, height / 2, z);
-      return colored(blade, 0x7dba54);
+      return colored(blade, 0xffffff);
     });
     const shrub = new THREE.IcosahedronGeometry(0.9, 0);
     shrub.scale(1, 0.7, 0.85);
     shrub.translate(0, 0.55, 0);
-    const trunk = new THREE.CylinderGeometry(0.12, 0.22, 1.8, 5);
-    trunk.translate(0, 0.9, 0);
+    const trunk = stem([0, 0, 0], [0, 1.8, 0], 0.22, 0.12);
     const crown = new THREE.ConeGeometry(1.05, 2.4, 6);
     crown.translate(0, 2.5, 0);
+    const bulb = new THREE.SphereGeometry(0.65, 7, 5);
+    bulb.scale(1, 1.15, 0.85);
+    bulb.translate(0, 1.55, 0);
+    const fan = [-0.65, 0, 0.65].map((angle) => {
+      const blade = new THREE.ConeGeometry(0.45, 1.8, 4);
+      blade.scale(1, 1, 0.35);
+      blade.translate(0, 0.9, 0);
+      blade.rotateZ(angle);
+      blade.translate(0, 0.3, 0);
+      return colored(blade, 0xffffff);
+    });
+    const cap = new THREE.ConeGeometry(1.15, 0.85, 8);
+    cap.translate(0, 2.05, 0);
     this.geometries = {
       ground: makeGeometry(ground),
-      shrub: colored(shrub, 0x50883b),
-      tree: makeGeometry([colored(trunk, 0x76513a), colored(crown, 0x438054)]),
+      shrub: colored(shrub, 0xffffff),
+      tree: makeGeometry([trunk, colored(crown, 0xffffff)]),
+      spire: makeGeometry([
+        stem([0, 0, 0], [0, 2.6, 0], 0.26, 0.05),
+        stem([0, 0.9, 0], [0.8, 2.15, 0], 0.17, 0.03),
+        stem([0, 1.25, 0], [-0.7, 2.3, 0.15], 0.16, 0.03),
+      ]),
+      bulb: makeGeometry([
+        stem([0, 0, 0], [0, 1.55, 0], 0.25, 0.16),
+        colored(bulb, 0xffffff),
+      ]),
+      fan: makeGeometry([stem([0, 0, 0], [0, 0.7, 0], 0.24, 0.17), ...fan]),
+      column: makeGeometry([
+        stem([0, 0, 0], [0, 0.95, 0], 0.42, 0.36),
+        stem([0, 0.8, 0], [0, 1.75, 0], 0.39, 0.3),
+        stem([0, 1.6, 0], [0, 2.45, 0], 0.32, 0.12),
+      ]),
+      umbrella: makeGeometry([
+        stem([0, 0, 0], [0, 1.85, 0], 0.24, 0.14),
+        colored(cap, 0xffffff),
+      ]),
     };
     this.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -50,7 +101,12 @@ export class PlanetaryFloraRenderer {
     const batches = [];
     const chunk = { batches, resolution };
     try {
-      for (const form of ['ground', 'shrub', 'tree']) {
+      for (const plant of plants) {
+        if (!Object.hasOwn(this.geometries, plant.form)) {
+          throw new Error(`Unknown flora form: ${plant.form}`);
+        }
+      }
+      for (const form of Object.keys(this.geometries)) {
         const items = plants.filter((plant) => plant.form === form);
         if (!items.length) continue;
         const mesh = new THREE.InstancedMesh(
@@ -61,14 +117,8 @@ export class PlanetaryFloraRenderer {
         mesh.raycast = () => {};
         batches.push({ mesh, items });
         for (let i = 0; i < items.length; i += 1) {
-          mesh.setColorAt(
-            i,
-            new THREE.Color().setRGB(
-              items[i].tint,
-              items[i].tint,
-              items[i].tint,
-            ),
-          );
+          const color = items[i].color ?? Array(3).fill(items[i].tint);
+          mesh.setColorAt(i, new THREE.Color().setRGB(...color));
         }
         parent.add(mesh);
       }

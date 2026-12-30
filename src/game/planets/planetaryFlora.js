@@ -5,6 +5,28 @@ import { createPlanetaryClimateDescriptor } from './planetaryClimate.js';
 import { supportsSolidTerrain } from './planetaryTerrain.js';
 
 const CELL_METRES = 12;
+const ALIEN_FORMS = ['spire', 'bulb', 'fan', 'column', 'umbrella'];
+// Linear RGB colors shared by a planet's plants, with a restrained local tint.
+const PALETTES = [
+  [0.24, 0.55, 0.16],
+  [0.12, 0.48, 0.4],
+  [0.18, 0.35, 0.7],
+  [0.48, 0.19, 0.62],
+  [0.65, 0.18, 0.29],
+  [0.68, 0.4, 0.1],
+  [0.5, 0.55, 0.16],
+  [0.65, 0.3, 0.48],
+];
+
+function createFloraAppearance(seed, climate) {
+  const random = new SeededRandom(
+    deriveSeed(seed, 'flora-appearance-v1', climate.seed ?? seed),
+  );
+  return {
+    palette: random.pick(PALETTES),
+    forms: random.shuffle(ALIEN_FORMS).slice(0, 3),
+  };
+}
 
 /** Planet-wide gate; individual locations may still be barren. */
 export function isFloraEligible(climate) {
@@ -49,6 +71,9 @@ export function createPlanetaryFloraGenerator({
   const enabled = isFloraEligible(climate);
   const cellLevel = floraCellLevel(radiusMetres);
   const patchNoise = createNoise(deriveSeed(seed, 'flora-patches-v1')).value3D;
+  const appearance = createFloraAppearance(seed, climate);
+  const temperateForms = ['ground', 'shrub', 'tree', ...appearance.forms];
+  const otherForms = ['ground', 'shrub', ...appearance.forms];
   return (tile) => {
     if (!enabled) return [];
     const difference = cellLevel - tile.level;
@@ -110,22 +135,44 @@ export function createPlanetaryFloraGenerator({
         };
         if (Math.hypot(slope(t), slope(b)) > 0.6) continue;
         const choice = random.float();
-        const form =
-          localClimate.biome === 'temperate' && choice > 0.75
-            ? 'tree'
-            : choice > 0.4
-              ? 'shrub'
-              : 'ground';
+        const forms =
+          localClimate.biome === 'temperate' ? temperateForms : otherForms;
+        const form = forms[Math.floor(choice * forms.length)];
+        const size = random.float(0.7, 1.4);
+        const width = random.float(0.8, 1.25);
+        const yaw = random.float(0, Math.PI * 2);
+        const tint = random.float(0.78, 1.15);
+        const dryness = Math.max(
+          0,
+          Math.min(1, (0.65 - localClimate.moisture) / 0.35),
+        );
+        const warmth = Math.max(
+          0,
+          Math.min(1, (localClimate.temperatureK - 285) / 30),
+        );
+        const color = appearance.palette.map((channel, index) =>
+          Math.min(
+            1,
+            channel *
+              tint *
+              (index === 0
+                ? 1 + 0.12 * warmth
+                : index === 1
+                  ? 1 - 0.15 * dryness
+                  : 1 - 0.12 * dryness),
+          ),
+        );
         plants.push({
           id: `${tile.face}/${cellLevel}/${x}/${y}`,
           u: tileU,
           v: tileV,
           direction,
           form,
-          size: random.float(0.7, 1.4),
-          width: random.float(0.8, 1.25),
-          yaw: random.float(0, Math.PI * 2),
-          tint: random.float(0.78, 1.15),
+          size,
+          width,
+          yaw,
+          tint,
+          color,
         });
       }
     }

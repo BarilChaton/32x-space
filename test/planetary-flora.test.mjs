@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { findFloraWorlds } from '../src/game/debug/debugControls.js';
 import test from 'node:test';
 import * as THREE from 'three';
@@ -50,10 +51,7 @@ test('flora is deterministic across visits and LOD ownership, with patchy varied
   assert.ok(plants.length > 5 && plants.length < 150);
   assert.deepEqual(plants, generator()(tile));
   assert.notDeepEqual(plants, generator({ seed: 'other' })(tile));
-  assert.deepEqual(
-    new Set(plants.map(({ form }) => form)),
-    new Set(['ground', 'shrub', 'tree']),
-  );
+  assert.ok(new Set(plants.map(({ form }) => form)).size >= 5);
   assert.ok(new Set(plants.map(({ size }) => size)).size > 5);
   const children = [];
   for (let y = 0; y < 2; y += 1) {
@@ -75,7 +73,15 @@ test('flora is deterministic across visits and LOD ownership, with patchy varied
   assert.equal(new Set(children.map(({ id }) => id)).size, children.length);
   for (const child of children) {
     const original = plants.find(({ id }) => id === child.id);
-    for (const key of ['direction', 'form', 'size', 'width', 'yaw', 'tint']) {
+    for (const key of [
+      'direction',
+      'form',
+      'size',
+      'width',
+      'yaw',
+      'tint',
+      'color',
+    ]) {
       assert.deepEqual(child[key], original[key]);
     }
   }
@@ -84,6 +90,84 @@ test('flora is deterministic across visits and LOD ownership, with patchy varied
     neighbouring.every(({ id }) => !plants.some((plant) => plant.id === id)),
   );
   assert.deepEqual(generate({ ...tile, maximumVertexSpacingMetres: 6 }), []);
+});
+
+test('visual profiles vary by planet and biome without changing the placement stream', () => {
+  const baseline = generator()(tile);
+  const placement = baseline.map(({ id, u, v, direction }) => ({
+    id,
+    u,
+    v,
+    direction,
+  }));
+  assert.equal(placement.length, 60);
+  assert.equal(
+    createHash('sha256').update(JSON.stringify(placement)).digest('hex'),
+    '1917ff07f8679f590d56042da0d3675fdbad86a15cd13ce393cb9e7c570011dd',
+  );
+  const profiles = Array.from({ length: 32 }, (_, index) =>
+    generator({ seed: `flora-visual-${index}` })(tile),
+  ).filter((plants) => plants.length > 0);
+  const forms = new Set(profiles.flat().map(({ form }) => form));
+  for (const form of ['spire', 'bulb', 'fan', 'column', 'umbrella']) {
+    assert.ok(forms.has(form), `${form} appears across planets`);
+  }
+  assert.ok(
+    new Set(
+      profiles.map((plants) => {
+        const [red, green, blue] = plants[0].color;
+        return [red / green, blue / green]
+          .map((value) => value.toFixed(3))
+          .join(',');
+      }),
+    ).size >= 5,
+  );
+  assert.ok(profiles.some((plants) => plants[0].color[2] > plants[0].color[1]));
+  for (const plants of profiles) {
+    const [red, green, blue] = plants[0].color;
+    for (const plant of plants) {
+      assert.ok(
+        Math.abs(plant.color[0] / plant.color[1] - red / green) < 1e-10,
+      );
+      assert.ok(
+        Math.abs(plant.color[2] / plant.color[1] - blue / green) < 1e-10,
+      );
+    }
+  }
+  assert.ok(
+    new Set(
+      profiles.map((plants) =>
+        [...new Set(plants.map(({ form }) => form))].sort().join(','),
+      ),
+    ).size > 1,
+  );
+  const dry = generator({
+    sampleClimate: () => ({
+      biome: 'desert',
+      temperatureK: 300,
+      moisture: 0.35,
+    }),
+  })(tile);
+  assert.deepEqual(
+    dry.map(({ id, u, v, direction }) => ({ id, u, v, direction })),
+    placement,
+  );
+  assert.notDeepEqual(dry[0].color, baseline[0].color);
+  const climateSeeded = generator({
+    climate: { ...climate, seed: 'climate-a' },
+  })(tile);
+  assert.deepEqual(
+    climateSeeded,
+    generator({ climate: { ...climate, seed: 'climate-a' } })(tile),
+  );
+  assert.deepEqual(
+    climateSeeded.map(({ id, u, v, direction }) => ({ id, u, v, direction })),
+    placement,
+  );
+  assert.notDeepEqual(
+    climateSeeded.map(({ form, color }) => ({ form, color })),
+    baseline.map(({ form, color }) => ({ form, color })),
+  );
 });
 
 test('unsuitable climate and steep surfaces remain barren', () => {
@@ -385,5 +469,39 @@ test('chunk instances follow terrain stitching and release resources', () => {
   );
   assert.equal(parent.children.length, 0);
   renderer.dispose();
-  assert.equal(assetsDisposed, 4);
+  assert.equal(assetsDisposed, Object.keys(renderer.geometries).length + 1);
+});
+
+test('all flora forms render in shared batches and remain rooted', () => {
+  const renderer = new PlanetaryFloraRenderer();
+  const parent = new THREE.Group();
+  const forms = Object.keys(renderer.geometries);
+  const plants = forms.flatMap((form) =>
+    [0, 1].map((index) => ({
+      form,
+      u: 0.25 + index * 0.5,
+      v: 0.5,
+      direction: [0, 1, 0],
+      size: 1 + index * 0.3,
+      width: 1,
+      yaw: index,
+      color: [0.2, 0.4, 0.6],
+    })),
+  );
+  const positions = new Float64Array([0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1]);
+  const indices = new Uint32Array([0, 1, 2, 1, 3, 2]);
+  const chunk = renderer.createChunk(parent, plants, positions, indices, 1);
+  assert.equal(chunk.batches.length, forms.length);
+  for (const { mesh } of chunk.batches) {
+    assert.equal(mesh.count, 2);
+    assert.equal(mesh.material, renderer.material);
+    mesh.geometry.computeBoundingBox();
+    assert.ok(mesh.geometry.boundingBox.min.y <= 0.15);
+    const color = new THREE.Color();
+    mesh.getColorAt(0, color);
+    assert.ok(Math.abs(color.b - 0.6) < 1e-6);
+  }
+  renderer.disposeChunk(chunk);
+  assert.equal(parent.children.length, 0);
+  renderer.dispose();
 });

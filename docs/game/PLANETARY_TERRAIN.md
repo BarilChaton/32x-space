@@ -100,13 +100,17 @@ simulation. Atmospheric inspection presets do not change the generated climate.
 
 ## Surface flora
 
-The first visual-only flora iteration grows low-poly ground clusters, shrubs and
-tree-like plants on solid bodies with an atmosphere and surface-water
-potential. Generated climate, moisture, temperature, biome and terrain slope
-restrict placement; icy, airless, dry and otherwise unsuitable areas remain
-barren. Trees require a temperate biome. A seeded three-dimensional patch field
-and fixed, jittered cube-face cells give plants stable positions, sizes and
-colors independent of terrain chunk boundaries and traversal order.
+Visual-only low-poly flora grows on solid bodies with an atmosphere and
+surface-water potential. Alongside ground clusters, shrubs and conical trees,
+branching spires, bulbous stalks, fans, segmented columns and umbrella crowns
+give worlds different silhouettes. Each planet selects a seeded family of forms
+and a shared palette, including blue, violet, red and other alien hues; local
+temperature, moisture and per-plant tint subtly change the colors. Generated
+climate, biome and terrain slope restrict placement; icy, airless, dry and
+otherwise unsuitable areas remain barren. Conical trees require a temperate
+biome. A seeded three-dimensional patch field and fixed, jittered cube-face
+cells give plants stable positions and appearances independent of terrain
+chunk boundaries and traversal order.
 
 In debug mode, the debug menu's flora search lists eligible planets and moons
 in all star systems from generated body data, without building terrain.
@@ -116,10 +120,11 @@ so the arrival area may have no plants.
 Flora appears only on detailed terrain (at most five metres between vertices)
 and can pop in or out as LOD changes. Per-chunk instanced meshes follow the
 published terrain triangles, including stitched boundaries, and are released
-with their chunks. Plants have no colliders, interactions, resources or save
-records; loading regenerates them from the body seed and existing terrain and
-climate data. Shapes are illustrative rather than species, and do not yet
-adapt to weather or player changes.
+with their chunks. Forms share geometry and a material across chunks, with one
+instance batch per form present in a chunk. Plants have no colliders,
+interactions, resources or save records; loading regenerates them from the body
+seed and existing terrain and climate data. Shapes are illustrative rather
+than species, and do not yet adapt to weather or player changes.
 
 For a repeatable manual check, open **Planetary Terrain** with seed
 `flora-demo-46` and select **Caelethen V Aster**. At the initial camera
