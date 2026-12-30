@@ -796,3 +796,122 @@ test('a trader chooses a profitable destination in its system', () => {
   assert.equal(count(trader.account.inventory, 'iron'), 1);
   assert.equal(trader.dockingPhase, 'departure');
 });
+
+test('after selling, a trader looks for its next trade from that station', () => {
+  const stations = [
+    { id: 'source', systemId: 'settled' },
+    { id: 'destination', systemId: 'settled' },
+  ];
+
+  const context = setup({
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    chooseProfitableGoods: true,
+    getStations: () => stations,
+  });
+
+  const { market, trader, source, destination } = context;
+
+  // Make iron profitable from source to destination.
+  source.inventory.add('iron', 100);
+  destination.inventory.slots = destination.inventory.slots.map((slot) =>
+    slot?.resource === 'iron' ? null : slot,
+  );
+
+  const originalId = trader.id;
+
+  // Buy at the source, then depart and reach the destination.
+  dock(trader);
+  finishService(trader);
+  assert.equal(trader.dockingPhase, 'departure');
+
+  depart(trader);
+  trader.fixedUpdate(20);
+  assert.equal(trader.phase, 'selling');
+
+  // Dock and sell.
+  dock(trader);
+  const destinationBay = trader.bayId;
+  finishService(trader);
+
+  assert.equal(trader.phase, 'buying');
+  assert.equal(trader.dockingPhase, 'docked');
+  assert.equal(trader.route.sourceStationId, 'destination');
+  assert.equal(trader.route.destinationStationId, 'source');
+  assert.equal(trader.id, originalId);
+  assert.equal(trader.bayId, destinationBay);
+  assert.equal(
+    trader.getReservations('destination').owner(destinationBay),
+    trader.id,
+  );
+  assert.equal(count(trader.account.inventory, 'iron'), 0);
+  assert.ok(trader.serviceRemaining >= 120);
+  assert.ok(trader.serviceRemaining <= 300);
+
+  // Save and restore while preparing the next trade.
+  const saved = trader.serialize();
+  const restoredContext = setup();
+  restoredContext.market.restore(market.serialize());
+
+  const restored = new StationTradeRoute(
+    restoredContext.market,
+    saved.route,
+    {
+      travelSeconds: 20,
+      intervalSeconds: 10,
+      getReservations: restoredContext.trader.getReservations,
+      getStations: () => stations,
+    },
+  );
+
+  restored.restore(saved);
+
+  assert.equal(restored.id, originalId);
+  assert.deepEqual(restored.serialize(), saved);
+});
+
+test('a route trader can save and restore jump state', () => {
+  const universe = {
+    settledSystemIds: ['settled', 'near'],
+    query: {
+      findByIdentifier: (id) =>
+        ['settled', 'near'].includes(id) ? { id } : null,
+      calculateInterstellarDistance: () => 5,
+    },
+  };
+
+  const original = setup({
+    travelSeconds: 20,
+    intervalSeconds: 10,
+    universe,
+  });
+
+  original.trader.traderJump.start('near', {
+    jumpRangeLy: 10,
+    durationSeconds: 30,
+  });
+
+  original.trader.traderJump.fixedUpdate(12);
+
+  const saved = original.trader.serialize();
+
+  const restoredContext = setup();
+  const restored = new StationTradeRoute(
+    restoredContext.market,
+    saved.route,
+    {
+      travelSeconds: 20,
+      intervalSeconds: 10,
+      getReservations: restoredContext.trader.getReservations,
+      universe,
+    },
+  );
+
+  restored.restore(saved);
+
+  assert.deepEqual(restored.traderJump.serialize(), saved.traderJump);
+
+  restored.traderJump.fixedUpdate(18);
+  assert.equal(restored.traderJump.currentSystemId, 'near');
+  assert.equal(restored.traderJump.jump, null);
+});

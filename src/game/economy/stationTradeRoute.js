@@ -3,6 +3,8 @@ import { SuitInventory } from '../resources/suitInventory.js';
 import { MARKET_GOODS } from './stationMarketPrices.js';
 import { findTradeOpportunity } from './tradeOpportunity.js';
 import { findTradeDestination } from './tradeDestination.js';
+import { TraderJump } from './traderJump.js';
+import { findBestTradePlan } from './tradePlan.js';
 
 export const DEFAULT_ROUTE_TRAVEL_SECONDS = 180;
 export const DEFAULT_ROUTE_TRADE_INTERVAL_SECONDS = 120;
@@ -74,6 +76,7 @@ export class StationTradeRoute {
       chooseProfitableGoods = false,
       traderId = null,
       getStations = null,
+      universe = null,
     } = {},
   ) {
     if (
@@ -98,6 +101,7 @@ export class StationTradeRoute {
     this.initialIntervalSeconds = intervalSeconds;
     this.getReservations = getReservations;
     this.getStations = getStations;
+    this.universe = universe;
     this.chooseProfitableGoods = chooseProfitableGoods;
     this.traderId = traderId;
     this.restore(null);
@@ -114,6 +118,29 @@ export class StationTradeRoute {
     return this.phase === 'buying'
       ? this.route.sourceStationId
       : this.route.destinationStationId;
+  }
+
+  /**
+ * Preview the best next trade without changing markets or trader state.
+ * The caller supplies the trader's jump range and estimated cost.
+ */
+  planNextTrade({ jumpRangeLy, jumpCostPerLy = 0 }) {
+    if (
+      !this.universe ||
+      this.phase !== 'buying' ||
+      this.traderJump?.jump
+    ) {
+      return null;
+    }
+
+    return findBestTradePlan({
+      universe: this.universe,
+      sourceStationId: this.route.sourceStationId,
+      market: this.market,
+      trader: this.account,
+      jumpRangeLy,
+      jumpCostPerLy,
+    });
   }
 
   /** Advances travel, bay manoeuvres and service exclusively on simulation time. */
@@ -219,7 +246,25 @@ export class StationTradeRoute {
           1,
           buying ? 'buy' : 'sell',
         );
-        if (this.lastTradeResult.success) {
+
+        if (
+          this.lastTradeResult.success &&
+          !buying &&
+          this.chooseProfitableGoods &&
+          this.getStations
+        ) {
+          // The trader has sold its cargo. Its destination is now its source.
+          const previousSource = this.route.sourceStationId;
+          this.route.sourceStationId = this.route.destinationStationId;
+          this.route.destinationStationId = previousSource;
+          this.phase = 'buying';
+
+          // Stay in the same bay while preparing the next trade.
+          this.serviceRemaining = new SeededRandom(
+            `${this.id}:service:${this.serviceSequence}`,
+          ).integer(120, 300);
+          this.serviceSequence += 1;
+        } else if (this.lastTradeResult.success) {
           this.dockingPhase = 'departure';
           this.serviceRemaining = 0;
         } else {
@@ -276,6 +321,7 @@ export class StationTradeRoute {
       inventory: this.account.inventory.serialize(),
       traderId: this.traderId,
       stableId: this.stableId,
+      traderJump: this.traderJump?.serialize() ?? null,
     };
   }
 
@@ -295,9 +341,26 @@ export class StationTradeRoute {
       this.account = { credits: STARTING_CREDITS, inventory };
       this.lastTradeResult = null;
       this.goodId = GOOD_ID;
+      this.traderJump = this.universe
+        ? new TraderJump(this.universe, this.route.systemId)
+        : null;
       return;
     }
     const legacy = data.version === 1;
+    if (data.traderJump != null && !this.universe) {
+      throw new TypeError('Saved trader jump requires a universe');
+    }
+
+    const restoredJump = this.universe
+      ? new TraderJump(
+        this.universe,
+        data.traderJump?.currentSystemId ?? this.route.systemId,
+      )
+      : null;
+
+    if (data.traderJump != null) {
+      restoredJump.restore(data.traderJump);
+    }
     const stableId = data.stableId ?? this.stableId;
 
     if (typeof stableId !== 'string' || !stableId) {
@@ -410,6 +473,7 @@ export class StationTradeRoute {
       bayId,
       account: { credits: data.credits, inventory },
       lastTradeResult: null,
+      traderJump: restoredJump,
     });
   }
 }

@@ -529,3 +529,29 @@ test('leaving the system or disposing releases the ship; returning recreates it'
   assert.equal(scene.children.length, 0);
   assert.equal(pending.size, 0);
 });
+
+test('a trader is hidden during a jump and reappears afterwards', () => {
+  const { demo, visual, frame } = setup();
+
+  try {
+    frame();
+    assert.ok(visual.model);
+    assert.equal(visual.model.visible, true);
+
+    // Represent a jump in progress without advancing the simulation.
+    demo.stationTradeRoute.traderJump = {
+      jump: { destinationSystemId: 'another-system' },
+    };
+
+    frame();
+    assert.equal(visual.model, null);
+
+    demo.stationTradeRoute.traderJump.jump = null;
+
+    frame();
+    assert.ok(visual.model);
+    assert.equal(visual.model.visible, true);
+  } finally {
+    visual.dispose();
+  }
+});

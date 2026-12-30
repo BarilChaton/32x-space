@@ -289,7 +289,10 @@ function explorationFixture(options = {}) {
     universe: {
       manifest: {},
       settledSystemIds: ['system'],
-      query: { findByIdentifier: () => ({ seed: 'system-seed' }) },
+      query: {
+        findByIdentifier: () => ({ seed: 'system-seed' }),
+        calculateInterstellarDistance: (from, to) => from === to ? 0 : 5,
+      },
       stations: [
         { id: demo.starterStation.id, systemId: 'system' },
         { id: 'route-source', systemId: 'system' },
@@ -641,7 +644,12 @@ test('route survives environment unloading and save/load during travel without r
     const serviceRemaining = source.stationTradeRoute.serviceRemaining;
     world.fixedUpdate(serviceRemaining);
     destination.engine.world.fixedUpdate(serviceRemaining);
-    assert.equal(source.stationTradeRoute.dockingPhase, 'departure');
+    assert.equal(source.stationTradeRoute.dockingPhase, 'docked');
+    assert.equal(source.stationTradeRoute.phase, 'buying');
+    assert.equal(
+      source.stationTradeRoute.route.sourceStationId,
+      'route-destination',
+    );
     assert.equal(
       count(source.stationMarket.forStation('route-source').inventory, 'refined_metal'),
       99,
@@ -1441,5 +1449,37 @@ test('a generated home station can initialize services without a starter visual'
     assert.equal(state.homeStationId, 'route-source');
   } finally {
     demo.engine.world.dispose();
+  }
+});
+
+test('environment save restores a trader jump in progress', () => {
+  const source = explorationFixture();
+  const destination = explorationFixture();
+
+  try {
+    source.travel.universe.settledSystemIds.push('near-system');
+    destination.travel.universe.settledSystemIds.push('near-system');
+
+    const jump = source.stationTradeRoute.traderJump;
+
+    jump.start('near-system', {
+      jumpRangeLy: 10,
+      durationSeconds: 30,
+    });
+    jump.fixedUpdate(12);
+
+    const state = JSON.parse(
+      JSON.stringify(source.captureSaveState().gameState),
+    );
+
+    destination.restoreStationState(state);
+
+    assert.deepEqual(
+      destination.stationTradeRoute.traderJump.serialize(),
+      state.stationTradeRoute.traderJump,
+    );
+  } finally {
+    source.engine.world.dispose();
+    destination.engine.world.dispose();
   }
 });

@@ -677,6 +677,7 @@ export class PlanetaryExplorationEnvironment {
       getReservations: (stationId) => this.getStationPortReservations(stationId),
       chooseProfitableGoods: true,
       getStations: () => this.travel.universe.stations,
+      universe: this.travel.universe,
     });
     trader.restore(saved, { reserve: false });
     // Enable the new selection behavior for saves created before this setting.
@@ -739,6 +740,7 @@ export class PlanetaryExplorationEnvironment {
       traderId: 'second-route-trader',
       chooseProfitableGoods: true,
       getStations: () => this.travel.universe.stations,
+      universe: this.travel.universe,
     });
 
     trader.restore(saved, { reserve: false });

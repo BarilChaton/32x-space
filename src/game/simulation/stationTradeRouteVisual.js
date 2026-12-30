@@ -43,6 +43,7 @@ export class StationTradeRouteVisual {
     const systemId = this.demo.travel.navigation.currentSystemId;
     if (
       !trader ||
+      trader.traderJump?.jump ||
       trader.route.systemId !== systemId ||
       this.demo.travel.currentPresentation?.system.id !== systemId
     ) {
