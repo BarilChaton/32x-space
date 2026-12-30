@@ -1,0 +1,113 @@
+<!doctype html>
+<html>
+  <body>
+    <script type="module">
+      import * as THREE from 'three';
+      import { AstronomicalCoordinateSystem } from '../src/engine/coordinates/astronomicalCoordinates.js';
+      import { InterstellarSystemEnvironment } from '../src/demos/interstellarSystemEnvironment.js';
+
+      const scene = new THREE.Scene();
+      const renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        logarithmicDepthBuffer: true,
+        preserveDrawingBuffer: true,
+      });
+      renderer.setSize(270, 270);
+      renderer.debug.onShaderError = () => {
+        throw new Error('Stellar shader failed to compile or link');
+      };
+      const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1e15);
+      const environment = new InterstellarSystemEnvironment({
+        scene,
+        coordinates: new AstronomicalCoordinateSystem(),
+        solarSystem: {
+          systemId: 'render-test',
+          stars: [
+            { id: 'star', seed: 12345, radiusSolar: 1, color: '#ffd2a1' },
+          ],
+          planets: [],
+          moons: [],
+          rings: [],
+          asteroidBelts: [],
+        },
+      });
+      const radius = 695_700_000;
+      const focal =
+        270 / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+      function render(pixels, time, withHalo = true) {
+        camera.position.set(0, 0, (2 * radius * focal) / pixels);
+        camera.lookAt(0, 0, 0);
+        environment.update(time);
+        environment.updateProjectedSizes(camera, 270);
+        if (!withHalo)
+          environment.stellarVisuals.get('star').billboard.visible = false;
+        renderer.render(scene, camera);
+        const gl = renderer.getContext();
+        const data = new Uint8Array(270 * 270 * 4);
+        gl.readPixels(0, 0, 270, 270, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        if (gl.getError() !== gl.NO_ERROR)
+          throw new Error('WebGL render failed');
+        return data;
+      }
+      function litPixels(data) {
+        let lit = 0;
+        const colors = new Set();
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] + data[i + 1] + data[i + 2] > 6) {
+            lit++;
+            colors.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+          }
+        }
+        return { lit, colors: colors.size };
+      }
+      function differences(a, b) {
+        let count = 0;
+        for (let i = 0; i < a.length; i += 4) {
+          if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2])
+            count++;
+        }
+        return count;
+      }
+      function brightness(data, x, y, width, height) {
+        let total = 0;
+        for (let row = y; row < y + height; row++) {
+          for (let column = x; column < x + width; column++) {
+            const index = (row * 270 + column) * 4;
+            total += data[index] + data[index + 1] + data[index + 2];
+          }
+        }
+        return total;
+      }
+      try {
+        const close = render(140, 0);
+        const noHalo = render(140, 0, false);
+        const animated = render(140, 60);
+        const repeated = render(140, 0);
+        const far = render(2, 0);
+        const blocker = new THREE.Mesh(
+          new THREE.PlaneGeometry(1e14, 1e14),
+          new THREE.MeshBasicMaterial({ color: 0x000000 }),
+        );
+        blocker.position.z = camera.position.z / 2;
+        scene.add(blocker);
+        const occluded = render(2, 0);
+        window.stellarRenderResult = {
+          close: litPixels(close),
+          far: litPixels(far),
+          flareAxis: brightness(far, 141, 134, 5, 2),
+          flareDiagonal: brightness(far, 141, 141, 5, 2),
+          occluded: litPixels(occluded),
+          animationDifferences: differences(close, animated),
+          haloDifferences: differences(close, noHalo),
+          repeatDifferences: differences(close, repeated),
+        };
+        blocker.geometry.dispose();
+        blocker.material.dispose();
+        environment.dispose();
+        renderer.dispose();
+      } catch (error) {
+        window.stellarRenderResult = { error: error.stack || String(error) };
+      }
+    </script>
+  </body>
+</html>

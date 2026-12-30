@@ -271,9 +271,10 @@ left trigger to stop relative to it. Assistance begins within 2 km, ends beyond
 time and distance to slow down. The starter station retains its existing
 docking behavior. Generated stations also support station cruise.
 
-The debug menu (backquote) can teleport a piloted, undocked ship near planets,
-moons and stations in the current system. Arrivals use a clear offset and the
-destination's motion; normal gravity and flight continue afterward.
+The debug menu (backquote) can teleport a piloted, undocked ship near stars,
+planets, moons and stations in the current system. Each star is listed
+separately. Arrivals use a clear offset and the destination's motion; normal
+gravity and flight continue afterward. This does not enable cruising to stars.
 
 Use **DEMOS** to open the scrollable demo selector, and select a demo to close
 the menu. Tab and Enter/Space operate the menu and panel controls. Click the

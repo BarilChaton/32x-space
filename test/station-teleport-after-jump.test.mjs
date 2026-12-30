@@ -35,7 +35,10 @@ import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { UniverseGenerator } from '../src/game/universe/universeGenerator.js';
 import { initializeSettledStations } from '../src/game/stations/stationGenerator.js';
 import { StationVisuals } from '../src/game/stations/stationVisuals.js';
-import { debugTeleport } from '../src/game/debug/debugControls.js';
+import {
+  debugDestinations,
+  debugTeleport,
+} from '../src/game/debug/debugControls.js';
 
 const STEP = 1 / 60;
 
@@ -334,6 +337,7 @@ test('generated station teleports hold position after an interstellar jump', asy
         id: station.id,
         label: station.name,
       });
+
       const start = measure(game, station.id);
       assert.ok(start.readout < 2_000, `${station.id} ${start.readout}`);
       for (let step = 0; step < 600; step += 1) {
@@ -367,6 +371,137 @@ test('generated station teleports hold position after an interstellar jump', asy
         Math.abs(altitude() - startDistance) < 30,
         `planet step ${step}: ${altitude() - startDistance}`,
       );
+    }
+  } finally {
+    game.dispose();
+  }
+});
+
+test('each star can be safely viewed after a jump and a planetary frame release', async () => {
+  const game = await createGame();
+  try {
+    game.travel.simulationRate = 1;
+    const destination = game.universe.systems.find((system) => {
+      if (system.id === game.starter.systemId || system.stars.length < 2) {
+        return false;
+      }
+      const solarSystem = game.travel.generator.generateSolarSystem(
+        game.universe,
+        system.id,
+      );
+      return solarSystem.planets.some(supportsSolidTerrain);
+    });
+    assert.ok(destination, 'fixture must contain a multi-star destination');
+    await game.jumpTo(destination.id);
+    for (let step = 0; step < 5; step += 1) game.frame();
+    const record = game.travel.currentPresentation;
+    const targets = debugDestinations(game.demo).filter(
+      (target) => target.kind === 'star',
+    );
+    assert.deepEqual(
+      targets.map((target) => target.id),
+      record.solarSystem.stars.map((star) => star.id),
+    );
+
+    const planet = game.demo.terrain.selectedBody;
+    debugTeleport(game.demo, {
+      kind: 'body',
+      id: planet.id,
+      label: planet.name,
+    });
+    game.frame();
+    assert.notEqual(game.demo.shipFrame.parent, null);
+
+    for (const [index, target] of targets.entries()) {
+      const star = record.presentation.destination(target.id, record.elapsed);
+      const previous = record.presentation.destination(
+        target.id,
+        record.elapsed - STEP,
+      );
+      const expectedVelocity = star.position
+        .relativeTo(previous.position)
+        .divideScalar(STEP);
+      game.flight.speed = 90;
+      game.flight.strafeVelocity.set(30, -40);
+      game.flight.controls.strafeX = 1;
+      game.flight.controls.strafeY = -1;
+      game.flight.landingRequested = true;
+      const shifts = game.travel.floatingOrigin.shiftCount;
+      const originalSafetyBodies = record.presentation.safetyBodies;
+      const blocked = star.position
+        .clone()
+        .addMeters(new THREE.Vector3(star.radiusMetres * 2.5, 0, 0));
+      if (index === 0) {
+        record.presentation.safetyBodies = (...args) => [
+          ...originalSafetyBodies.apply(record.presentation, args),
+          { id: 'test-obstacle', position: blocked, radiusMetres: 100_000 },
+        ];
+      }
+      try {
+        debugTeleport(game.demo, target);
+      } finally {
+        record.presentation.safetyBodies = originalSafetyBodies;
+      }
+      const astronomical = game.travel.world.getComponent(
+        game.ship,
+        AstronomicalPositionComponent,
+      ).position;
+      const offset = astronomical.relativeTo(star.position);
+      assert.ok(Math.abs(offset.length() / star.radiusMetres - 2.5) < 1e-8);
+      if (index === 0) assert.ok(astronomical.distanceTo(blocked) > 200_000);
+      for (const other of record.presentation.safetyBodies(
+        record.elapsed,
+        record.elapsed,
+      )) {
+        if (other.id !== star.id) {
+          assert.ok(
+            astronomical.distanceTo(other.position) >
+              other.radiusMetres + 100_000,
+          );
+        }
+      }
+      const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
+        game.transform.rotation,
+      );
+      assert.ok(forward.dot(offset.clone().normalize().negate()) > 0.999999);
+      assert.equal(game.demo.shipFrame.parent, null);
+      assert.ok(game.travel.floatingOrigin.shiftCount > shifts);
+      assert.ok(game.transform.position.length() < 2_000);
+      assert.equal(game.flight.speed, 0);
+      assert.equal(game.flight.strafeVelocity.length(), 0);
+      assert.equal(game.flight.controls.strafeX, 0);
+      assert.equal(game.flight.controls.strafeY, 0);
+      assert.equal(game.flight.landingRequested, false);
+      assert.ok(
+        game.demo.dynamics.frameDrift.distanceTo(expectedVelocity) < 0.01,
+      );
+      assert.equal(game.demo.dynamics.gravityVelocity.length(), 0);
+
+      const start = offset.clone();
+      for (let step = 0; step < 120; step += 1) game.frame();
+      const now = record.presentation.destination(target.id, record.elapsed);
+      const finalOffset = astronomical.relativeTo(now.position);
+      assert.ok(
+        finalOffset.distanceTo(start) < 10,
+        'ship should remain nearly at rest relative to the star',
+      );
+    }
+    const target = targets[0];
+    const star = record.presentation.destination(target.id, record.elapsed);
+    const originalSafetyBodies = record.presentation.safetyBodies;
+    const before = game.transform.position.clone();
+    record.presentation.safetyBodies = () => [
+      {
+        id: 'blocked',
+        position: star.position,
+        radiusMetres: 1e18,
+      },
+    ];
+    try {
+      assert.throws(() => debugTeleport(game.demo, target), /No safe arrival/);
+      assert.deepEqual(game.transform.position, before);
+    } finally {
+      record.presentation.safetyBodies = originalSafetyBodies;
     }
   } finally {
     game.dispose();

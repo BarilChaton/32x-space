@@ -52,6 +52,14 @@ export function debugDestinations(demo) {
     });
   }
 
+  for (const star of record.solarSystem.stars) {
+    bodies.push({
+      kind: 'star',
+      id: star.id,
+      label: star.name ?? star.id,
+    });
+  }
+
   return bodies;
 }
 
@@ -118,15 +126,21 @@ export function debugTeleport(demo, target) {
     throw new Error('Station is not in this system.');
   }
 
-  if (target.kind !== 'body' && !station) {
+  if (target.kind !== 'body' && target.kind !== 'star' && !station) {
     throw new Error('Unknown destination.');
   }
 
   const bodyId = station ? station.bodyId : target.id;
 
-  const generatedBody = record.solarSystem.planets
-    .concat(record.solarSystem.moons, station ? record.solarSystem.stars : [])
-    .find((body) => body.id === bodyId);
+  const generatedBodies = station
+    ? record.solarSystem.planets.concat(
+      record.solarSystem.moons,
+      record.solarSystem.stars,
+    )
+    : target.kind === 'star'
+      ? record.solarSystem.stars
+      : record.solarSystem.planets.concat(record.solarSystem.moons);
+  const generatedBody = generatedBodies.find((body) => body.id === bodyId);
 
   if (!generatedBody) {
     throw new Error('Body is not in this system.');
@@ -240,15 +254,63 @@ export function debugTeleport(demo, target) {
       )
       : 0;
 
-    const distance = Math.max(
-      body.radiusMetres * 1.5,
-      body.radiusMetres + relief + 200_000,
-    );
+    const distance = target.kind === 'star'
+      ? Math.max(
+        body.radiusMetres * 2.5,
+        body.radiusMetres + collision.halfExtents.length() + 1_000,
+      )
+      : Math.max(
+        body.radiusMetres * 1.5,
+        body.radiusMetres + relief + 200_000,
+      );
 
     const safety = record.presentation.safetyBodies(
       time,
       time,
     );
+    const terrainRelief = new Map();
+    if (target.kind === 'star') {
+      for (const nearbyStation of travel.universe.stations ?? []) {
+        if (nearbyStation.systemId !== travel.navigation.currentSystemId) {
+          continue;
+        }
+        const visual = demo.starterStation?.id === nearbyStation.id
+          ? demo.starterStation
+          : demo.stationVisuals.visuals.find(
+            (item) => item.group.userData.stationId === nearbyStation.id,
+          );
+        if (!visual) throw new Error('Station visual unavailable.');
+        const destination = getStationDestination(record, nearbyStation, time);
+        if (!destination) throw new Error('Station position unavailable.');
+        const radiusMetres = visual.solidParts.reduce(
+          (radius, part) =>
+            Math.max(
+              radius,
+              part.position.length() + part.halfExtents.length(),
+            ),
+          0,
+        );
+        safety.push({
+          id: nearbyStation.id,
+          position: destination.position,
+          radiusMetres,
+        });
+      }
+      for (const other of record.solarSystem.planets.concat(
+        record.solarSystem.moons,
+      )) {
+        if (!supportsSolidTerrain(other)) continue;
+        terrainRelief.set(
+          other.id,
+          terrainReliefBound(
+            createPlanetTerrainDescriptor(other, {
+              isMoon: Boolean(other.parentPlanetId),
+              version: travel.universe?.generatorVersions?.planetaryTerrain,
+            }),
+          ),
+        );
+      }
+    }
 
     const directions = [
       new THREE.Vector3(1, 0, 0),
@@ -270,7 +332,12 @@ export function debugTeleport(demo, target) {
         (other) =>
           other.id === bodyId ||
           candidate.distanceTo(other.position) >
-          other.radiusMetres + 100_000,
+          other.radiusMetres +
+          100_000 +
+          (target.kind === 'star'
+            ? collision.halfExtents.length() +
+              (terrainRelief.get(other.id) ?? 0)
+            : 0),
       );
 
       if (clear) {
@@ -304,12 +371,16 @@ export function debugTeleport(demo, target) {
 
   travel.flight.throttle = 0;
   flight.speed = 0;
+  flight.strafeVelocity.set(0, 0);
   flight.steering.set(0, 0, 0);
+  flight.landingRequested = false;
 
   Object.assign(flight.controls, {
     pitch: 0,
     yaw: 0,
     roll: 0,
+    strafeX: 0,
+    strafeY: 0,
     thrust: 0,
     brake: 0,
     boost: false,

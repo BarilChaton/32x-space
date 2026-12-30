@@ -70,6 +70,10 @@ content rather than engine samples.
   distances. Astronomical views use logarithmic depth and system-sized camera
   ranges; only clearly labeled technical inspection views may exaggerate body
   radii.
+- In-system stars use their generated seed and color for a procedural animated
+  surface and camera-facing halo. The system presentation fades between the
+  physical surface and a distant point based on projected size; these visual
+  resources are reconstructed on entry and disposed with the environment.
 - `controllers/`, `interactions/`, and `coordinates/` provide reusable player,
   vehicle, interaction, and spatial systems.
 - `assets/` manages asset loading and explicit resource ownership;

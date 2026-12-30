@@ -9,6 +9,7 @@ import {
   createGasGiantTextureData,
 } from '../game/planets/gasGiantAppearance.js';
 import { PixelPlanetMaterial } from '../engine/rendering/pixelPlanetMaterial.js';
+import { createStellarVisuals } from '../engine/rendering/stellarVisuals.js';
 import { celestialRadiusMetres, METRES_PER_AU } from './celestialScale.js';
 
 const MESH_MINIMUM_DIAMETER_PIXELS = 1.5;
@@ -28,6 +29,7 @@ export class InterstellarSystemEnvironment {
     this.meshes = new Map();
     this.bodies = new Map();
     this.points = new Map();
+    this.stellarVisuals = new Map();
     this.bodyRadiiMetres = new Map();
     this.disposed = false;
     this.build();
@@ -39,13 +41,14 @@ export class InterstellarSystemEnvironment {
   build() {
     for (const star of this.solarSystem.stars) {
       const radius = celestialRadiusMetres(star);
-      this.addBody(
-        star,
-        new THREE.IcosahedronGeometry(radius, 1),
-        new THREE.MeshBasicMaterial({
-          color: new THREE.Color(star.color ?? '#fff0bd'),
-        }),
-      );
+      const visual = createStellarVisuals({
+        seed: star.seed ?? star.id,
+        color: star.color ?? '#fff0bd',
+        radius,
+      });
+      this.addBody(star, null, null, visual.mesh);
+      this.group.add(visual.billboard);
+      this.stellarVisuals.set(star.id, visual);
     }
     for (const planet of this.solarSystem.planets) {
       const radius = celestialRadiusMetres(planet);
@@ -135,11 +138,14 @@ export class InterstellarSystemEnvironment {
       const point = new THREE.Points(
         new THREE.BufferGeometry(),
         new THREE.PointsMaterial({
-          color: material?.averageColor ?? material?.color ?? 0xffffff,
+          color:
+            mesh.material?.averageColor ?? mesh.material?.color ?? 0xffffff,
           size: 2,
           sizeAttenuation: false,
           depthWrite: true,
-          transparent: body.classification === 'gasGiant',
+          transparent:
+            body.classification === 'gasGiant' ||
+            this.solarSystem.stars.includes(body),
         }),
       );
       point.geometry.setAttribute(
@@ -183,6 +189,11 @@ export class InterstellarSystemEnvironment {
         mesh.position.fromArray(scaleAu(position));
         const point = this.points.get(id);
         if (point) point.position.copy(mesh.position);
+        const stellar = this.stellarVisuals.get(id);
+        if (stellar) {
+          stellar.billboard.position.copy(mesh.position);
+          stellar.time.value = (simulationTimeSeconds * 0.015) % (Math.PI * 2);
+        }
         if (body.classification === 'gasGiant') {
           const starPosition = positions.get(this.solarSystem.stars[0]?.id);
           if (starPosition) {
@@ -212,6 +223,28 @@ export class InterstellarSystemEnvironment {
       const depth = offset.dot(cameraDirection);
       const radius = this.bodyRadiiMetres.get(id);
       const diameterPixels = depth > 0 ? (2 * radius * focalPixels) / depth : 0;
+      const stellar = this.stellarVisuals.get(id);
+      if (stellar) {
+        const meshOpacity = THREE.MathUtils.smoothstep(diameterPixels, 1, 4);
+        mesh.material.opacity = meshOpacity;
+        mesh.material.depthWrite = meshOpacity === 1;
+        point.material.opacity = 1 - meshOpacity;
+        point.material.depthWrite = meshOpacity === 0;
+        mesh.visible = depth > 0 && meshOpacity > 0;
+        point.visible = depth > 0 && meshOpacity < 1;
+        stellar.billboard.visible = depth > 0;
+        if (depth > 0) {
+          const halfSize = Math.max(radius * 1.5, (depth / focalPixels) * 20);
+          stellar.billboard.scale.setScalar(halfSize);
+          stellar.billboard.quaternion.copy(
+            camera.getWorldQuaternion(new THREE.Quaternion()),
+          );
+          stellar.haloRadius.value = radius / halfSize;
+          stellar.distant.value =
+            1 - THREE.MathUtils.smoothstep(diameterPixels, 8, 40);
+        }
+        continue;
+      }
       if (this.bodies.get(id).classification === 'gasGiant') {
         const meshOpacity = THREE.MathUtils.smoothstep(
           diameterPixels,
@@ -400,6 +433,7 @@ export class InterstellarSystemEnvironment {
     this.meshes.clear();
     this.bodies.clear();
     this.points.clear();
+    this.stellarVisuals.clear();
     this.bodyRadiiMetres.clear();
   }
 }

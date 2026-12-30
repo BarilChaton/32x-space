@@ -561,6 +561,36 @@ test('debug teleports initialize planetary motion before frame capture', () => {
   }
 });
 
+test('star teleports keep compact stars visible and avoid station geometry', () => {
+  const f = fixture();
+  try {
+    const star = f.record.solarSystem.stars[0];
+    star.radiusSolar = 0.00002;
+    const target = { kind: 'star', id: star.id, label: star.name };
+    const centre = f.record.presentation.destination(star.id, f.record.elapsed);
+    debugTeleport(f.demo, target);
+    assert.ok(
+      Math.abs(
+        f.transform.position.distanceTo(centre.position.toVector3()) /
+          centre.radiusMetres - 2.5,
+      ) < 1e-8,
+    );
+
+    const visual = f.demo.stationVisuals.visuals.find(
+      (item) => item.id === 'star-hosted-station',
+    );
+    visual.solidParts.push({
+      position: new THREE.Vector3(),
+      halfExtents: new THREE.Vector3(1e15, 1e15, 1e15),
+    });
+    const before = f.transform.position.clone();
+    assert.throws(() => debugTeleport(f.demo, target), /No safe arrival/);
+    assert.deepEqual(f.transform.position, before);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('debug teleports match starter and generated station positions and motion', () => {
   const f = fixture();
   try {
