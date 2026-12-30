@@ -6,6 +6,11 @@ import {
 } from '../engine/coordinates/astronomicalCoordinates.js';
 import { TransformComponent } from '../engine/ecs/components.js';
 import { SeededRandom } from '../engine/procedural/index.js';
+import { PixelPlanetMaterial } from '../engine/rendering/pixelPlanetMaterial.js';
+import {
+  createGasGiantAppearance,
+  createGasGiantTextureData,
+} from '../game/planets/gasGiantAppearance.js';
 import { LocalCelestialTargetingSystem } from '../game/navigation/localCelestialTargetingSystem.js';
 import { UniverseGenerator } from '../game/universe/universeGenerator.js';
 import { calculateSolarSystemPositions } from '../game/universe/solarSystemPositions.js';
@@ -224,6 +229,18 @@ export class SolarSystemDemo {
     for (const planet of this.solarSystem.planets) {
       const radius =
         presentationRadius(planet.radiusKm) * TECHNICAL_METRES_PER_DISPLAY_UNIT;
+      if (planet.classification === 'gasGiant') {
+        this.addMesh(
+          new THREE.Mesh(
+            new THREE.SphereGeometry(radius, 64, 32),
+            new PixelPlanetMaterial(
+              createGasGiantTextureData(createGasGiantAppearance(planet)),
+            ),
+          ),
+          planet.id,
+        );
+        continue;
+      }
       const geometry = new THREE.IcosahedronGeometry(radius, 2);
       applySurfaceColors(
         geometry,
@@ -417,6 +434,15 @@ export class SolarSystemDemo {
         mesh.position.copy(
           this.presentationPosition(body, this.state.simulationTimeSeconds),
         );
+        if (body.classification === 'gasGiant') {
+          const starPosition = positions.get(this.solarSystem.stars[0]?.id);
+          if (starPosition) {
+            mesh.material.sunDirection
+              .fromArray(starPosition)
+              .sub(new THREE.Vector3(...positions.get(body.id)))
+              .normalize();
+          }
+        }
       }
     }
     this.updateBodyDetails();

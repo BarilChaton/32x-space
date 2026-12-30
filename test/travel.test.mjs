@@ -48,6 +48,7 @@ import { calculateSolarSystemPositions } from '../src/game/universe/solarSystemP
 function createCruiseFixture({
   world = new World(),
   destination = new SegmentedPosition([0, 0, -100]),
+  destinationBody = {},
   safetyBodies = [],
   config = {},
   getDepartureSurface = () => null,
@@ -70,6 +71,7 @@ function createCruiseFixture({
     frameId: 'stellar',
     position: destination,
     radiusMetres: 5,
+    ...destinationBody,
   };
   const sync = world.addSystem(
     new AstronomicalFlightSyncSystem({
@@ -323,6 +325,96 @@ test('cruise charges, tracks a moving destination, and decelerates on cancellati
     false,
   );
   world.dispose();
+});
+
+test('stars and gas giants remain selectable but cannot engage cruise directly or through the shared action', () => {
+  const environment = createArrivalEnvironment({
+    stars: [{ id: 'star', name: 'Star', radiusSolar: 1 }],
+    planets: [
+      {
+        id: 'gas-giant',
+        name: 'Gas Giant',
+        seed: 'travel-gas-giant',
+        classification: 'gasGiant',
+        radiusKm: 60_000,
+        orbit: arrivalOrbit(1),
+      },
+    ],
+    moons: [],
+  });
+  try {
+    for (const [id, reason] of [
+      ['star', /STARS/],
+      ['gas-giant', /GAS GIANTS/],
+    ]) {
+      for (const useAction of [false, true]) {
+        const { world, entity, cruise } = createCruiseFixture();
+        try {
+          cruise.getDestination = (bodyId) =>
+            environment.destination(bodyId, 0);
+          const drive = world.getComponent(entity, PropulsionStateComponent);
+          const flight = world.getComponent(entity, SpaceshipFlightComponent);
+          flight.strafeVelocity.set(12, -6);
+          assert.equal(cruise.setDestination(entity, id), true);
+          if (useAction) {
+            cruise.fixedUpdate(0, {
+              getAction: (action) => ({
+                pressed: action === 'cruiseDrive',
+              }),
+            });
+          } else {
+            assert.equal(cruise.engage(entity, { destinationId: id }), false);
+          }
+          assert.match(drive.warning, /CRUISE UNAVAILABLE/);
+          assert.match(drive.warning, reason);
+          assert.equal(drive.state, PROPULSION_STATES.CONVENTIONAL);
+          assert.equal(drive.destinationId, id);
+          assert.equal(drive.destinationName, environment.bodies.get(id).name);
+          assert.equal(drive.progress, 0);
+          assert.equal(flight.externalMovement, false);
+          assert.deepEqual(flight.strafeVelocity.toArray(), [12, -6]);
+          assert.equal(cruise.targets.has(entity), false);
+        } finally {
+          world.dispose();
+        }
+      }
+    }
+  } finally {
+    environment.dispose();
+  }
+});
+
+test('eligible planets, moons and stations still engage cruise through the shared action', () => {
+  for (const destinationBody of [
+    { kind: 'planet', classification: 'rocky' },
+    { kind: 'planet', classification: 'dwarfPlanet' },
+    { kind: 'planet', classification: 'iceGiant' },
+    { kind: 'moon' },
+    { kind: 'station' },
+  ]) {
+    const { world, entity, body, cruise } = createCruiseFixture({
+      destination: new SegmentedPosition([0, 0, -1_000_000]),
+      destinationBody,
+    });
+    try {
+      assert.equal(cruise.setDestination(entity, body.id), true);
+      cruise.fixedUpdate(0, {
+        getAction: (action) => ({
+          pressed: action === 'cruiseDrive',
+        }),
+      });
+      const drive = world.getComponent(entity, PropulsionStateComponent);
+      assert.equal(drive.state, PROPULSION_STATES.CRUISE_CHARGING);
+      assert.equal(drive.warning, null);
+      assert.equal(drive.destinationId, body.id);
+      assert.equal(
+        world.getComponent(entity, SpaceshipFlightComponent).externalMovement,
+        true,
+      );
+    } finally {
+      world.dispose();
+    }
+  }
 });
 
 test('engaging cruise or jump clears existing lateral movement', () => {

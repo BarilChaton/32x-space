@@ -113,6 +113,16 @@ export class CruiseDriveSystem {
       drive.warning = 'CRUISE DESTINATION UNAVAILABLE';
       return false;
     }
+    if (target?.kind === 'star') {
+      drive.warning =
+        'CRUISE UNAVAILABLE: STARS ARE NOT VALID CRUISE DESTINATIONS';
+      return false;
+    }
+    if (target?.classification === 'gasGiant') {
+      drive.warning =
+        'CRUISE UNAVAILABLE: GAS GIANTS ARE NOT VALID CRUISE DESTINATIONS';
+      return false;
+    }
     if (direction && !direction.isVector3) {
       throw new TypeError('Cruise direction must be a Vector3.');
     }

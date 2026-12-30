@@ -4,9 +4,16 @@ import {
   SegmentedPosition,
 } from '../engine/coordinates/astronomicalCoordinates.js';
 import { calculateSolarSystemPositions } from '../game/universe/solarSystemPositions.js';
+import {
+  createGasGiantAppearance,
+  createGasGiantTextureData,
+} from '../game/planets/gasGiantAppearance.js';
+import { PixelPlanetMaterial } from '../engine/rendering/pixelPlanetMaterial.js';
 import { celestialRadiusMetres, METRES_PER_AU } from './celestialScale.js';
 
 const MESH_MINIMUM_DIAMETER_PIXELS = 1.5;
+const GAS_GIANT_DOT_DIAMETER_PIXELS = 1;
+const GAS_GIANT_MESH_DIAMETER_PIXELS = 3;
 
 /** Builds temporary low-poly solar-system views owned by an environment scope. */
 export class InterstellarSystemEnvironment {
@@ -42,6 +49,16 @@ export class InterstellarSystemEnvironment {
     }
     for (const planet of this.solarSystem.planets) {
       const radius = celestialRadiusMetres(planet);
+      if (planet.classification === 'gasGiant') {
+        this.addBody(
+          planet,
+          new THREE.SphereGeometry(radius, 64, 32),
+          new PixelPlanetMaterial(
+            createGasGiantTextureData(createGasGiantAppearance(planet)),
+          ),
+        );
+        continue;
+      }
       const color =
         planet.baseColorPalette?.[0] ??
         (planet.classification === 'iceGiant' ? '#85aeb7' : '#81715e');
@@ -118,10 +135,11 @@ export class InterstellarSystemEnvironment {
       const point = new THREE.Points(
         new THREE.BufferGeometry(),
         new THREE.PointsMaterial({
-          color: material?.color ?? 0xffffff,
+          color: material?.averageColor ?? material?.color ?? 0xffffff,
           size: 2,
           sizeAttenuation: false,
           depthWrite: true,
+          transparent: body.classification === 'gasGiant',
         }),
       );
       point.geometry.setAttribute(
@@ -165,6 +183,15 @@ export class InterstellarSystemEnvironment {
         mesh.position.fromArray(scaleAu(position));
         const point = this.points.get(id);
         if (point) point.position.copy(mesh.position);
+        if (body.classification === 'gasGiant') {
+          const starPosition = positions.get(this.solarSystem.stars[0]?.id);
+          if (starPosition) {
+            mesh.material.sunDirection
+              .fromArray(starPosition)
+              .sub(new THREE.Vector3(...position))
+              .normalize();
+          }
+        }
       }
     }
   }
@@ -185,6 +212,20 @@ export class InterstellarSystemEnvironment {
       const depth = offset.dot(cameraDirection);
       const radius = this.bodyRadiiMetres.get(id);
       const diameterPixels = depth > 0 ? (2 * radius * focalPixels) / depth : 0;
+      if (this.bodies.get(id).classification === 'gasGiant') {
+        const meshOpacity = THREE.MathUtils.smoothstep(
+          diameterPixels,
+          GAS_GIANT_DOT_DIAMETER_PIXELS,
+          GAS_GIANT_MESH_DIAMETER_PIXELS,
+        );
+        mesh.material.opacity = meshOpacity;
+        mesh.material.depthWrite = meshOpacity === 1;
+        point.material.opacity = 1 - meshOpacity;
+        point.material.depthWrite = meshOpacity === 0;
+        mesh.visible = meshOpacity > 0;
+        point.visible = depth > 0 && meshOpacity < 1;
+        continue;
+      }
       mesh.visible = diameterPixels >= MESH_MINIMUM_DIAMETER_PIXELS;
       point.visible = depth > 0 && !mesh.visible;
     }
@@ -234,6 +275,12 @@ export class InterstellarSystemEnvironment {
     return {
       id: body.id,
       name: body.name ?? body.id,
+      kind: this.solarSystem.stars.includes(body)
+        ? 'star'
+        : body.parentPlanetId
+          ? 'moon'
+          : 'planet',
+      classification: body.classification,
       frameId: 'stellar',
       position: SegmentedPosition.from(
         positionAu,

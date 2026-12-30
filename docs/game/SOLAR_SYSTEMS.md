@@ -117,8 +117,33 @@ systems, shows optional orbital paths, advances a controllable simulation clock,
 and renders low-poly stars, planets, moons, rings and belt bands through the
 engine's retro renderer. Stellar color, radius and luminosity influence their
 temporary display. Planet patterns use seeded temporary vertex colors;
-rocky, gas-giant and ice-giant palettes and banding are visually distinct.
+gas giants instead share the gameplay renderer's pixel-art atmospheric maps.
 Switching systems discards and disposes the prior scene resources.
+
+### Gas giant appearance
+
+`src/game/planets/gasGiantAppearance.js` derives a versioned, data-only appearance
+from each gas giant's atmosphere seed on an independent `gas-giant-appearance`
+stream. Six limited palettes, variable-width layered bands and zero to three
+large spiral storms vary by seed. The generator does not alter body generation,
+orbits, radii, save schemas, navigation selection or cruise eligibility.
+Reloading or revisiting regenerates the same appearance without storing textures.
+
+Surface sampling uses planet-relative directions and tangent-plane storms, not
+discontinuous longitude noise. Flow fades into solid polar caps so bands close cleanly.
+A transient 512 x 256 RGBA map uses nearest-neighbor magnification for stepped
+details and trilinear mipmaps for stable distant bands. One map occupies 512 KiB
+before mipmaps; baking occurs only when preparing the local system, never per
+frame or for all universe systems. Material disposal also releases the map.
+
+Gas giants retain the same textured sphere at all resolvable distances; they
+never enter the solid-terrain streamer or fall back to a rocky mesh. Using the
+existing internal-resolution projected-size calculation, the mesh and a
+palette-average dot crossfade between one and three pixels in diameter. At
+three pixels and above only the textured mesh remains; at one pixel and below
+only the dot remains. Mipmaps handle detail LOD without swapping appearances.
+The map is shared by normal gameplay and the exaggerated technical lab; stepped
+sunlight follows the primary star's direction in system axes.
 
 ## Local targeting
 

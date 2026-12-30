@@ -8,7 +8,7 @@ exaggerating physical body meshes.
 The **INTERSTELLAR TRAVEL DEMO** combines the generated 250-system sector,
 local solar-system generation, arcade flight, authoritative astronomical
 coordinates, and existing environment transitions. The player can fly
-conventionally, aim at a local star/planet/moon and engage cruise, or confirm a
+conventionally, aim at an eligible local planet/moon or station and engage cruise, or confirm a
 distant generated star and jump directly from the cockpit. The optional sector
 map is not required for either travel system.
 
@@ -88,6 +88,12 @@ continuously; it never places the ship directly at its destination. The target
 provider is queried every fixed step, so current orbit positions are followed
 throughout travel. Destination-free travel can be engaged toward a supplied
 `THREE.Vector3` direction through the system API.
+Stars and gas giants (`classification: 'gasGiant'`) remain selectable navigation
+destinations, but attempting cruise toward them displays a body-specific
+unavailability warning without charging the drive or clearing the selection.
+This restriction applies in shared cruise engagement logic for both keyboard
+and controller input; eligible planets, moons and stations retain the existing
+departure and safety checks.
 Destination coordinates are converted into the ship's astronomical reference
 frame before distance, arrival-safety, and ETA calculations. In GAME, aiming
 the ship at a planet or moon during cruise acquires a soft steering lock. The

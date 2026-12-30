@@ -103,6 +103,17 @@ visualization registers with the active floating origin so its scene group
 shifts with the local ship, while generated descriptors and interstellar
 directions remain unchanged.
 
+`PixelPlanetMaterial({ data, width, height, averageColor })` accepts a baked RGBA
+`Uint8Array` and a three-channel sRGB average in [0, 1]. It owns the resulting
+texture, repeats longitude, clamps latitude, magnifies with nearest-neighbor
+sampling and minifies with trilinear mipmaps. Direction-based texture coordinates
+and explicit longitude derivatives prevent wrap seams and polar mip artifacts.
+The map must close with constant-color polar caps. Set its `sunDirection` vector in
+body-local coordinates before rendering. The material uses the existing Three.js
+logarithmic-depth/color pipeline, adds stepped lighting, and supports opacity for
+mesh-to-point fades. Calling `dispose()` releases both material and texture.
+Procedural appearance generation remains in game code.
+
 The Solar System Generation Lab is a separate, clearly labeled technical
 inspection view. It retains a fixed exaggerated body display scale for
 readability, but orbital centers, targeting distances and orbital paths remain
