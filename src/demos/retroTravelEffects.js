@@ -118,14 +118,20 @@ export class RetroTravelEffects {
           #include <logdepthbuf_pars_fragment>
           void main() {
             vec3 direction = normalize(vDirection);
-            float radius = max(length(direction.xy), 0.015);
-            float angle = atan(direction.y, direction.x);
-            float spokes = pow(max(0.0, cos(angle * 16.0 + uTime * 0.15)), 8.0);
-            float bands = pow(max(0.0, cos(log2(radius) * 7.0 + uTime * 3.0)), 6.0);
-            float core = pow(abs(direction.z), 28.0);
-            float glow = pow(abs(direction.z), 4.0);
-            vec3 color = uColor * (0.055 + 0.22 * glow + 0.42 * spokes + 0.14 * bands);
-            color = mix(color, vec3(0.86, 0.90, 1.0), core * 0.75);
+            vec2 projected = direction.xy / max(abs(direction.z), 0.035);
+            projected = floor(projected * 48.0 + 0.5) / 48.0;
+            vec2 axes = abs(projected);
+            float radius = max(max(axes.x, axes.y), (axes.x + axes.y) * 0.7071);
+            float sector = (atan(projected.y, projected.x + 0.0001) + 3.14159265) *
+              (8.0 / 6.2831853);
+            float band = step(0.82, fract(0.5 / max(radius, 0.1) + uTime * 0.9)) *
+              (1.0 - step(2.5, radius));
+            float rail = step(0.9, fract(sector));
+            float shade = mod(floor(sector), 2.0) < 1.0 ? 0.035 : 0.06;
+            if (band > 0.5) shade = 0.15;
+            if (rail > 0.5) shade = band > 0.5 ? 0.28 : 0.19;
+            if (radius < 0.1) shade = 0.045;
+            vec3 color = uColor * shade;
             gl_FragColor = vec4(color, min(0.96, uIntensity * 1.1));
             #include <logdepthbuf_fragment>
             #include <colorspace_fragment>

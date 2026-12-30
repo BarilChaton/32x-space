@@ -46,7 +46,7 @@ map is not required for either travel system.
   The separately labeled Solar System Generation Lab is the only view that
   exaggerates body radii.
 - `RetroTravelEffects` combines deterministic pixel streaks with an original
-  violet, ship-aligned tunnel surrounding the camera during jump transit.
+  faceted violet, ship-aligned tunnel surrounding the camera during jump transit.
   Nearby ship geometry remains in front of the tunnel. It supports `intensity` from 0 to 1 and
   `reducedFlashing: true`; pass `travelEffectIntensity` and `reducedFlashing`
   when constructing `SectorNavigationDemo` to adjust it.
