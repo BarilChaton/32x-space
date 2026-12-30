@@ -5,8 +5,11 @@ import { UniverseGenerator } from '../src/game/universe/universeGenerator.js';
 import {
   generateSettledStations,
   initializeSettledStations,
+  savedStartingSystemVersion,
   selectStartingStation,
 } from '../src/game/stations/stationGenerator.js';
+import { isFloraEligibleBody } from '../src/game/planets/planetaryFlora.js';
+import { supportsSolidTerrain } from '../src/game/planets/planetaryTerrain.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryExplorationEnvironment.js';
 import { SaveManager } from '../src/engine/persistence/saveManager.js';
@@ -178,7 +181,10 @@ test('old saves regenerate stations while retaining navigation, player cargo and
   const restored = generator.generate(save.manifest.masterSeed, undefined, {
     stationGeneratorVersion: save.manifest.generatorVersions.stations,
   });
-  const restoredStarter = initializeSettledStations(restored, generator);
+  const restoredStarter = initializeSettledStations(restored, generator, {
+    startingSystemVersion: savedStartingSystemVersion(save.gameState),
+  });
+  assert.equal(savedStartingSystemVersion(save.gameState), '1');
   assert.deepEqual(restored.stations, universe.stations);
   assert.deepEqual(restoredStarter, starter);
   const restoredNavigation = new NavigationState(restored);
@@ -255,6 +261,73 @@ test('station generation can omit the starter deterministically', () => {
     first.universe.stations.some(
       (station) => station.systemId === first.startingLocation.systemId,
     ),
+  );
+});
+
+test("version '2' saves keep starting in a flora-eligible system", () => {
+  let relocated = 0;
+  for (const seed of ['flora-start-a', 'flora-start-b', 'flora-demo-46']) {
+    const create = (startingSystemVersion) => {
+      const generator = new UniverseGenerator();
+      const universe = generator.generate(seed);
+      const start = initializeSettledStations(universe, generator, {
+        includeStarter: false,
+        startingSystemVersion,
+      });
+      const solar = generator.generateSolarSystem(universe, start.systemId);
+      return { universe, start, solar };
+    };
+    const legacy = create('1');
+    const current = create('2');
+    const repeat = create('2');
+
+    assert.ok(current.solar.planets.some(isFloraEligibleBody), seed);
+    assert.deepEqual(current.start, repeat.start);
+    assert.deepEqual(current.universe.stations, repeat.universe.stations);
+    assert.deepEqual(current.universe.systems, legacy.universe.systems);
+    assert.ok(
+      [...current.solar.planets, ...current.solar.moons]
+        .filter(supportsSolidTerrain)
+        .some((body) => body.id === current.start.bodyId),
+    );
+    assert.ok(
+      current.universe.settledSystemIds.includes(current.start.systemId),
+    );
+    assert.ok(selectStartingStation(current.universe.stations, current.start));
+
+    if (legacy.solar.planets.some(isFloraEligibleBody)) {
+      assert.deepEqual(current.start, legacy.start);
+    } else {
+      relocated += 1;
+      assert.notEqual(current.start.systemId, legacy.start.systemId);
+    }
+  }
+  assert.ok(relocated > 0);
+});
+
+test('starting selection rejects universes without flora and unknown versions', () => {
+  const universe = { systems: [{ id: 'barren' }] };
+  const generator = {
+    generateSolarSystem: () => ({
+      planets: [
+        { id: 'rock', seed: 'rock', radiusKm: 1000, classification: 'rocky' },
+      ],
+      moons: [],
+    }),
+  };
+  assert.throws(
+    () =>
+      initializeSettledStations(universe, generator, {
+        startingSystemVersion: '2',
+      }),
+    /no flora-eligible/,
+  );
+  assert.throws(
+    () =>
+      initializeSettledStations(universe, generator, {
+        startingSystemVersion: 'future',
+      }),
+    RangeError,
   );
 });
 

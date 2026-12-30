@@ -276,6 +276,13 @@ planets, moons and stations in the current system. Each star is listed
 separately. Arrivals use a clear offset and the destination's motion; normal
 gravity and flight continue afterward. This does not enable cruising to stars.
 
+The same menu shows the verified starting-system flora patch. **VISIT PATCH**
+places a piloted, undocked ship 35 m above the guarantee's stored landing site,
+level and nose toward the patch about 30 m away. Press **L** to land, then
+**E** to leave the seat; if collision cover is still streaming, wait and retry.
+The button works only while in the starting system. Saves that predate the
+verified patch have none, and the menu says so.
+
 Use **DEMOS** to open the scrollable demo selector, and select a demo to close
 the menu. Tab and Enter/Space operate the menu and panel controls. Click the
 canvas to return keyboard and mouse control to the game; Escape releases the
@@ -311,4 +318,6 @@ sample a limited number of points and collision motion uses discrete box steps.
 Planetary gravity is a lightweight ship-level approximation, and
 terrain protection combines streamed trimesh colliders with a radial sampled
 surface clearance; it is not a full rigid-body vehicle simulation. Collision
-covers follow the visible terrain LOD and may lag refinement by a frame.
+covers follow the visible terrain LOD and may lag refinement by a frame. A
+stationary observer's cover is rebuilt when the terrain beneath it becomes two
+or more levels finer; smaller changes wait until the observer moves.

@@ -33,23 +33,38 @@ import { JumpDriveSystem } from '../src/game/travel/jumpDriveSystem.js';
 import { PropulsionStateComponent } from '../src/game/travel/propulsionState.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { UniverseGenerator } from '../src/game/universe/universeGenerator.js';
-import { initializeSettledStations } from '../src/game/stations/stationGenerator.js';
+import {
+  initializeSettledStations,
+  STARTING_SYSTEM_VERSION,
+} from '../src/game/stations/stationGenerator.js';
 import { StationVisuals } from '../src/game/stations/stationVisuals.js';
 import {
   debugDestinations,
   debugTeleport,
+  startingFloraDestination,
 } from '../src/game/debug/debugControls.js';
+import {
+  createPlanetaryHeightSampler,
+  createPlanetTerrainDescriptor,
+} from '../src/game/planets/planetaryTerrain.js';
+import { planetaryRotation } from '../src/game/planets/planetaryReferenceFrame.js';
 
 const STEP = 1 / 60;
 
 /** Registers the real systems in the same order as the running game. */
-async function createGame() {
+async function createGame({
+  seed = 'station-after-jump',
+  starSystemCount = 100,
+  startingSystemVersion,
+} = {}) {
   const generator = new UniverseGenerator({
-    starSystemCount: 100,
+    starSystemCount,
     stationGeneration: { minimumCount: 3, maximumCount: 3 },
   });
-  const universe = generator.generate('station-after-jump');
-  const starter = initializeSettledStations(universe, generator);
+  const universe = generator.generate(seed);
+  const starter = initializeSettledStations(universe, generator, {
+    startingSystemVersion,
+  });
   const scene = new THREE.Scene();
   const world = new World();
   const renderSystem = world.addSystem(new RenderSystem(scene));
@@ -372,6 +387,77 @@ test('generated station teleports hold position after an interstellar jump', asy
         `planet step ${step}: ${altitude() - startDistance}`,
       );
     }
+  } finally {
+    game.dispose();
+  }
+});
+
+test('the debug flora teleport targets the verified starting patch', async () => {
+  const game = await createGame({
+    seed: 'flora-demo-46',
+    starSystemCount: 2500,
+    startingSystemVersion: STARTING_SYSTEM_VERSION,
+  });
+  try {
+    const { demo, travel, starter } = game;
+    const patch = starter.floraPatch;
+    assert.ok(patch, 'new universes verify a starting patch');
+
+    // Saves made under earlier starting rules have no patch.
+    demo.startingFloraPatch = null;
+    assert.equal(startingFloraDestination(demo), null);
+
+    demo.startingFloraPatch = { ...patch, systemId: starter.systemId };
+    const target = startingFloraDestination(demo);
+    assert.equal(target.id, patch.bodyId);
+    assert.equal(target.direction, patch.direction);
+    assert.equal(target.landingDirection, patch.landingDirection);
+    assert.equal(target.inCurrentSystem, true);
+
+    const body = travel.currentPresentation.solarSystem.planets
+      .concat(travel.currentPresentation.solarSystem.moons)
+      .find((item) => item.id === patch.bodyId);
+    const descriptor = createPlanetTerrainDescriptor(body, {
+      isMoon: Boolean(body.parentPlanetId),
+      version: game.universe.generatorVersions.planetaryTerrain,
+    });
+    demo.terrain.heightSampler = createPlanetaryHeightSampler(descriptor);
+    const ground =
+      descriptor.radiusMetres +
+      demo.terrain.heightSampler(patch.landingDirection);
+
+    game.frame();
+    assert.match(debugTeleport(demo, target), /Press L to land/);
+
+    const shipOverSurface = () => {
+      const local = travel.world
+        .getComponent(game.ship, AstronomicalPositionComponent)
+        .position.relativeTo(
+          travel.currentPresentation.presentation.destination(
+            body.id,
+            travel.currentPresentation.elapsed,
+          ).position,
+        )
+        .applyQuaternion(
+          planetaryRotation(
+            body,
+            travel.currentPresentation.elapsed,
+          ).rotation.invert(),
+        );
+      const altitude = local.length() - ground;
+      local.normalize();
+      return {
+        altitude,
+        offsetMetres:
+          local.distanceTo(
+            new THREE.Vector3().fromArray(patch.landingDirection),
+          ) * descriptor.radiusMetres,
+      };
+    };
+    for (let step = 0; step < 120; step += 1) game.frame();
+    const { altitude, offsetMetres } = shipOverSurface();
+    assert.ok(offsetMetres < 5, `drifted ${offsetMetres} m from the site`);
+    assert.ok(altitude > 20 && altitude <= 36, `altitude ${altitude}`);
   } finally {
     game.dispose();
   }

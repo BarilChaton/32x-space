@@ -158,6 +158,24 @@ test('collider coverage retains support across nearby visual LOD changes', async
   close(f);
 });
 
+test('a stationary observer replaces a cover built before terrain refined', async () => {
+  const roots = createSphericalQuadtree(descriptor.planetId);
+  const fine = roots
+    .flatMap(subdivideSphericalNode)
+    .flatMap(subdivideSphericalNode);
+  const f = await fixture([...roots, ...fine]);
+  const getChunk = (id) => f.sources.get(id);
+  f.manager.update(roots, f.observer, getChunk);
+  assert.equal(f.manager.update(fine, f.observer, getChunk), true);
+  assert.ok(
+    [...f.manager.active.keys()].every((id) =>
+      fine.some((node) => node.id === id),
+    ),
+  );
+  assert.equal(f.physics.colliders.size, f.manager.active.size);
+  close(f);
+});
+
 test('LOD handoff waits for every replacement and releases old colliders', async () => {
   const roots = createSphericalQuadtree(descriptor.planetId);
   const f = await fixture(roots);

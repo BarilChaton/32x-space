@@ -98,6 +98,36 @@ fields or changing terrain versions. These are illustrative static climate
 estimates, not a physical atmosphere, weather, seasons, oceans or vegetation
 simulation. Atmospheric inspection presets do not change the generated climate.
 
+## Surface flora
+
+The first visual-only flora iteration grows low-poly ground clusters, shrubs and
+tree-like plants on solid bodies with an atmosphere and surface-water
+potential. Generated climate, moisture, temperature, biome and terrain slope
+restrict placement; icy, airless, dry and otherwise unsuitable areas remain
+barren. Trees require a temperate biome. A seeded three-dimensional patch field
+and fixed, jittered cube-face cells give plants stable positions, sizes and
+colors independent of terrain chunk boundaries and traversal order.
+
+In debug mode, the debug menu's flora search lists eligible planets and moons
+in all star systems from generated body data, without building terrain.
+Teleport is available only for the current system. Eligibility is planet-wide,
+so the arrival area may have no plants.
+
+Flora appears only on detailed terrain (at most five metres between vertices)
+and can pop in or out as LOD changes. Per-chunk instanced meshes follow the
+published terrain triangles, including stitched boundaries, and are released
+with their chunks. Plants have no colliders, interactions, resources or save
+records; loading regenerates them from the body seed and existing terrain and
+climate data. Shapes are illustrative rather than species, and do not yet
+adapt to weather or player changes.
+
+For a repeatable manual check, open **Planetary Terrain** with seed
+`flora-demo-46` and select **Caelethen V Aster**. At the initial camera
+direction, approach or spawn on the surface to see temperate flora; move
+across LOD boundaries, depart and return, and compare the regenerated plants.
+Also check an airless body and verify that walking through plants does not
+affect movement or mining.
+
 To inspect multiple biomes, open **Planetary Terrain**, enter seed
 `biome-demo-245`, and select **Tavenen Aster** in the initial system. Orbit with
 the arrow keys or mouse and zoom toward the surface; the terrain panel reports
@@ -242,7 +272,9 @@ budget must accommodate two full leaf covers and the roots, or construction
 fails explicitly. The chunk limit bounds each selected cover, not the combined
 old and replacement sets during a handoff. The selector uses the sampled radius
 under the observer when estimating distance, rather than treating an elevated
-surface as if it were the reference sphere.
+surface as if it were the reference sphere. Predictive observer positioning is
+measured from the same local surface, so ground below the body radius refines
+to the same detail as ground above it.
 
 Surface refinement within 64 m receives priority over general screen-error
 refinement until the requested spacing is reached. The local distance clamps

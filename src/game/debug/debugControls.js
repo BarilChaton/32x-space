@@ -21,10 +21,12 @@ import {
 
 import {
   supportsSolidTerrain,
+  createPlanetaryHeightSampler,
   createPlanetTerrainDescriptor,
   terrainReliefBound,
 } from '../planets/planetaryTerrain.js';
 import { planetaryRotation } from '../planets/planetaryReferenceFrame.js';
+import { isFloraEligibleBody } from '../planets/planetaryFlora.js';
 import { getStationDestination } from '../stations/stationPositions.js';
 
 /**
@@ -61,6 +63,105 @@ export function debugDestinations(demo) {
   }
 
   return bodies;
+}
+
+/**
+ * Flora-eligible solid planets and moons in every star system, current system
+ * first. Uses generated body data only; no terrain is built.
+ */
+export function findFloraWorlds(demo) {
+  const { travel } = demo;
+  const currentSystemId = travel.navigation.currentSystemId;
+  const worlds = [];
+
+  for (const system of travel.universe.systems) {
+    const { planets, moons } = travel.generator.generateSolarSystem(
+      travel.universe,
+      system,
+    );
+
+    for (const body of planets.concat(moons)) {
+      if (!isFloraEligibleBody(body)) continue;
+      worlds.push({
+        kind: 'body',
+        id: body.id,
+        label: body.name ?? body.id,
+        bodyType: body.parentPlanetId ? 'moon' : 'planet',
+        systemName: system.name ?? system.id,
+        inCurrentSystem: system.id === currentSystemId,
+      });
+    }
+  }
+
+  return worlds.sort(
+    (a, b) => Number(b.inCurrentSystem) - Number(a.inCurrentSystem),
+  );
+}
+
+// Close to the ground, within landing-assist range and above flight clearance.
+const PATCH_ARRIVAL_ALTITUDE_METRES = 35;
+
+/**
+ * The flora patch verified for this universe's starting system, as a teleport
+ * target. Null when the save's starting rule did not verify one.
+ */
+export function startingFloraDestination(demo) {
+  const patch = demo.startingFloraPatch;
+  if (!patch) return null;
+  const { travel } = demo;
+  const system = travel.universe.systems.find(
+    (item) => item.id === patch.systemId,
+  );
+  const body = travel.generator
+    .generateSolarSystem(travel.universe, system)
+    .planets.find((item) => item.id === patch.bodyId);
+  return {
+    kind: 'surface',
+    id: patch.bodyId,
+    label: body.name ?? body.id,
+    systemName: system.name ?? system.id,
+    inCurrentSystem: patch.systemId === travel.navigation.currentSystemId,
+    direction: patch.direction,
+    landingDirection: patch.landingDirection,
+  };
+}
+
+/** Level ship pose above a surface target's landing site, facing its patch. */
+function surfaceArrival(demo, generatedBody, body, time, target) {
+  const descriptor = createPlanetTerrainDescriptor(generatedBody, {
+    isMoon: Boolean(generatedBody.parentPlanetId),
+    version: demo.travel.universe?.generatorVersions?.planetaryTerrain,
+  });
+  const landing = new THREE.Vector3().fromArray(target.landingDirection);
+  const offset = new THREE.Vector3()
+    .fromArray(target.direction)
+    .sub(landing);
+  const patchDistance = offset.length() * descriptor.radiusMetres;
+  offset.projectOnPlane(landing);
+  if (offset.lengthSq() === 0) {
+    offset.set(1, 0, 0).projectOnPlane(landing);
+    if (offset.lengthSq() === 0) offset.set(0, 0, 1).projectOnPlane(landing);
+  }
+  const distance =
+    descriptor.radiusMetres +
+    createPlanetaryHeightSampler(descriptor)(target.landingDirection) +
+    PATCH_ARRIVAL_ALTITUDE_METRES;
+  const { rotation: planet } = planetaryRotation(generatedBody, time);
+  const up = landing.applyQuaternion(planet);
+  const forward = offset.applyQuaternion(planet).normalize();
+  return {
+    position: body.position
+      .clone()
+      .addMeters(up.clone().multiplyScalar(distance)),
+    rotation: new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(
+        forward.clone().cross(up),
+        up,
+        forward.clone().negate(),
+      ),
+    ),
+    patchDistance,
+  };
 }
 
 /**
@@ -126,7 +227,7 @@ export function debugTeleport(demo, target) {
     throw new Error('Station is not in this system.');
   }
 
-  if (target.kind !== 'body' && target.kind !== 'star' && !station) {
+  if (!['body', 'star', 'surface'].includes(target.kind) && !station) {
     throw new Error('Unknown destination.');
   }
 
@@ -173,8 +274,12 @@ export function debugTeleport(demo, target) {
 
   let position;
   let direction;
+  let arrival;
 
-  if (station) {
+  if (target.kind === 'surface') {
+    arrival = surfaceArrival(demo, generatedBody, body, time, target);
+    position = arrival.position;
+  } else if (station) {
     const destination = getStationDestination(record, station, time);
     const previousDestination = getStationDestination(
       record, station, time - travel.simulationRate / 60,
@@ -348,7 +453,7 @@ export function debugTeleport(demo, target) {
     }
   }
 
-  if (!position || !direction) {
+  if (!position || (!direction && !arrival)) {
     throw new Error('No safe arrival position found.');
   }
 
@@ -358,10 +463,12 @@ export function debugTeleport(demo, target) {
     velocity.add(angularVelocity.cross(position.relativeTo(body.position)));
   }
 
-  const rotation = new THREE.Quaternion().setFromUnitVectors(
-    new THREE.Vector3(0, 0, -1),
-    direction,
-  );
+  const rotation =
+    arrival?.rotation ??
+    new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, -1),
+      direction,
+    );
 
   demo.releasePlanetFrame();
 
@@ -414,6 +521,14 @@ export function debugTeleport(demo, target) {
     transform.position,
     transform.rotation,
   );
+
+  if (arrival) {
+    return (
+      `Teleported above the verified landing site on ${target.label}. ` +
+      'Press L to land, then leave the ship. The flora patch is about ' +
+      `${Math.round(arrival.patchDistance)} m ahead of the ship's nose.`
+    );
+  }
 
   return `Teleported near ${target.label}.`;
 }

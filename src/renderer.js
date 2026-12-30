@@ -16,6 +16,7 @@ import { PlanetaryTerrainDemo } from './demos/planetaryTerrainDemo.js';
 import { PlanetaryExplorationDemo } from './demos/planetaryExplorationDemo.js';
 import { GameEnvironment } from './game/gameEnvironment.js';
 import { validatePlanetaryExplorationSave } from './demos/planetaryExplorationPersistence.js';
+import { savedStartingSystemVersion } from './game/stations/stationGenerator.js';
 import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 import { isUiControl } from './engine/input/inputManager.js';
 import { MainMenuBackground } from './game/mainMenuBackground.js';
@@ -1275,6 +1276,7 @@ const handlePlanetaryLoad = () =>
           stationGeneratorVersion: save.manifest.generatorVersions.stations,
           stationLayoutVersion: save.gameState?.stationLayoutVersion ?? 1,
           stationStartMode: save.gameState?.stationStartMode ?? 'legacy',
+          startingSystemVersion: savedStartingSystemVersion(save.gameState),
           homeStationId: save.gameState?.homeStationId ?? null,
 
           // New saves restore their exact design.

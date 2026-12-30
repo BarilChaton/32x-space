@@ -1,0 +1,389 @@
+import assert from 'node:assert/strict';
+import { findFloraWorlds } from '../src/game/debug/debugControls.js';
+import test from 'node:test';
+import * as THREE from 'three';
+import { createPlanetaryFloraGenerator } from '../src/game/planets/planetaryFlora.js';
+import { PlanetaryFloraRenderer } from '../src/game/planets/planetaryFloraRenderer.js';
+import {
+  stitchSphericalTerrainEdges,
+  stitchSphericalTerrainIndices,
+} from '../src/engine/streaming/sphericalTerrainStitching.js';
+import {
+  createPlanetaryClimateDescriptor,
+  createPlanetaryClimateSampler,
+} from '../src/game/planets/planetaryClimate.js';
+import {
+  createPlanetTerrainDescriptor,
+  createPlanetaryHeightSampler,
+} from '../src/game/planets/planetaryTerrain.js';
+import { generateSphericalTerrainChunk } from '../src/engine/procedural/sphericalTerrain.js';
+import { ResourceManager } from '../src/engine/assets/resourceManager.js';
+import { PlanetaryTerrainDemo } from '../src/demos/planetaryTerrainDemo.js';
+
+const radiusMetres = 4096;
+const climate = { atmospheric: true, surfaceWaterPotential: true };
+const temperate = () => ({
+  biome: 'temperate',
+  temperatureK: 290,
+  moisture: 0.65,
+});
+const tile = {
+  face: 'positive-z',
+  level: 6,
+  x: 32,
+  y: 32,
+  maximumVertexSpacingMetres: 2,
+};
+const generator = (options = {}) =>
+  createPlanetaryFloraGenerator({
+    seed: 'flora-test',
+    radiusMetres,
+    climate,
+    sampleClimate: temperate,
+    sampleHeight: () => 0,
+    ...options,
+  });
+
+test('flora is deterministic across visits and LOD ownership, with patchy varied forms', () => {
+  const generate = generator();
+  const plants = generate(tile);
+  assert.ok(plants.length > 5 && plants.length < 150);
+  assert.deepEqual(plants, generator()(tile));
+  assert.notDeepEqual(plants, generator({ seed: 'other' })(tile));
+  assert.deepEqual(
+    new Set(plants.map(({ form }) => form)),
+    new Set(['ground', 'shrub', 'tree']),
+  );
+  assert.ok(new Set(plants.map(({ size }) => size)).size > 5);
+  const children = [];
+  for (let y = 0; y < 2; y += 1) {
+    for (let x = 0; x < 2; x += 1) {
+      children.push(
+        ...generate({
+          ...tile,
+          level: 7,
+          x: tile.x * 2 + x,
+          y: tile.y * 2 + y,
+        }),
+      );
+    }
+  }
+  assert.deepEqual(
+    children.map(({ id }) => id).sort(),
+    plants.map(({ id }) => id).sort(),
+  );
+  assert.equal(new Set(children.map(({ id }) => id)).size, children.length);
+  for (const child of children) {
+    const original = plants.find(({ id }) => id === child.id);
+    for (const key of ['direction', 'form', 'size', 'width', 'yaw', 'tint']) {
+      assert.deepEqual(child[key], original[key]);
+    }
+  }
+  const neighbouring = generate({ ...tile, x: tile.x + 1 });
+  assert.ok(
+    neighbouring.every(({ id }) => !plants.some((plant) => plant.id === id)),
+  );
+  assert.deepEqual(generate({ ...tile, maximumVertexSpacingMetres: 6 }), []);
+});
+
+test('unsuitable climate and steep surfaces remain barren', () => {
+  for (const options of [
+    { climate: { ...climate, atmospheric: false } },
+    { climate: { ...climate, surfaceWaterPotential: false } },
+    {
+      sampleClimate: () => ({ biome: 'icy', temperatureK: 250, moisture: 0.8 }),
+    },
+    {
+      sampleClimate: () => ({
+        biome: 'desert',
+        temperatureK: 330,
+        moisture: 0.1,
+      }),
+    },
+    { sampleHeight: (direction) => direction[0] * radiusMetres * 2 },
+  ]) {
+    assert.deepEqual(generator(options)(tile), []);
+  }
+  const dryForms = generator({
+    sampleClimate: () => ({
+      biome: 'desert',
+      temperatureK: 290,
+      moisture: 0.35,
+    }),
+  })(tile);
+  assert.ok(dryForms.length);
+  assert.ok(dryForms.every(({ form }) => form !== 'tree'));
+});
+
+test('face-edge tiles independently regenerate unique plant ownership', () => {
+  const generate = generator();
+  const sides = [
+    { face: 'positive-z', x: 63 },
+    { face: 'positive-x', x: 0 },
+  ].map(({ face, x }) =>
+    Array.from({ length: 8 }, (_, offset) => ({
+      ...tile,
+      face,
+      x,
+      y: 28 + offset,
+    })).flatMap((address) => {
+      const plants = generate(address);
+      assert.deepEqual(plants, generate(address));
+      return plants;
+    }),
+  );
+  assert.ok(sides.every((plants) => plants.length > 0));
+  const ids = sides.flat().map(({ id }) => id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(
+    sides
+      .flat()
+      .every(({ direction }) => Math.abs(Math.hypot(...direction) - 1) < 1e-12),
+  );
+});
+
+test('generated climate and terrain regenerate flora from saved body data', async () => {
+  const body = {
+    id: 'flora-world',
+    seed: 'flora-world-seed',
+    radiusKm: 4.096,
+    classification: 'rocky',
+    atmosphere: { present: true, physical: { surfacePressureAtm: 1 } },
+    surfaceWaterPotential: true,
+    estimatedTemperatureK: 275,
+  };
+  const create = (saved) => {
+    const terrain = createPlanetTerrainDescriptor(saved);
+    const profile = createPlanetaryClimateDescriptor(saved);
+    return {
+      terrain,
+      generate: generator({
+        seed: saved.seed,
+        climate: profile,
+        sampleClimate: createPlanetaryClimateSampler(profile),
+        sampleHeight: createPlanetaryHeightSampler(terrain),
+      }),
+    };
+  };
+  const first = create(body);
+  const loaded = create(JSON.parse(JSON.stringify(body)));
+  const plants = first.generate(tile);
+  assert.ok(plants.length > 0);
+  assert.deepEqual(plants, loaded.generate(tile));
+  const geometry = await generateSphericalTerrainChunk(
+    {
+      ...tile,
+      radiusMetres,
+      profile: first.terrain.profile,
+      resolution: 16,
+    },
+    { yieldControl: async () => {} },
+  );
+  const parent = new THREE.Group();
+  const renderer = new PlanetaryFloraRenderer();
+  const chunk = renderer.createChunk(
+    parent,
+    plants,
+    geometry.positions,
+    geometry.indices,
+    16,
+  );
+  for (const edges of [['bottom'], ['left', 'bottom'], ['right', 'top']]) {
+    const positions = geometry.positions.slice();
+    const indices = geometry.indices.slice();
+    stitchSphericalTerrainEdges(positions, geometry.positions, 16, edges);
+    stitchSphericalTerrainIndices(indices, geometry.indices, 16, edges);
+    renderer.updateChunk(chunk, positions, indices);
+  }
+  renderer.disposeChunk(chunk);
+  renderer.dispose();
+
+  const subTile = {
+    ...tile,
+    level: tile.level + 2,
+    x: tile.x * 4 + Math.floor(plants[0].u * 4),
+    y: tile.y * 4 + Math.floor(plants[0].v * 4),
+    resolution: 16,
+  };
+  const manager = new ResourceManager();
+  const floraRenderer = new PlanetaryFloraRenderer();
+  const demo = {
+    elements: {},
+    descriptor: first.terrain,
+    climateSampler: createPlanetaryClimateSampler(
+      createPlanetaryClimateDescriptor(body),
+    ),
+    floraGenerator: first.generate,
+    floraRenderer,
+    engine: { resourceManager: manager },
+    material: new THREE.MeshBasicMaterial(),
+    terrainGroup: new THREE.Group(),
+    meshes: new Map(),
+  };
+  const build = async () => {
+    const result = await generateSphericalTerrainChunk(
+      { ...subTile, radiusMetres, profile: first.terrain.profile },
+      { yieldControl: async () => {} },
+    );
+    return PlanetaryTerrainDemo.prototype.buildChunk.call(demo, result, {
+      id: 'flora-tile',
+      payload: subTile,
+    });
+  };
+  const built = await build();
+  const ids = built.flora.batches.flatMap(({ items }) =>
+    items.map(({ id }) => id),
+  );
+  assert.ok(ids.includes(plants[0].id));
+  PlanetaryTerrainDemo.prototype.disposeChunk.call(demo, built);
+  assert.equal(demo.terrainGroup.children.length, 0);
+  assert.equal(manager.getStats().resources, 0);
+  const reloaded = await build();
+  assert.deepEqual(
+    reloaded.flora.batches.flatMap(({ items }) => items.map(({ id }) => id)),
+    ids,
+  );
+  PlanetaryTerrainDemo.prototype.disposeChunk.call(demo, reloaded);
+  floraRenderer.dispose();
+  demo.material.dispose();
+});
+
+test('debug finder lists eligible worlds in all systems without moving the ship', () => {
+  const atmosphere = {
+    present: true,
+    physical: { surfacePressureAtm: 1 },
+  };
+  const wet = (id, extra) => ({
+    id,
+    name: id,
+    seed: id,
+    radiusKm: 4_000,
+    classification: 'rocky',
+    atmosphere,
+    surfaceWaterPotential: true,
+    estimatedTemperatureK: 285,
+    ...extra,
+  });
+  const solar = {
+    far: { planets: [wet('far-world')], moons: [] },
+    home: {
+      planets: [
+        wet('home-world'),
+        wet('dry', { surfaceWaterPotential: false }),
+        wet('airless', { atmosphere: { present: false } }),
+        wet('giant', { classification: 'gasGiant' }),
+      ],
+      moons: [wet('home-moon', { parentPlanetId: 'home-world' })],
+    },
+  };
+  const worlds = findFloraWorlds({
+    travel: {
+      universe: { systems: [{ id: 'far' }, { id: 'home' }] },
+      navigation: { currentSystemId: 'home' },
+      generator: {
+        generateSolarSystem: (universe, system) => solar[system.id],
+      },
+    },
+  });
+  assert.deepEqual(
+    worlds.map(({ id, bodyType, inCurrentSystem }) => [
+      id,
+      bodyType,
+      inCurrentSystem,
+    ]),
+    [
+      ['home-world', 'planet', true],
+      ['home-moon', 'moon', true],
+      ['far-world', 'planet', false],
+    ],
+  );
+});
+
+test('chunk instances follow terrain stitching and release resources', () => {
+  const resolution = 4;
+  const positions = new Float64Array((resolution + 1) ** 2 * 3);
+  for (let y = 0; y <= resolution; y += 1) {
+    for (let x = 0; x <= resolution; x += 1) {
+      const offset = (y * (resolution + 1) + x) * 3;
+      positions.set([x, x === 1 && y === 0 ? 2 : 0, y], offset);
+    }
+  }
+  const indices = new Uint32Array(resolution * resolution * 6);
+  for (let y = 0; y < resolution; y += 1) {
+    for (let x = 0; x < resolution; x += 1) {
+      const a = y * (resolution + 1) + x;
+      indices.set(
+        [
+          a,
+          a + 1,
+          a + resolution + 1,
+          a + 1,
+          a + resolution + 2,
+          a + resolution + 1,
+        ],
+        (y * resolution + x) * 6,
+      );
+    }
+  }
+  const renderer = new PlanetaryFloraRenderer();
+  const parent = new THREE.Group();
+  const plant = {
+    form: 'shrub',
+    u: 0.25,
+    v: 0.025,
+    direction: [0, 1, 0],
+    size: 1,
+    width: 1,
+    yaw: 0,
+    tint: 1,
+  };
+  const chunk = renderer.createChunk(
+    parent,
+    [plant],
+    positions,
+    indices,
+    resolution,
+  );
+  const mesh = chunk.batches[0].mesh;
+  const matrix = new THREE.Matrix4();
+  mesh.getMatrixAt(0, matrix);
+  assert.ok(matrix.elements[13] > 1);
+  const stitched = positions.slice();
+  const stitchedIndices = indices.slice();
+  stitchSphericalTerrainEdges(stitched, positions, resolution, ['bottom']);
+  stitchSphericalTerrainIndices(stitchedIndices, indices, resolution, [
+    'bottom',
+  ]);
+  renderer.updateChunk(chunk, stitched, stitchedIndices);
+  mesh.getMatrixAt(0, matrix);
+  assert.ok(Math.abs(matrix.elements[13] + 0.15) < 1e-6);
+  let meshDisposed = 0;
+  let assetsDisposed = 0;
+  mesh.addEventListener('dispose', () => {
+    meshDisposed += 1;
+  });
+  for (const geometry of Object.values(renderer.geometries))
+    geometry.addEventListener('dispose', () => {
+      assetsDisposed += 1;
+    });
+  renderer.material.addEventListener('dispose', () => {
+    assetsDisposed += 1;
+  });
+  renderer.disposeChunk(chunk);
+  assert.equal(parent.children.length, 0);
+  assert.equal(meshDisposed, 1);
+  assert.throws(
+    () =>
+      renderer.createChunk(
+        parent,
+        [{ ...plant, u: 2 }],
+        positions,
+        indices,
+        resolution,
+      ),
+    /Unable to project flora/,
+  );
+  assert.equal(parent.children.length, 0);
+  renderer.dispose();
+  assert.equal(assetsDisposed, 4);
+});

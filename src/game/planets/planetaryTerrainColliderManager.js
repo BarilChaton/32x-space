@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { TransformComponent } from '../../engine/ecs/components.js';
 import { ReferenceFrameComponent } from '../../engine/coordinates/referenceFrameSystem.js';
-import { cubeSphereDirection } from '../../engine/procedural/cubeSphere.js';
+import {
+  cubeSphereDirection,
+  directionToCubeSphere,
+} from '../../engine/procedural/cubeSphere.js';
 import { getSphericalCoarserEdges } from '../../engine/streaming/sphericalQuadtree.js';
 import {
   stitchSphericalTerrainEdges,
@@ -49,6 +52,7 @@ export class PlanetaryTerrainColliderManager {
     this.active = new Map();
     this.key = '';
     this.coverageDirection = null;
+    this.coverageLevel = 0;
     this.disposed = false;
   }
 
@@ -80,7 +84,10 @@ export class PlanetaryTerrainColliderManager {
         this.coverageDirection,
         this.radiusMetres,
       ) <=
-        this.regionRadiusMetres * 0.5
+        this.regionRadiusMetres * 0.5 &&
+      // A stationary observer must not keep a cover built before terrain
+      // refined. One level of difference is tolerated to avoid churn.
+      levelAt(leaves, this.coverageDirection) - this.coverageLevel < 2
     ) {
       return true;
     }
@@ -100,6 +107,7 @@ export class PlanetaryTerrainColliderManager {
       .join('|');
     if (key === this.key && this.active.size === selected.length) {
       this.coverageDirection = direction;
+      this.coverageLevel = levelAt(selected, direction);
       return true;
     }
     const prepared = [];
@@ -157,6 +165,7 @@ export class PlanetaryTerrainColliderManager {
     this.active = replacement;
     this.key = key;
     this.coverageDirection = direction;
+    this.coverageLevel = levelAt(selected, direction);
     return true;
   }
 
@@ -278,6 +287,18 @@ function surfaceDistanceMetres(observer, normalizedDirection, radius) {
     1,
   );
   return Math.acos(cosine) * radius;
+}
+
+/** Level of the leaf containing a planet-local direction, or 0 if none. */
+function levelAt(leaves, direction) {
+  const { face, u, v } = directionToCubeSphere(direction.toArray());
+  const leaf = leaves.find((node) => {
+    const divisions = 2 ** node.level;
+    const index = (value) =>
+      Math.min(divisions - 1, Math.floor(((value + 1) / 2) * divisions));
+    return node.face === face && node.x === index(u) && node.y === index(v);
+  });
+  return leaf?.level ?? 0;
 }
 
 function intersectsRegion(node, direction, radius, regionRadius) {

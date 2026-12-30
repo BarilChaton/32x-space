@@ -1,7 +1,24 @@
 import { deriveSeed, SeededRandom } from '../../engine/procedural/index.js';
 import { supportsSolidTerrain } from '../planets/planetaryTerrain.js';
+import { isFloraEligibleBody } from '../planets/planetaryFlora.js';
+import { findFloraPatch } from '../planets/planetaryFloraPatch.js';
 
 export const STATION_GENERATOR_VERSION = '1';
+
+/**
+ * Starting-system selection rules. Saves regenerate stations around the start,
+ * so each save must keep the rule it was created with.
+ * '1': first system with a solid body.
+ * '2': first system with a flora-eligible solid planet.
+ * '3': first system with a solid planet that has a verified, reachable flora
+ * patch. Changes to flora, climate or rock placement need a new version.
+ */
+export const STARTING_SYSTEM_VERSION = '3';
+
+/** Saves written before the rule was recorded use version 1. */
+export function savedStartingSystemVersion(gameState) {
+  return gameState?.startingSystemVersion ?? '1';
+}
 
 export function starterStationId(systemId, bodyId) {
   return `starter-station:${systemId}:${bodyId}`;
@@ -45,21 +62,51 @@ export function selectStartingStation(stations, startingLocation) {
 export function initializeSettledStations(
   universe,
   generator,
-  { includeStarter = true } = {},
+  { includeStarter = true, startingSystemVersion = '1' } = {},
 ) {
+  if (!['1', '2', STARTING_SYSTEM_VERSION].includes(startingSystemVersion)) {
+    throw new RangeError('Unsupported starting system version.');
+  }
   let starter;
   for (const system of universe.systems) {
     const solarSystem = generator.generateSolarSystem(universe, system.id);
+    if (
+      startingSystemVersion === '2' &&
+      !solarSystem.planets.some(isFloraEligibleBody)
+    ) {
+      continue;
+    }
+    let floraPatch = null;
+    if (startingSystemVersion === STARTING_SYSTEM_VERSION) {
+      for (const planet of solarSystem.planets) {
+        floraPatch = findFloraPatch(planet, {
+          terrainVersion: universe.generatorVersions.planetaryTerrain,
+        });
+        if (floraPatch) break;
+      }
+      if (!floraPatch) continue;
+    }
+    // Must match the terrain's initial body: the first solid planet or moon.
     const body = [...solarSystem.planets, ...solarSystem.moons].find(
       supportsSolidTerrain,
     );
     if (body) {
-      starter = { systemId: system.id, bodyId: body.id };
+      starter = {
+        systemId: system.id,
+        bodyId: body.id,
+        ...(floraPatch && { floraPatch }),
+      };
       break;
     }
   }
   if (!starter) {
-    throw new Error('Generated universe has no solid-surface bodies.');
+    throw new Error(
+      {
+        1: 'Generated universe has no solid-surface bodies.',
+        2: 'Generated universe has no flora-eligible planets.',
+        3: 'Generated universe has no planet with a reachable flora patch.',
+      }[startingSystemVersion],
+    );
   }
 
   const startingSystem = universe.query.findByIdentifier(starter.systemId);

@@ -55,6 +55,7 @@ import { StarterStationVisual } from '../stations/starterStationVisual.js';
 import {
   initializeSettledStations,
   selectStartingStation,
+  STARTING_SYSTEM_VERSION,
 } from '../stations/stationGenerator.js';
 import { StationVisuals } from '../stations/stationVisuals.js';
 import { getStationDestination } from '../stations/stationPositions.js';
@@ -112,6 +113,9 @@ export class PlanetaryExplorationEnvironment {
     if (!['legacy', 'generated'].includes(this.stationStartMode)) {
       throw new TypeError('Unsupported station start mode');
     }
+    // Loads pass the saved rule; anything else is a new game.
+    this.startingSystemVersion =
+      options.startingSystemVersion ?? STARTING_SYSTEM_VERSION;
     this.suitInventory = new SuitInventory();
     this.stationStorage = new StationStorage();
     this.stationMarket = this.createStationMarket();
@@ -156,12 +160,18 @@ export class PlanetaryExplorationEnvironment {
     });
     const startingLocation = initializeSettledStations(universe, generator, {
       includeStarter: this.stationStartMode === 'legacy',
+      startingSystemVersion: this.startingSystemVersion,
     });
 
     const {
       systemId: initialSystemId,
       bodyId: initialBodyId,
     } = startingLocation;
+    // Debug only. Derived by the starting rule, so never saved; null for
+    // saves whose rule did not verify a patch.
+    this.startingFloraPatch = startingLocation.floraPatch
+      ? { ...startingLocation.floraPatch, systemId: initialSystemId }
+      : null;
 
     if (this.stationStartMode === 'generated') {
       const selected = this.homeStationOverride
@@ -1501,6 +1511,7 @@ export class PlanetaryExplorationEnvironment {
     });
     gameState.stationLayoutVersion = this.stationLayoutVersion;
     gameState.stationStartMode = this.stationStartMode;
+    gameState.startingSystemVersion = this.startingSystemVersion;
     gameState.homeStationId = this.homeStationId;
     gameState.suitInventory = this.suitInventory.serialize();
     gameState.shipCargo = this.shipCargo.serialize();

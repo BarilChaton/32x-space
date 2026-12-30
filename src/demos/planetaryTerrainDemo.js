@@ -33,6 +33,16 @@ import {
 } from '../game/planets/planetaryTerrain.js';
 import { createPlanetaryOreSampler } from '../game/planets/planetaryOreDeposits.js';
 import {
+  isSurfaceRockRegion,
+  surfaceRockLayout,
+  surfaceRockLevel,
+} from '../game/planets/planetarySurfaceRocks.js';
+import {
+  createPlanetaryFloraGenerator,
+  isFloraEligible,
+} from '../game/planets/planetaryFlora.js';
+import { PlanetaryFloraRenderer } from '../game/planets/planetaryFloraRenderer.js';
+import {
   colorPlanetaryTerrainChunk,
   createPlanetaryClimateDescriptor,
   createPlanetaryClimateSampler,
@@ -941,9 +951,8 @@ export class PlanetaryTerrainDemo {
       isMoon,
       version: this.universe.generatorVersions?.planetaryTerrain,
     });
-    this.climateSampler = createPlanetaryClimateSampler(
-      createPlanetaryClimateDescriptor(body),
-    );
+    const climate = createPlanetaryClimateDescriptor(body);
+    this.climateSampler = createPlanetaryClimateSampler(climate);
     this.backgroundStarfield?.setRadius(
       Math.max(900, this.descriptor.radiusMetres * 12),
     );
@@ -988,6 +997,16 @@ export class PlanetaryTerrainDemo {
     }
     this.terrainProfileIdentity = stableSerialize(this.descriptor.profile);
     this.heightSampler = createPlanetaryHeightSampler(this.descriptor);
+    this.floraGenerator = createPlanetaryFloraGenerator({
+      seed: body.seed,
+      radiusMetres: this.descriptor.radiusMetres,
+      climate,
+      sampleClimate: this.climateSampler,
+      sampleHeight: this.heightSampler,
+    });
+    if (isFloraEligible(climate)) {
+      this.floraRenderer = new PlanetaryFloraRenderer();
+    }
     this.roots = createSphericalQuadtree(body.id);
     this.terrainReliefMetres = terrainReliefBound(this.descriptor);
     this.distance = this.descriptor.radiusMetres * 3;
@@ -1107,12 +1126,31 @@ export class PlanetaryTerrainDemo {
       minimumVertexSpacingMetres: result.minimumVertexSpacingMetres,
       maximumVertexSpacingMetres: result.maximumVertexSpacingMetres,
     };
+    if (this.floraRenderer && !baseline) {
+      try {
+        const plants = this.floraGenerator({
+          ...chunk.payload,
+          maximumVertexSpacingMetres: result.maximumVertexSpacingMetres,
+        });
+        value.flora = this.floraRenderer.createChunk(
+          mesh,
+          plants,
+          result.positions,
+          result.indices,
+          chunk.payload.resolution,
+        );
+      } catch (error) {
+        this.engine.resourceManager.releaseOwner(owner);
+        throw error;
+      }
+    }
     this.terrainGroup.add(mesh);
     this.meshes.set(chunk.id, value);
     return value;
   }
 
   disposeChunk(value) {
+    if (value.flora) this.floraRenderer.disposeChunk(value.flora);
     value.mesh.removeFromParent();
     this.meshes.delete(value.id);
     this.engine.resourceManager.releaseOwner(value.owner);
@@ -1316,11 +1354,14 @@ export class PlanetaryTerrainDemo {
       const baseline = Boolean(this.elements.baseline?.checked);
       const altitude = Math.max(2, cameraPosition.length() - radius);
       const movementThreshold = Math.max(0.5, Math.min(20, altitude * 0.01));
+      // Ground can lie below the body radius; predict and measure against it.
+      const surfaceRadius =
+        radius + this.heightSampler(cameraPosition.toArray());
       const predictedPosition = new THREE.Vector3().fromArray(
         predictTerrainObserverPosition(
           cameraPosition.toArray(),
           this.observerVelocity?.toArray() ?? [0, 0, 0],
-          radius,
+          baseline ? radius : surfaceRadius,
           this.config.predictionLookaheadSeconds,
           this.config.surfaceDetailDistanceMetres,
         ),
@@ -1345,7 +1386,7 @@ export class PlanetaryTerrainDemo {
       }
       this.selectionTraversal = selectSphericalQuadtreeIncrementally({
         roots: this.roots,
-        bodyRadiusMetres: radius + this.heightSampler(cameraPosition.toArray()),
+        bodyRadiusMetres: surfaceRadius,
         observerPosition: predictedPosition.toArray(),
         fieldOfViewRadians: THREE.MathUtils.degToRad(this.engine.camera.fov),
         viewportHeight: Math.max(1, this.engine.input.canvas.clientHeight),
@@ -1713,6 +1754,13 @@ export class PlanetaryTerrainDemo {
       position.needsUpdate = true;
       value.mesh.geometry.index.needsUpdate = true;
       value.mesh.geometry.computeBoundingSphere();
+      if (value.flora) {
+        this.floraRenderer.updateChunk(
+          value.flora,
+          geometry.positions,
+          geometry.indices,
+        );
+      }
     }
     for (const node of stitchState.replacementNodes) {
       const chunk = this.chunkManager.get(node.id);
@@ -2249,10 +2297,7 @@ export class PlanetaryTerrainDemo {
     if (stream.elapsed < 0.25) return;
     stream.elapsed = 0;
 
-    const level = Math.max(
-      0,
-      Math.min(28, Math.ceil(Math.log2((2 * radius) / 80))),
-    );
+    const level = surfaceRockLevel(radius);
 
     const cellsPerFace = 2 ** level;
 
@@ -2338,50 +2383,17 @@ export class PlanetaryTerrainDemo {
 
       const key = `${mapped.face}/${level}/${cellX}/${cellY}`;
 
-      // Group rock regions into deterministic patches.
-      const patchSize = 6;
-      const patchX = Math.floor(cellX / patchSize);
-      const patchY = Math.floor(cellY / patchSize);
-
-      let insideRockPatch = false;
-
-      // Check neighboring patches too, so patches can cross their grid boundaries.
-      for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-        for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
-          const candidateX = patchX + offsetX;
-          const candidateY = patchY + offsetY;
-
-          const patchRandom = new SeededRandom(
-            deriveSeed(
-              this.descriptor.seed,
-              'surface-rock-patch',
-              `${mapped.face}/${level}/${candidateX}/${candidateY}`,
-            ),
-          );
-
-          // Some areas have no patch at all.
-          if (patchRandom.float() > 0.55) continue;
-
-          const centreX = candidateX + patchRandom.float();
-          const centreY = candidateY + patchRandom.float();
-          const patchRadius = 0.3 + patchRandom.float() * 0.3;
-
-          const regionX = (cellX + 0.5) / patchSize;
-          const regionY = (cellY + 0.5) / patchSize;
-
-          if (
-            Math.hypot(regionX - centreX, regionY - centreY) <
-            patchRadius
-          ) {
-            insideRockPatch = true;
-            break;
-          }
-        }
-
-        if (insideRockPatch) break;
+      if (
+        !isSurfaceRockRegion(
+          this.descriptor.seed,
+          mapped.face,
+          level,
+          cellX,
+          cellY,
+        )
+      ) {
+        continue;
       }
-
-      if (!insideRockPatch) continue;
 
       if (!desired.has(key)) {
         desired.set(key, {
@@ -2431,12 +2443,12 @@ export class PlanetaryTerrainDemo {
     const { face, level, x, y, cellsPerFace } = region;
     const radius = this.descriptor.radiusMetres;
 
-    const random = new SeededRandom(
-      deriveSeed(
-        this.descriptor.seed,
-        'surface-rock-region',
-        `${face}/${level}/${x}/${y}`,
-      ),
+    const layout = surfaceRockLayout(
+      this.descriptor.seed,
+      face,
+      level,
+      x,
+      y,
     );
 
     const cellWidth = 2 / cellsPerFace;
@@ -2457,7 +2469,7 @@ export class PlanetaryTerrainDemo {
       .clone()
       .multiplyScalar(radius + centreHeight);
 
-    const rockCount = 8;
+    const rockCount = layout.length;
     const rocks = new THREE.InstancedMesh(
       stream.geometry,
       stream.material,
@@ -2477,8 +2489,7 @@ export class PlanetaryTerrainDemo {
     const sampleOre = createPlanetaryOreSampler(this.descriptor.seed, radius);
 
     for (let index = 0; index < rockCount; index += 1) {
-      const u = minimumU + random.float() * cellWidth;
-      const v = minimumV + random.float() * cellWidth;
+      const { u, v, ...roll } = layout[index];
 
       const direction = new THREE.Vector3().fromArray(
         cubeSphereDirection(face, u, v),
@@ -2500,11 +2511,9 @@ export class PlanetaryTerrainDemo {
       const resource = sampleOre(direction.toArray());
       const [colour, sizeMultiplier] = ROCK_APPEARANCE[resource];
 
-      const width =
-        random.float(0.35, 2.5) * sizeMultiplier;
+      const width = roll.width * sizeMultiplier;
 
-      const rockHeight =
-        random.float(0.3, 1.8) * sizeMultiplier;
+      const rockHeight = roll.height * sizeMultiplier;
 
       const shapeVariation = resourceRandom.float(0.75, 1.25);
       const colourVariation = resourceRandom.float(0.8, 1.15);
@@ -2538,7 +2547,7 @@ export class PlanetaryTerrainDemo {
       scale.set(
         width,
         rockHeight,
-        width * random.float(0.6, 1.3) * shapeVariation,
+        width * roll.depth * shapeVariation,
       );
 
       const depleted =
@@ -2592,6 +2601,9 @@ export class PlanetaryTerrainDemo {
       this.chunkManager.dispose();
       this.chunkManager = null;
     }
+    this.floraRenderer?.dispose();
+    this.floraRenderer = null;
+    this.floraGenerator = null;
     this.meshes.clear();
     this.terrainGroup.clear();
     this.currentVisibleIds.clear();

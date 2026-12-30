@@ -423,6 +423,32 @@ test('terrain prediction follows motion without crossing the planet or looking u
   assert.ok(Math.hypot(...surface) >= radius);
 });
 
+test('terrain below the body radius still refines to walking detail', () => {
+  const radius = 6_371_000;
+  const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
+    descriptor: { radiusMetres: radius },
+    engine: {
+      camera: { position: new THREE.Vector3(0, 0, radius - 2998), fov: 60 },
+      input: { canvas: { clientHeight: 720 } },
+    },
+    elements: {},
+    config: DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
+    roots: createSphericalQuadtree('planet'),
+    heightSampler: () => -3000,
+    currentVisibleIds: new Set(),
+    selectionTraversal: null,
+    applySelection(selected) {
+      this.result = selected;
+    },
+  });
+  do demo.updateSelection();
+  while (demo.selectionTraversal);
+  assert.ok(
+    Math.min(...demo.result.map((node) => node.vertexSpacingMetres)) <=
+      DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG.targetVertexSpacingMetres,
+  );
+});
+
 test('stopping an observer refreshes an otherwise unchanged predictive selection', () => {
   const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
     descriptor: { radiusMetres: 6_371_000 },

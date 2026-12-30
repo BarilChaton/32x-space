@@ -66,7 +66,21 @@ in which other systems were visited. See
 [SOLAR_SYSTEMS.md](./SOLAR_SYSTEMS.md) for the solar-system API and model.
 
 The exploration game selects the existing nearest 5.5% of systems around its
-first solid-body starting system as settled. `initializeSettledStations` creates
+starting system as settled. The rule is saved as
+`gameState.startingSystemVersion`, so an existing universe and its stations do
+not move on load:
+
+- `1` (field absent): first system with a solid body.
+- `2`: first system with a flora-eligible solid planet (`isFloraEligibleBody`).
+- `3` (new games): first system with a solid planet for which `findFloraPatch`
+  verifies a reachable patch. A universe with none is rejected with an error.
+
+`findFloraPatch` runs the real flora generator on at most 512 seeded locations
+per eligible planet, sampling only height and climate. A patch has at least five
+plants clear of surface rocks, a ship landing site, and a walk from that site to
+the patch no steeper than 35 degrees. It is derived, not saved, so any change to
+terrain, climate, flora or rock placement for existing saves needs a new
+version. `initializeSettledStations` creates
 `universe.stations` as plain records with stable IDs, names, system and body
 IDs, and mining, refinery or industrial roles. Systems without planets or moons
 use their primary star as the associated body. The existing starter station

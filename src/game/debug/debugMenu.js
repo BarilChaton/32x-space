@@ -2,6 +2,8 @@ import {
   debugCommand,
   debugDestinations,
   debugTeleport,
+  findFloraWorlds,
+  startingFloraDestination,
 } from './debugControls.js';
 
 const CONTEXT = 'debug.overlay';
@@ -111,6 +113,40 @@ export class DebugMenu {
         </button>
       </div>
 
+      <label>
+        VERIFIED STARTING FLORA PATCH
+      </label>
+
+      <div class="debug-row">
+        <button type="button" data-action="teleport-patch" disabled>
+          VISIT PATCH
+        </button>
+
+        <span data-patch-status></span>
+      </div>
+
+      <label for="debug-flora">
+        FLORA-ELIGIBLE WORLDS (ALL SYSTEMS)
+      </label>
+
+      <div class="debug-row">
+        <button type="button" data-action="find-flora">SEARCH</button>
+
+        <select id="debug-flora" disabled></select>
+
+        <button type="button" data-action="teleport-flora" disabled>
+          TELEPORT NEAR
+        </button>
+      </div>
+
+      <p data-flora-status aria-live="polite"></p>
+
+      <p>
+        Teleport works in the current system only; jump to other systems
+        normally. Eligibility is planet-wide: there may be no plants at the
+        arrival point. Descend and look for temperate, moist, gentle ground.
+      </p>
+
       <label for="debug-speed">
         SIMULATION SPEED
       </label>
@@ -156,6 +192,18 @@ export class DebugMenu {
 
     this.speed = this.root.querySelector(
       '#debug-speed',
+    );
+
+    this.floraSelect = this.root.querySelector('#debug-flora');
+    this.floraStatus = this.root.querySelector('[data-flora-status]');
+    this.floraTeleport = this.root.querySelector(
+      '[data-action="teleport-flora"]',
+    );
+    this.floraWorlds = [];
+
+    this.patchStatus = this.root.querySelector('[data-patch-status]');
+    this.patchTeleport = this.root.querySelector(
+      '[data-action="teleport-patch"]',
     );
 
     this.command = this.root.querySelector(
@@ -245,6 +293,43 @@ export class DebugMenu {
         }
       });
 
+    this.root
+      .querySelector('[data-action="find-flora"]')
+      .addEventListener('click', () => {
+        try {
+          this.showFloraWorlds(findFloraWorlds(this.demo));
+        } catch (error) {
+          this.write(`ERROR: ${error.message}`);
+        }
+      });
+
+    this.floraSelect.addEventListener('change', () => {
+      this.updateFloraTeleport();
+    });
+
+    this.floraTeleport.addEventListener('click', () => {
+      try {
+        this.write(
+          debugTeleport(
+            this.demo,
+            this.floraWorlds[Number(this.floraSelect.value)],
+          ),
+        );
+      } catch (error) {
+        this.write(`ERROR: ${error.message}`);
+      }
+    });
+
+    this.patchTeleport.addEventListener('click', () => {
+      try {
+        this.write(
+          debugTeleport(this.demo, startingFloraDestination(this.demo)),
+        );
+      } catch (error) {
+        this.write(`ERROR: ${error.message}`);
+      }
+    });
+
     this.speed.addEventListener('change', () => {
       this.run(`time ${this.speed.value}`);
     });
@@ -260,6 +345,49 @@ export class DebugMenu {
 
         this.run(text);
       });
+  }
+
+  showFloraWorlds(worlds) {
+    this.floraWorlds = worlds;
+    this.floraSelect.replaceChildren();
+
+    worlds.forEach((item, index) => {
+      const option = document.createElement('option');
+
+      option.value = String(index);
+      option.textContent =
+        `${item.label} (${item.bodyType}) - ` +
+        (item.inCurrentSystem
+          ? 'CURRENT SYSTEM'
+          : `other system: ${item.systemName}`);
+
+      this.floraSelect.append(option);
+    });
+
+    this.floraSelect.disabled = worlds.length === 0;
+
+    const local = worlds.filter((item) => item.inCurrentSystem).length;
+
+    this.floraStatus.textContent =
+      `${worlds.length} eligible worlds, ${local} in the current system.`;
+
+    this.updateFloraTeleport();
+  }
+
+  showStartingPatch() {
+    const patch = startingFloraDestination(this.demo);
+
+    this.patchTeleport.disabled = !patch?.inCurrentSystem;
+    this.patchStatus.textContent = !patch
+      ? 'None: this universe was saved before patches were verified.'
+      : patch.inCurrentSystem
+        ? `${patch.label} (current system)`
+        : `${patch.label} - jump to ${patch.systemName} first.`;
+  }
+
+  updateFloraTeleport() {
+    this.floraTeleport.disabled =
+      !this.floraWorlds[Number(this.floraSelect.value)]?.inCurrentSystem;
   }
 
   write(message) {
@@ -302,6 +430,11 @@ export class DebugMenu {
       }
 
       this.destination.replaceChildren();
+
+      // The current system may have changed since the last search.
+      this.showFloraWorlds([]);
+      this.floraStatus.textContent = 'Press SEARCH to scan.';
+      this.showStartingPatch();
 
       debugDestinations(this.demo).forEach(
         (item, index) => {
