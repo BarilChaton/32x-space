@@ -245,7 +245,7 @@ export class SectorNavigationDemo {
     this.cruise = this.world.addSystem(
       new CruiseDriveSystem({
         coordinates: engine.coordinates,
-        getDestination: (id) => this.getCruiseDestination(id),
+        getDestination: (id, delta = 0) => this.getCruiseDestination(id, delta),
         getSafetyBodies: (delta) => this.getCruiseSafetyBodies(delta),
         getControlledEntity: () =>
           this.jump?.pending ? null : this.flight.entity,
@@ -572,16 +572,17 @@ export class SectorNavigationDemo {
     }
   }
 
-  getCruiseDestination(id) {
+  getCruiseDestination(id, delta = 0) {
     const record = this.currentPresentation;
     if (!record || !id) return null;
-    const body = record.presentation.destination(id, record.elapsed);
+    const time = record.elapsed + delta * this.simulationRate;
+    const body = record.presentation.destination(id, time);
     if (body) return body;
     const station = (this.universe.stations ?? []).find(
       (item) => item.id === id && item.systemId === record.system.id,
     );
     return station
-      ? getStationDestination(record, station, record.elapsed)
+      ? getStationDestination(record, station, time)
       : null;
   }
 

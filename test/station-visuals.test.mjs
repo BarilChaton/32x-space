@@ -799,7 +799,7 @@ test('station targets follow their actual visual positions, including the starte
       assert.ok(
         target.position.relativeTo(parent.position).distanceTo(expected) < 1e-6,
       );
-      assert.equal(target.cruiseSupported, false);
+      assert.equal(target.kind, 'station');
     }
   }
   assert.equal(

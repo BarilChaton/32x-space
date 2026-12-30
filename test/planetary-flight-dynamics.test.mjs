@@ -10,7 +10,14 @@ import {
 } from '../src/engine/controllers/flightSystem.js';
 import { World } from '../src/engine/ecs/world.js';
 import { RadialGravityComponent } from '../src/engine/controllers/radialGravity.js';
-import { SegmentedPosition } from '../src/engine/coordinates/astronomicalCoordinates.js';
+import {
+  AstronomicalCoordinateSystem,
+  AstronomicalPositionComponent,
+  SegmentedPosition,
+} from '../src/engine/coordinates/astronomicalCoordinates.js';
+import { CruiseDriveSystem } from '../src/game/travel/cruiseDriveSystem.js';
+import { AstronomicalFlightSyncSystem } from '../src/game/travel/astronomicalFlightSyncSystem.js';
+import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
 import {
   PlanetaryFlightDynamicsSystem,
   surfaceVelocity,
@@ -22,7 +29,10 @@ import {
   planetaryRotation,
 } from '../src/game/planets/planetaryReferenceFrame.js';
 import { PlanetaryLandingSystem } from '../src/game/planets/planetaryLandingSystem.js';
-import { PropulsionStateComponent } from '../src/game/travel/propulsionState.js';
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../src/game/travel/propulsionState.js';
 
 function fixture(position) {
   const world = new World();
@@ -523,6 +533,322 @@ test('landed takeoff and departure report surface speed and preserve system velo
   assert.ok(f.dynamics.frameDrift.length() < 50_000);
   f.world.dispose();
 });
+
+function movingMoonCruiseFixture({
+  altitude = 3_000_000,
+  rotationPeriodHours = 24,
+  initialFrameCapture = false,
+  gasGiant = false,
+  cruiseConfig = {},
+} = {}) {
+  const radius = 1_000_000;
+  const orbitalSpeed = 38_700;
+  const f = fixture(new THREE.Vector3(0, 0, radius + altitude));
+  f.world.removeSystem(f.dynamics);
+  // Outward from the moon's surface.
+  f.transform.rotation.setFromUnitVectors(
+    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(0, 0, altitude < 3_000_000 ? 1 : -1),
+  );
+  const flight = f.world.getComponent(f.entity, SpaceshipFlightComponent);
+  f.world.addComponent(
+    f.entity,
+    new SpaceshipStateComponent({ state: SpaceshipStateComponent.IN_FLIGHT }),
+  );
+  f.world.addComponent(f.entity, new PropulsionStateComponent());
+  const astronomical = f.world.addComponent(
+    f.entity,
+    new AstronomicalPositionComponent(
+      new SegmentedPosition(f.transform.position.toArray()),
+      'stellar',
+    ),
+  );
+  const moon = {
+    id: 'moon',
+    radiusKm: radius / 1_000,
+    rotationPeriodHours,
+    classification: gasGiant ? 'gasGiant' : 'rocky',
+  };
+  const descriptor = { radiusMetres: radius, surfaceGravityMS2: 0 };
+  const bodyPosition = new SegmentedPosition();
+  const destination = (_id, time) => ({
+    id: moon.id,
+    position: bodyPosition
+      .clone()
+      .addMeters([orbitalSpeed * (time - record.elapsed), 0, 0]),
+    radiusMetres: radius,
+  });
+  const record = {
+    elapsed: 0,
+    solarSystem: { planets: [], moons: [moon] },
+    presentation: { destination },
+  };
+  const frames = new ReferenceFrameSystem(f.world);
+  const floatingOrigin = f.world.addSystem(
+    new FloatingOriginSystem(f.world, {
+      threshold: 1_000,
+      gridSize: 1_000,
+      frames,
+      getObserverPosition: () => f.transform.position,
+    }),
+  );
+  const bodyLocalPosition = () =>
+    bodyPosition.toVector3().sub(floatingOrigin.origin);
+  const environment = Object.assign(
+    Object.create(PlanetaryExplorationDemo.prototype),
+    {
+      engine: { world: f.world },
+      travel: {
+        flight: { entity: f.entity, frames },
+        simulationRate: 1,
+        currentPresentation: record,
+      },
+      terrain: {
+        selectedBody: gasGiant ? null : moon,
+        descriptor,
+        heightSampler: () => 0,
+      },
+      planetEntity: null,
+      dynamics: f.dynamics,
+      initialFrameCapture,
+      getBodyPosition: bodyLocalPosition,
+    },
+  );
+  environment.shipFrame = new PlanetaryReferenceFrame({
+    world: f.world,
+    frames,
+    entity: f.entity,
+    dynamics: f.dynamics,
+  });
+  f.dynamics.getBody = () => environment.getDynamicsBody();
+  const cruise = f.world.addSystem(
+    new CruiseDriveSystem({
+      coordinates: new AstronomicalCoordinateSystem(),
+      getControlledEntity: () => f.entity,
+      getDestination: (id, delta = 0) =>
+        id === moon.id
+          ? { ...destination(id, record.elapsed + delta), frameId: 'stellar' }
+          : null,
+      getSafetyBodies: (delta) => [
+        {
+          id: moon.id,
+          radiusMetres: radius,
+          position: destination(moon.id, record.elapsed).position,
+          nextPosition: destination(moon.id, record.elapsed + delta).position,
+        },
+      ],
+      getDepartureSurface: (entity) =>
+        environment.getCruiseDepartureSurface(entity),
+      getDepartureVelocity: () =>
+        environment.cruiseHold
+          ? environment.cruiseHoldVelocity?.clone()
+          : null,
+      onExit: (entity, destinationId) =>
+        environment.queueCruiseExit(entity, destinationId),
+      config: {
+        chargingSeconds: 1,
+        acceleration: 100_000,
+        deceleration: 100_000,
+        maximumSpeed: 1_000_000,
+        minimumEngagementDistance: 1,
+        arrivalSafetyDistance: 50_000,
+        proximityEnabled: true,
+        proximityDistanceMetres: 1_000_000,
+        proximityMinimumSpeed: 150_000,
+        steeringDegreesPerSecond: 180,
+        ...cruiseConfig,
+      },
+    }),
+  );
+  environment.travel.cruise = cruise;
+  // As in the game, orbital time advances after cruise and before body motion.
+  f.world.addSystem({
+    fixedUpdate(delta) {
+      record.elapsed += delta;
+      bodyPosition.addMeters([orbitalSpeed * delta, 0, 0]);
+    },
+  });
+  f.world.addSystem({
+    fixedUpdate(delta) {
+      environment.applyCruiseExit(delta);
+      environment.updateCruiseHold();
+      environment.updateBodyMotion(delta);
+      environment.carryCruiseHold(delta);
+    },
+  });
+  f.world.addSystem(new FlightSystem(f.physics));
+  f.world.addSystem(f.dynamics);
+  f.world.addSystem({ fixedUpdate: () => environment.shipFrame.commit() });
+  f.world.addSystem(
+    new AstronomicalFlightSyncSystem({
+      entity: f.entity,
+      coordinates: new AstronomicalCoordinateSystem(),
+      floatingOrigin,
+      isCarried: () => environment.cruiseHold === true,
+    }),
+  );
+  f.world.initialize();
+  const step = () =>
+    f.world.fixedUpdate(1 / 60, { getAction: () => ({ pressed: false }) });
+  const offset = () => f.transform.position.clone().sub(bodyLocalPosition());
+  const localPosition = () =>
+    offset().applyQuaternion(
+      planetaryRotation(moon, record.elapsed).rotation.invert(),
+    );
+  const worldPosition = () =>
+    f.transform.position.clone().add(floatingOrigin.origin);
+  const telemetry = () =>
+    environment.getFlightTelemetry(
+      f.transform,
+      flight,
+      environment.getDynamicsBody(),
+    );
+  const drive = f.world.getComponent(f.entity, PropulsionStateComponent);
+  step();
+  return {
+    ...f,
+    cruise,
+    drive,
+    moon,
+    step,
+    offset,
+    localPosition,
+    worldPosition,
+    astronomical,
+    floatingOrigin,
+    telemetry,
+    environment,
+  };
+}
+
+/** Steps once, returning the ship's world velocity over that step. */
+function steppedVelocity(f) {
+  const start = f.worldPosition();
+  f.step();
+  assert.ok(
+    f.astronomical.position.toVector3().distanceTo(f.worldPosition()) < 0.01,
+    'astronomical position follows the ship across rebases',
+  );
+  return f.worldPosition().sub(start).multiplyScalar(60);
+}
+
+for (const outcome of ['completion', 'cancellation']) {
+  test(`cruise charge ${outcome} stays continuous by a moving, rotating moon`, () => {
+    const f = movingMoonCruiseFixture({
+      altitude: 1_500,
+      rotationPeriodHours: 1,
+      initialFrameCapture: true,
+      cruiseConfig: { proximityEnabled: false, acceleration: 1_000 },
+    });
+    const local = f.localPosition();
+    const rebases = f.floatingOrigin.shiftCount;
+    let velocity = steppedVelocity(f);
+    assert.ok(velocity.length() > 38_000);
+    const next = () => {
+      const current = steppedVelocity(f);
+      // The carried velocity fades by about 320 m/s per step in travel.
+      assert.ok(
+        current.distanceTo(velocity) < 400,
+        `velocity jumped ${current.distanceTo(velocity)} m/s`,
+      );
+      velocity = current;
+    };
+    assert.equal(
+      f.cruise.engage(f.entity, {
+        direction: new THREE.Vector3(0, 0, -1).applyQuaternion(
+          f.transform.rotation,
+        ),
+      }),
+      true,
+    );
+    const steps = outcome === 'cancellation' ? 30 : 100;
+    for (
+      let i = 0;
+      i < steps && f.drive.state === PROPULSION_STATES.CRUISE_CHARGING;
+      i += 1
+    ) {
+      next();
+      assert.ok(f.localPosition().distanceTo(local) < 0.01);
+    }
+    if (outcome === 'cancellation') {
+      f.cruise.disengage(f.entity);
+      for (let i = 0; i < 60; i += 1) next();
+      assert.ok(f.localPosition().distanceTo(local) < 0.01);
+      assert.ok(f.telemetry().planetSurfaceVelocity.length() < 1);
+    } else {
+      assert.equal(f.drive.state, PROPULSION_STATES.CRUISE_ACCELERATION);
+      for (let i = 0; i < 150; i += 1) next();
+      assert.ok(f.localPosition().distanceTo(local) > 1_000);
+    }
+    assert.ok(f.floatingOrigin.shiftCount > rebases);
+    f.world.dispose();
+  });
+}
+
+test('cruise charge near a gas giant follows its orbital motion', () => {
+  const f = movingMoonCruiseFixture({ altitude: 100_000, gasGiant: true });
+  f.cruise.engage(f.entity, {
+    direction: new THREE.Vector3(0, 0, -1).applyQuaternion(
+      f.transform.rotation,
+    ),
+  });
+  const offset = f.offset();
+  for (let i = 0; i < 30; i += 1) steppedVelocity(f);
+  assert.ok(f.offset().distanceTo(offset) < 0.01);
+  f.world.dispose();
+});
+
+test('station-relative cruise charge is not carried by the planet frame', () => {
+  const f = movingMoonCruiseFixture({
+    altitude: 1_500,
+    initialFrameCapture: true,
+  });
+  f.environment.stationAssistActive = true;
+  f.cruise.engage(f.entity, {
+    direction: new THREE.Vector3(0, 0, -1).applyQuaternion(
+      f.transform.rotation,
+    ),
+  });
+  steppedVelocity(f);
+  assert.equal(f.environment.shipFrame.parent, null);
+  assert.ok(steppedVelocity(f).length() < 1);
+  f.world.dispose();
+});
+
+for (const exit of ['arrival', 'cancel', 'charge cancel']) {
+  test(`cruise ${exit} hands off without drift from a moving moon`, () => {
+    const f = movingMoonCruiseFixture();
+    assert.ok(f.telemetry().planetSurfaceVelocity.length() > 38_000);
+    assert.equal(
+      f.cruise.engage(f.entity, { destinationId: f.moon.id }),
+      true,
+    );
+    if (exit === 'charge cancel') f.step();
+    if (exit === 'cancel') for (let i = 0; i < 90; i += 1) f.step();
+    if (exit !== 'arrival') f.cruise.disengage(f.entity);
+    for (let i = 0; i < 1_200; i += 1) {
+      if (
+        [PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+          f.drive.state,
+        )
+      )
+        break;
+      f.step();
+    }
+    f.step();
+    const telemetry = f.telemetry();
+    assert.equal(telemetry.activeFrame, f.moon.id);
+    assert.ok(
+      telemetry.planetSurfaceVelocity.length() < 1,
+      `surface velocity ${telemetry.planetSurfaceVelocity.length()} m/s`,
+    );
+    const altitude = f.offset().length();
+    for (let i = 0; i < 120; i += 1) f.step();
+    assert.ok(Math.abs(f.offset().length() - altitude) < 1);
+    assert.ok(f.telemetry().planetSurfaceVelocity.length() < 1);
+    f.world.dispose();
+  });
+}
 
 test('distant exploration does not accelerate orbital motion into collision sweep drift', () => {
   const world = new World();

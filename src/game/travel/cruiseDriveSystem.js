@@ -15,10 +15,13 @@ const FORWARD = new THREE.Vector3(0, 0, -1);
 
 const DEFAULT_CONFIG = Object.freeze({
   chargingSeconds: 1.5,
+  departureCarrySeconds: 2,
   acceleration: 25_000,
   deceleration: 40_000,
   maximumSpeed: 250_000,
   minimumEngagementDistance: 50_000,
+  minimumDepartureAltitude: 1_000,
+  stationArrivalDistance: 100_000,
   arrivalSafetyDistance: 20_000,
   terrainClearanceMetres: 0,
   atmosphereClearanceMetres: 0,
@@ -41,6 +44,10 @@ export class CruiseDriveSystem {
     coordinates,
     getDestination,
     getSafetyBodies = () => [],
+    getDepartureSurface = () => null,
+    onStationArrival = () => {},
+    onExit = () => {},
+    getDepartureVelocity = () => null,
     getControlledEntity = () => null,
     config = {},
   } = {}) {
@@ -53,6 +60,10 @@ export class CruiseDriveSystem {
     this.coordinates = coordinates;
     this.getDestination = getDestination;
     this.getSafetyBodies = getSafetyBodies;
+    this.getDepartureSurface = getDepartureSurface;
+    this.onStationArrival = onStationArrival;
+    this.onExit = onExit;
+    this.getDepartureVelocity = getDepartureVelocity;
     this.getControlledEntity = getControlledEntity;
     this.elapsed = new Map();
   }
@@ -102,10 +113,6 @@ export class CruiseDriveSystem {
       drive.warning = 'CRUISE DESTINATION UNAVAILABLE';
       return false;
     }
-    if (target?.cruiseSupported === false) {
-      drive.warning = 'CRUISE TO STATIONS NOT SUPPORTED';
-      return false;
-    }
     if (direction && !direction.isVector3) {
       throw new TypeError('Cruise direction must be a Vector3.');
     }
@@ -122,12 +129,52 @@ export class CruiseDriveSystem {
     const targetPosition = target
       ? this.destinationPosition(target, position.frameId)
       : null;
+    const station = target?.kind === 'station';
+    const distance = target ? position.position.distanceTo(targetPosition) : 0;
     if (
       target &&
-      position.position.distanceTo(targetPosition) <
-        this.config.minimumEngagementDistance
+      (station
+        ? distance <= this.config.stationArrivalDistance
+        : distance < this.config.minimumEngagementDistance)
     ) {
       drive.warning = 'TOO CLOSE TO ENGAGE CRUISE';
+      return false;
+    }
+    const surface = this.getDepartureSurface(entity);
+    const forward = FORWARD.clone()
+      .applyQuaternion(
+        this.world.getComponent(entity, TransformComponent).rotation,
+      )
+      .normalize();
+    if (surface && surface.altitude < this.config.minimumDepartureAltitude) {
+      drive.warning = `CRUISE REQUIRES ${this.config.minimumDepartureAltitude} M SURFACE ALTITUDE`;
+      return false;
+    }
+    const safetyBodies = this.resolveSafetyBodies(0, position);
+    const surfaceBody = safetyBodies.find((body) => body.id === surface?.id);
+    const departureBody =
+      surfaceBody &&
+      surfaceBody.position.distanceTo(position.position) <=
+        surfaceBody.safetyRadiusMetres + this.getAdditionalClearance()
+        ? surface.id
+        : null;
+    if (
+      (departureBody || surface?.nearSurface) &&
+      forward.dot(surface.up) <= 0
+    ) {
+      drive.warning = 'CRUISE REQUIRES A HEADING AWAY FROM THE SURFACE';
+      return false;
+    }
+    if (
+      station &&
+      this.isStationPathObstructed(
+        position,
+        targetPosition,
+        departureBody,
+        safetyBodies,
+      )
+    ) {
+      drive.warning = 'CRUISE PATH OBSTRUCTED';
       return false;
     }
     drive.state = PROPULSION_STATES.CRUISE_CHARGING;
@@ -147,6 +194,9 @@ export class CruiseDriveSystem {
         : null,
       cancelling: false,
       aimLockId: null,
+      departureBody,
+      departing: false,
+      carry: null,
     });
     const flight = this.world.getComponent(entity, SpaceshipFlightComponent);
     this.previousSteeringLimit.set(
@@ -175,6 +225,7 @@ export class CruiseDriveSystem {
       this.elapsed.delete(entity);
       this.targets.delete(entity);
       this.setExternalMovement(entity, false);
+      this.onExit(entity, null);
       return true;
     }
     if (!isCruising(drive.state)) return false;
@@ -275,6 +326,8 @@ export class CruiseDriveSystem {
         if (drive.progress >= 1) {
           drive.state = PROPULSION_STATES.CRUISE_ACCELERATION;
           drive.progress = 0;
+          const target = this.targets.get(entity);
+          if (target) target.departing = true;
         }
       } else if (isCruising(drive.state)) {
         this.advanceCruise(entity, delta);
@@ -291,6 +344,12 @@ export class CruiseDriveSystem {
       AstronomicalPositionComponent,
     );
     const targetState = this.targets.get(entity);
+    if (targetState?.departing) {
+      targetState.departing = false;
+      const velocity = this.getDepartureVelocity(entity);
+      targetState.carry = velocity ? { velocity, elapsed: 0 } : null;
+    }
+    const carryStep = this.consumeCarry(targetState, delta);
     const target = targetState?.destinationId
       ? this.getDestination(targetState.destinationId)
       : null;
@@ -299,6 +358,36 @@ export class CruiseDriveSystem {
       return;
     }
     const safetyBodies = this.resolveSafetyBodies(delta, positionComponent);
+    const station = target?.kind === 'station';
+    const targetPosition = target
+      ? this.destinationPosition(target, positionComponent.frameId)
+      : null;
+    const nextTarget = station ? this.getDestination(target.id, delta) : null;
+    if (station && !nextTarget) {
+      this.disengage(entity, 'DESTINATION LOST; DRIVE DISENGAGED');
+      return;
+    }
+    const nextTargetPosition = nextTarget
+      ? this.destinationPosition(nextTarget, positionComponent.frameId)
+      : targetPosition;
+    const targetVelocity =
+      station && delta > 0
+        ? nextTargetPosition
+            .relativeTo(targetPosition)
+            .multiplyScalar(1 / delta)
+        : new THREE.Vector3();
+    if (
+      station &&
+      !targetState.cancelling &&
+      this.isStationPathObstructed(
+        positionComponent,
+        targetPosition,
+        targetState.departureBody,
+        safetyBodies,
+      )
+    ) {
+      this.disengage(entity, 'CRUISE PATH OBSTRUCTED');
+    }
     let speedLimit = this.config.maximumSpeed;
     if (this.config.proximityEnabled) {
       let nearest = null;
@@ -326,15 +415,14 @@ export class CruiseDriveSystem {
     let targetOffset = null;
     let safeDistance = 0;
     if (target) {
-      targetOffset = this.destinationPosition(
-        target,
-        positionComponent.frameId,
-      ).relativeTo(positionComponent.position);
-      safeDistance =
-        Math.max(0, target.radiusMetres ?? 0) + this.getAdditionalClearance();
+      targetOffset = targetPosition.relativeTo(positionComponent.position);
+      safeDistance = station
+        ? this.config.stationArrivalDistance
+        : Math.max(0, target.radiusMetres ?? 0) + this.getAdditionalClearance();
       if (targetOffset.length() <= safeDistance) {
-        this.pushOutsideSafetyBoundary(entity, targetOffset, safeDistance);
-        this.finishArrival(entity);
+        if (!station)
+          this.pushOutsideSafetyBoundary(entity, targetOffset, safeDistance);
+        this.finishArrival(entity, station ? targetVelocity : null);
         return;
       }
       const brakingDistance =
@@ -412,8 +500,26 @@ export class CruiseDriveSystem {
     const forward = FORWARD.clone()
       .applyQuaternion(transform.rotation)
       .normalize();
+    const departure = safetyBodies.find(
+      (body) => body.id === targetState?.departureBody,
+    );
+    if (departure) {
+      const outward = positionComponent.position.relativeTo(departure.position);
+      if (
+        outward.length() >
+        departure.safetyRadiusMetres + this.getAdditionalClearance()
+      ) {
+        targetState.departureBody = null;
+      } else if (outward.dot(forward) <= 0 && !targetState.cancelling) {
+        this.disengage(
+          entity,
+          'CRUISE REQUIRES A HEADING AWAY FROM THE SURFACE',
+        );
+      }
+    }
     const approachingBody = safetyBodies.find(
       (body) =>
+        body.id !== targetState?.departureBody &&
         (this.config.proximityEnabled ||
           body.id !== targetState?.destinationId) &&
         this.isWithinBrakingDistance(
@@ -422,6 +528,7 @@ export class CruiseDriveSystem {
           forward,
           drive.cruiseSpeed,
           delta,
+          carryStep,
         ),
     );
     if (approachingBody && !targetState?.cancelling) {
@@ -436,13 +543,26 @@ export class CruiseDriveSystem {
             : PROPULSION_STATES.CRUISE_TRAVEL;
     }
     const previousSpeed = drive.cruiseSpeed;
-    const desiredSpeed = targetState?.cancelling
+    let desiredSpeed = targetState?.cancelling
       ? 0
       : this.config.proximityEnabled
         ? speedLimit
-        : drive.state === PROPULSION_STATES.CRUISE_DECELERATION
-          ? 0
-          : this.config.maximumSpeed;
+        : station
+          ? this.config.maximumSpeed
+          : drive.state === PROPULSION_STATES.CRUISE_DECELERATION
+            ? 0
+            : this.config.maximumSpeed;
+    if (station && !targetState.cancelling) {
+      const remaining = Math.max(0, targetOffset.length() - safeDistance);
+      const radialSpeed = targetVelocity.dot(targetOffset.clone().normalize());
+      const arrivalSpeed = Math.max(
+        0,
+        radialSpeed + Math.sqrt(2 * this.config.deceleration * remaining),
+      );
+      desiredSpeed = Math.min(desiredSpeed, arrivalSpeed);
+      if (drive.cruiseSpeed > desiredSpeed)
+        drive.state = PROPULSION_STATES.CRUISE_DECELERATION;
+    }
     drive.cruiseSpeed =
       drive.cruiseSpeed > desiredSpeed
         ? Math.max(
@@ -459,21 +579,45 @@ export class CruiseDriveSystem {
       return;
     }
     const distance = ((previousSpeed + drive.cruiseSpeed) / 2) * delta;
-    let boundedDistance = targetOffset
-      ? safeTravelDistance(targetOffset, forward, distance, safeDistance)
-      : distance;
+    let boundedDistance =
+      targetOffset && !station
+        ? safeTravelDistance(targetOffset, forward, distance, safeDistance)
+        : distance;
     let hitSafetyBoundary = false;
     let hitDestinationBoundary = false;
     let earliestFraction = 1;
+    if (station) {
+      const movement = nextTargetPosition
+        .relativeTo(targetPosition)
+        .addScaledVector(forward, -boundedDistance)
+        .sub(carryStep);
+      const fraction = segmentSphereEntryFraction(
+        targetOffset,
+        movement,
+        safeDistance,
+      );
+      if (fraction !== null) {
+        earliestFraction = fraction;
+        hitDestinationBoundary = true;
+      }
+    }
     for (const body of safetyBodies) {
+      if (body.id === targetState?.departureBody) {
+        const outward = positionComponent.position.relativeTo(body.position);
+        const relativeMovement = forward
+          .clone()
+          .multiplyScalar(boundedDistance)
+          .add(carryStep)
+          .sub(body.nextPosition.relativeTo(body.position));
+        if (outward.dot(relativeMovement) > 0) continue;
+      }
       const relativeStart = body.position.relativeTo(
         positionComponent.position,
       );
       const bodyDisplacement = body.nextPosition.relativeTo(body.position);
-      const relativeMovement = bodyDisplacement.addScaledVector(
-        forward,
-        -boundedDistance,
-      );
+      const relativeMovement = bodyDisplacement
+        .addScaledVector(forward, -boundedDistance)
+        .sub(carryStep);
       const entryFraction = segmentSphereEntryFraction(
         relativeStart,
         relativeMovement,
@@ -487,26 +631,40 @@ export class CruiseDriveSystem {
     boundedDistance *= earliestFraction;
     if (boundedDistance <= 0) {
       if (hitDestinationBoundary) {
-        this.finishArrival(entity);
+        this.finishArrival(entity, station ? targetVelocity : null);
       } else if (hitSafetyBoundary) {
-        this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+        this.disengage(
+          entity,
+          drive.warning ?? 'CELESTIAL SAFETY BOUNDARY APPROACH',
+        );
         if (this.config.proximityEnabled) this.finishDisengage(entity);
+      } else if (station) {
+        return;
       } else {
         this.finishArrival(entity);
       }
       return;
     }
-    const displacement = forward.multiplyScalar(boundedDistance);
+    const displacement = forward
+      .multiplyScalar(boundedDistance)
+      .addScaledVector(carryStep, earliestFraction);
     positionComponent.position.addMeters(displacement);
     transform.position.addScaledVector(
       displacement,
       1 / this.config.metresPerLocalUnit,
     );
     drive.travelledMetres += boundedDistance;
+    if (hitDestinationBoundary && !hitSafetyBoundary) {
+      this.finishArrival(entity, targetVelocity);
+      return;
+    }
     if (hitSafetyBoundary) {
       if (hitDestinationBoundary) this.finishArrival(entity);
       else {
-        this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+        this.disengage(
+          entity,
+          drive.warning ?? 'CELESTIAL SAFETY BOUNDARY APPROACH',
+        );
         if (this.config.proximityEnabled) this.finishDisengage(entity);
       }
       if (drive.state === PROPULSION_STATES.COOLDOWN) return;
@@ -524,6 +682,30 @@ export class CruiseDriveSystem {
     }
   }
 
+  /**
+   * True while the ship should still move with its departure frame: during
+   * charging and until the first cruise movement step.
+   */
+  isHoldingDeparture(entity) {
+    return (
+      this.targets.get(entity)?.departing === true ||
+      this.world.getComponent(entity, PropulsionStateComponent)?.state ===
+        PROPULSION_STATES.CRUISE_CHARGING
+    );
+  }
+
+  /** Returns this step's share of the linearly fading departure velocity. */
+  consumeCarry(targetState, delta) {
+    const carry = targetState?.carry;
+    const seconds = this.config.departureCarrySeconds;
+    if (!carry || carry.elapsed >= seconds) return new THREE.Vector3();
+    const step = carry.velocity
+      .clone()
+      .multiplyScalar((1 - carry.elapsed / seconds) * delta);
+    carry.elapsed += delta;
+    return step;
+  }
+
   finishDisengage(entity) {
     const drive = this.getDrive(entity);
     drive.cruiseSpeed = 0;
@@ -536,9 +718,10 @@ export class CruiseDriveSystem {
     this.elapsed.delete(entity);
     this.targets.delete(entity);
     this.setExternalMovement(entity, false);
+    this.onExit(entity, null);
   }
 
-  finishArrival(entity) {
+  finishArrival(entity, stationVelocity = null) {
     const drive = this.getDrive(entity);
     drive.cruiseSpeed = 0;
     drive.cruiseInfluenceName = null;
@@ -547,9 +730,12 @@ export class CruiseDriveSystem {
     drive.state = PROPULSION_STATES.COOLDOWN;
     drive.cooldownRemaining = this.config.cooldownSeconds;
     drive.progress = 0;
+    const destinationId = this.targets.get(entity)?.destinationId ?? null;
     this.elapsed.delete(entity);
     this.targets.delete(entity);
     this.setExternalMovement(entity, false);
+    if (stationVelocity) this.onStationArrival(entity, stationVelocity);
+    else this.onExit(entity, destinationId);
   }
 
   pushOutsideSafetyBoundary(entity, targetOffset, safeDistance) {
@@ -580,8 +766,9 @@ export class CruiseDriveSystem {
       position.distanceTo(
         this.destinationPosition(target, this.getPosition(entity).frameId),
       ) -
-        (target.radiusMetres ?? 0) -
-        this.getAdditionalClearance(),
+        (target.kind === 'station'
+          ? this.config.stationArrivalDistance
+          : (target.radiusMetres ?? 0) + this.getAdditionalClearance()),
     );
     const speed = Math.max(0, drive.cruiseSpeed);
     const acceleration = this.config.acceleration;
@@ -642,6 +829,7 @@ export class CruiseDriveSystem {
     if (!Array.isArray(bodies)) {
       throw new TypeError('Cruise safety-body provider must return an array.');
     }
+
     return bodies.map((body) => {
       if (
         !body?.id ||
@@ -674,13 +862,40 @@ export class CruiseDriveSystem {
     });
   }
 
-  isWithinBrakingDistance(body, shipPosition, forward, speed, delta) {
+  isStationPathObstructed(position, destination, departureBody, bodies) {
+    const offset = destination.relativeTo(position.position);
+    const distance = offset.length();
+    if (distance <= this.config.stationArrivalDistance) return false;
+    const path = offset.multiplyScalar(
+      (distance - this.config.stationArrivalDistance) / distance,
+    );
+    return bodies.some((body) => {
+      const relative = body.position.relativeTo(position.position);
+      if (
+        body.id === departureBody &&
+        relative.length() <
+          body.safetyRadiusMetres + this.getAdditionalClearance() &&
+        relative.dot(path) < 0
+      )
+        return false;
+      return (
+        segmentSphereEntryFraction(
+          relative,
+          path.clone().negate(),
+          body.safetyRadiusMetres + this.getAdditionalClearance(),
+        ) !== null
+      );
+    });
+  }
+
+  isWithinBrakingDistance(body, shipPosition, forward, speed, delta, carryStep) {
     if (speed <= 0 || delta <= 0) return false;
     const bodyVelocity = body.nextPosition
       .relativeTo(body.position)
       .multiplyScalar(1 / delta);
     const relativePosition = body.position.relativeTo(shipPosition);
     const relativeVelocity = bodyVelocity.addScaledVector(forward, -speed);
+    if (carryStep) relativeVelocity.addScaledVector(carryStep, -1 / delta);
     const contactTime = timeToSphereEntry(
       relativePosition,
       relativeVelocity,

@@ -197,6 +197,20 @@ export class PlanetaryExplorationEnvironment {
       },
     });
     this.travel.simulationRate = 1;
+    this.travel.cruise.getDepartureSurface = (entity) =>
+      this.getCruiseDepartureSurface(entity);
+    this.travel.cruise.onExit = (entity, destinationId) =>
+      this.queueCruiseExit(entity, destinationId);
+    this.travel.cruise.getDepartureVelocity = (entity) =>
+      entity === this.travel.flight.entity && this.cruiseHold
+        ? this.cruiseHoldVelocity?.clone()
+        : null;
+    this.travel.astronomicalSync.isCarried = () => this.cruiseHold === true;
+    this.travel.cruise.onStationArrival = (entity, velocity) => {
+      if (entity === this.travel.flight.entity) {
+        this.dynamics.frameDrift.copy(velocity);
+      }
+    };
     this.traffic = new TrafficSimulation(universe, {
       generateSolarSystem: (system) =>
         generator.generateSolarSystem(universe, system),
@@ -247,7 +261,10 @@ export class PlanetaryExplorationEnvironment {
     this.engine.world.removeSystem(flight.flightSystem);
     this.bodyMotionSystem = this.engine.world.addSystem({
       fixedUpdate: (delta) => {
+        this.applyCruiseExit(delta);
+        this.updateCruiseHold();
         this.updateBodyMotion(delta);
+        this.carryCruiseHold(delta);
         this.stationVisuals?.updateColliders();
         this.updateStationVelocityAssist(delta);
       },
@@ -346,6 +363,8 @@ export class PlanetaryExplorationEnvironment {
       this.dynamics.gravityVelocity.set(0, 0, 0);
       this.dynamics.frameDrift.set(0, 0, 0);
       this.resetStationVelocityAssist();
+      this.cruiseExit = null;
+      this.cruiseHold = null;
     };
     this.initialFrameCapture = true;
     this.flightPreparation = this.engine.world.addSystem({
@@ -1104,6 +1123,105 @@ export class PlanetaryExplorationEnvironment {
     this.dynamics.brakeReference = this.dynamics.frameDrift.clone();
   }
 
+  /** Records that cruise released the ship, for the next fixed motion step. */
+  queueCruiseExit(entity, destinationId) {
+    if (entity === this.travel.flight.entity) {
+      this.cruiseExit = { destinationId };
+    }
+  }
+
+  /** Matches the ship to the body it left cruise beside, before frame capture. */
+  applyCruiseExit(delta) {
+    const exit = this.cruiseExit;
+    this.cruiseExit = null;
+    const record = this.travel.currentPresentation;
+    if (!exit || !record || this.shipFrame.parent !== null || delta <= 0) {
+      return;
+    }
+    const world = this.engine.world;
+    const ship = this.travel.flight.entity;
+    if (world.getComponent(ship, SpaceshipFlightComponent).externalMovement) {
+      return;
+    }
+    const velocity = this.cruiseReferenceVelocity(delta, exit.destinationId);
+    if (velocity) this.dynamics.frameDrift.copy(velocity);
+  }
+
+  /**
+   * Velocity of the body a cruise ship should co-move with: the destination if
+   * given, otherwise the nearest planet or moon inside the frame entry radius.
+   */
+  cruiseReferenceVelocity(delta, destinationId = null) {
+    const record = this.travel.currentPresentation;
+    if (!record?.solarSystem || delta <= 0) return null;
+    const transform = this.engine.world.getComponent(
+      this.travel.flight.entity,
+      TransformComponent,
+    );
+    let reference = null;
+    for (const body of record.solarSystem.planets.concat(
+      record.solarSystem.moons,
+    )) {
+      const position = this.getBodyPosition(body.id);
+      const current = record.presentation.destination(body.id, record.elapsed);
+      if (!position || !current) continue;
+      const offset = transform.position.clone().sub(position);
+      const radii = offset.length() / current.radiusMetres;
+      const targeted = body.id === destinationId;
+      const near = radii <= this.shipFrame.enterRadius;
+      if (targeted || (near && (!reference || radii < reference.radii))) {
+        reference = { body, current, offset, radii, near };
+        if (targeted) break;
+      }
+    }
+    if (!reference) return null;
+    const { body, current, offset, near } = reference;
+    const rate = this.travel.simulationRate;
+    const previous = record.presentation.destination(
+      body.id,
+      record.elapsed - delta * rate,
+    );
+    const velocity = current.position
+      .relativeTo(previous.position)
+      .divideScalar(delta);
+    if (near && supportsSolidTerrain(body)) {
+      velocity.add(
+        planetaryRotation(body, record.elapsed)
+          .angularVelocity.multiplyScalar(rate)
+          .cross(offset),
+      );
+    }
+    return velocity;
+  }
+
+  /**
+   * Keeps a charging cruise ship in its planet frame. Decided when charging
+   * starts, so a station-relative departure is left as it is.
+   */
+  updateCruiseHold() {
+    const holding = this.travel.cruise?.isHoldingDeparture(
+      this.travel.flight.entity,
+    );
+    this.cruiseHold = holding
+      ? (this.cruiseHold ?? !this.stationAssistActive)
+      : null;
+  }
+
+  /** Records the departure velocity, moving ships that have no planet frame. */
+  carryCruiseHold(delta) {
+    if (!this.cruiseHold) return;
+    if (this.shipFrame.parent !== null) {
+      this.cruiseHoldVelocity = this.frameVelocity.clone();
+      return;
+    }
+    this.cruiseHoldVelocity = this.cruiseReferenceVelocity(delta);
+    if (this.cruiseHoldVelocity) {
+      this.engine.world
+        .getComponent(this.travel.flight.entity, TransformComponent)
+        .position.addScaledVector(this.cruiseHoldVelocity, delta);
+    }
+  }
+
   updateBodyMotion(delta) {
     const record = this.travel.currentPresentation;
     const bodyId = this.terrain?.selectedBody?.id;
@@ -1157,16 +1275,14 @@ export class PlanetaryExplorationEnvironment {
         : this.engine.world.getComponent(this.planetEntity, TransformComponent)
           .position,
     );
+    // A charging cruise ship stays with its departure frame.
+    const released = flight.externalMovement && !this.cruiseHold;
     const frameDistance =
       body.radiusMetres *
       (this.shipFrame.parent === null
         ? this.shipFrame.enterRadius
         : this.shipFrame.exitRadius);
-    if (
-      this.planetEntity === null &&
-      distance < frameDistance &&
-      !flight.externalMovement
-    ) {
+    if (this.planetEntity === null && distance < frameDistance && !released) {
       this.planetEntity = this.engine.world.createEntity(
         `Planet frame ${bodyId}`,
       );
@@ -1197,8 +1313,8 @@ export class PlanetaryExplorationEnvironment {
             .cross(ship.position.clone().sub(planet.position)),
         );
       // Change velocity bases before carrying the ship through this step's frame motion.
-      if (flight.externalMovement || distance > frameDistance) {
-        if (flight.externalMovement) this.shipFrame.commit();
+      if (released || distance > frameDistance) {
+        if (released) this.shipFrame.commit();
         this.shipFrame.setParent(null, frameVelocity);
       } else if (this.shipFrame.parent === null) {
         this.shipFrame.setParent(this.planetEntity, frameVelocity, {
@@ -1253,6 +1369,7 @@ export class PlanetaryExplorationEnvironment {
         surfaceGravityMS2: this.terrain.descriptor.surfaceGravityMS2,
       });
     }
+
     return {
       id: this.terrain.selectedBody.id,
       name: this.terrain.selectedBody.name,
@@ -1270,6 +1387,32 @@ export class PlanetaryExplorationEnvironment {
       descriptor: this.terrain.descriptor,
       gravity: this.gravity,
       heightSampler: this.terrain.heightSampler,
+    };
+  }
+
+  getCruiseDepartureSurface(entity) {
+    const body = this.getDynamicsBody();
+    const transform = this.engine.world.getComponent(
+      entity,
+      TransformComponent,
+    );
+    if (!body || !transform) return null;
+    const up = transform.position.clone().sub(body.position);
+    const distance = up.length();
+    if (distance === 0) {
+      return { id: body.id, altitude: -body.descriptor.radiusMetres, up };
+    }
+    up.divideScalar(distance);
+    const height = body.heightSampler(toPlanetLocal(up, body).toArray());
+    if (!Number.isFinite(height)) {
+      throw new RangeError('Cruise departure terrain height must be finite.');
+    }
+    const altitude = distance - body.descriptor.radiusMetres - height;
+    return {
+      id: body.id,
+      altitude,
+      up,
+      nearSurface: altitude <= this.dynamics.assistAltitudeMetres,
     };
   }
 

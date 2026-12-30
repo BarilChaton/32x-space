@@ -51,6 +51,6 @@ export function getStationDestination(record, station, time) {
     position,
     positionAu: position.toVector3().divideScalar(METRES_PER_UNIT.au).toArray(),
     radiusMetres: 0,
-    cruiseSupported: false,
+    kind: 'station',
   };
 }

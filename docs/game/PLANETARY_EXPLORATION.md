@@ -269,7 +269,7 @@ generated stations around bodies without solid terrain. Hold S or the gamepad
 left trigger to stop relative to it. Assistance begins within 2 km, ends beyond
 3 km, and changes velocity gradually; a very fast approach still requires
 time and distance to slow down. The starter station retains its existing
-docking behavior. Generated stations support docking but not station cruise.
+docking behavior. Generated stations also support station cruise.
 
 The debug menu (backquote) can teleport a piloted, undocked ship near planets,
 moons and stations in the current system. Arrivals use a clear offset and the

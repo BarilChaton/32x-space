@@ -160,10 +160,9 @@ after cruise ends. Cancel an active drive before clearing its target.
 
 Station targets use the same moving positions as their visuals, including the
 starter station. Their IDs are saved with the existing propulsion state and
-are cleared when changing systems or when no longer available. Cruise to a
-station is not supported: selecting one does not engage cruise, and attempting
-to engage it reports a warning. Fly conventionally or select a celestial
-body for existing cruise behavior. Target changes are unavailable while a
+are cleared when changing systems or when no longer available. Station cruise
+brakes to approximately 100 km from the moving station. An obstructed route is
+rejected or cancelled with a warning. Target changes are unavailable while a
 cruise or jump is already active. No docking functionality is added by the map.
 
 ## Rendering and public APIs

@@ -37,6 +37,7 @@ import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { RetroTravelEffects } from '../src/demos/retroTravelEffects.js';
 import { SectorNavigationDemo } from '../src/demos/sectorNavigationDemo.js';
 import { GameEnvironment } from '../src/game/gameEnvironment.js';
+import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryExplorationEnvironment.js';
 import { InterstellarSystemEnvironment } from '../src/demos/interstellarSystemEnvironment.js';
 import {
   celestialRadiusMetres,
@@ -49,6 +50,9 @@ function createCruiseFixture({
   destination = new SegmentedPosition([0, 0, -100]),
   safetyBodies = [],
   config = {},
+  getDepartureSurface = () => null,
+  stationVelocity = new THREE.Vector3(),
+  onStationArrival = () => {},
   floatingOrigin = null,
   coordinates = new AstronomicalCoordinateSystem(),
 } = {}) {
@@ -79,8 +83,18 @@ function createCruiseFixture({
     new CruiseDriveSystem({
       coordinates,
       getControlledEntity: () => entity,
-      getDestination: (id) => (id === body.id ? body : null),
+      getDestination: (id, delta = 0) =>
+        id === body.id
+          ? {
+              ...body,
+              position: body.position
+                .clone()
+                .addMeters(stationVelocity.clone().multiplyScalar(delta)),
+            }
+          : null,
       getSafetyBodies: () => safetyBodies,
+      getDepartureSurface,
+      onStationArrival,
       config: {
         chargingSeconds: 1,
         acceleration: 10,
@@ -337,19 +351,286 @@ test('engaging cruise or jump clears existing lateral movement', () => {
   jump.world.dispose();
 });
 
-test('station targets remain selected but cannot engage unsupported cruise', () => {
-  const { world, entity, body, cruise } = createCruiseFixture();
-  body.cruiseSupported = false;
-  assert.equal(cruise.setDestination(entity, body.id), true);
-  assert.equal(cruise.engage(entity, { destinationId: body.id }), false);
+test('departure samples rotating terrain and requires 1 km altitude and an outward heading', () => {
+  const planet = {
+    id: 'local-moon',
+    position: new SegmentedPosition([0, 0, 11_400]),
+    nextPosition: new SegmentedPosition([0, 0, 11_400]),
+    radiusMetres: 10_000,
+    safetyRadiusMetres: 10_600,
+  };
+  const fixture = createCruiseFixture({
+    destination: new SegmentedPosition([0, 0, -100_000]),
+    safetyBodies: [planet],
+    config: {
+      chargingSeconds: 0,
+      arrivalSafetyDistance: 5_000,
+      acceleration: 100,
+      autoSteer: false,
+    },
+  });
+  const { world, entity, cruise } = fixture;
+  const transform = world.getComponent(entity, TransformComponent);
+  const rotation = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    Math.PI / 2,
+  );
+  const environment = {
+    engine: { world },
+    dynamics: { assistAltitudeMetres: 250_000 },
+    getDynamicsBody: () => ({
+      id: planet.id,
+      position: new THREE.Vector3(0, 0, 11_400),
+      rotation,
+      descriptor: { radiusMetres: 10_000 },
+      heightSampler: (direction) => {
+        assert.ok(
+          new THREE.Vector3(...direction).distanceTo(
+            new THREE.Vector3(1, 0, 0),
+          ) < 1e-8,
+        );
+        return 400;
+      },
+    }),
+  };
+  cruise.getDepartureSurface = (id) =>
+    PlanetaryExplorationEnvironment.prototype.getCruiseDepartureSurface.call(
+      environment,
+      id,
+    );
   const drive = world.getComponent(entity, PropulsionStateComponent);
-  assert.equal(drive.destinationId, body.id);
-  assert.equal(drive.warning, 'CRUISE TO STATIONS NOT SUPPORTED');
-  body.cruiseSupported = true;
-  assert.equal(cruise.engage(entity, { destinationId: body.id }), true);
-  cruise.disengage(entity);
-  assert.equal(drive.destinationId, body.id);
+  transform.position.z = 1;
+  assert.equal(
+    cruise.engage(entity, { destinationId: fixture.body.id }),
+    false,
+  );
+  assert.match(drive.warning, /1000 M/);
+  transform.position.z = 0;
+  transform.rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+  assert.equal(
+    cruise.engage(entity, { destinationId: fixture.body.id }),
+    false,
+  );
+  assert.match(drive.warning, /AWAY FROM THE SURFACE/);
+  transform.position.z = -50_000;
+  const position = world.getComponent(
+    entity,
+    AstronomicalPositionComponent,
+  ).position;
+  position.addMeters([0, 0, -50_000]);
+  assert.equal(
+    cruise.engage(entity, { destinationId: fixture.body.id }),
+    false,
+  );
+  assert.match(drive.warning, /AWAY FROM THE SURFACE/);
+  transform.position.z = 0;
+  position.addMeters([0, 0, 50_000]);
+  transform.rotation.identity();
+  assert.equal(cruise.engage(entity, { destinationId: fixture.body.id }), true);
+  world.fixedUpdate(0);
+  world.fixedUpdate(1);
+  assert.ok(
+    world
+      .getComponent(entity, AstronomicalPositionComponent)
+      .position.distanceTo(planet.position) > 11_400,
+  );
+  assert.notEqual(drive.state, PROPULSION_STATES.COOLDOWN);
+  transform.rotation.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+  world.fixedUpdate(1);
+  assert.match(drive.warning, /AWAY FROM THE SURFACE/);
   world.dispose();
+});
+
+test('station cruise brakes and arrives 100 km from stationary and moving stations', () => {
+  for (const speed of [0, 300]) {
+    const velocity = new THREE.Vector3(0, 0, -speed);
+    let arrivalVelocity = null;
+    const fixture = createCruiseFixture({
+      destination: new SegmentedPosition([0, 0, -500_000]),
+      stationVelocity: velocity,
+      onStationArrival: (_entity, value) => {
+        arrivalVelocity = value.clone();
+      },
+      config: {
+        chargingSeconds: 0,
+        proximityEnabled: true,
+        autoSteer: false,
+        proximityMinimumSpeed: 10_000,
+        acceleration: 30_000,
+        deceleration: 20_000,
+        maximumSpeed: 100_000,
+      },
+    });
+    const { world, entity, body, cruise } = fixture;
+    body.kind = 'station';
+    const drive = world.getComponent(entity, PropulsionStateComponent);
+    assert.equal(cruise.setDestination(entity, body.id), true);
+    assert.equal(cruise.engage(entity, { destinationId: body.id }), true);
+    world.fixedUpdate(0);
+    let decelerated = false;
+    for (
+      let i = 0;
+      i < 2_000 && drive.state !== PROPULSION_STATES.COOLDOWN;
+      i += 1
+    ) {
+      const previousSpeed = drive.cruiseSpeed;
+      world.fixedUpdate(0.1);
+      body.position.addMeters(velocity.clone().multiplyScalar(0.1));
+      if (drive.cruiseSpeed > 0 && drive.cruiseSpeed < previousSpeed)
+        decelerated = true;
+    }
+    const ship = world.getComponent(
+      entity,
+      AstronomicalPositionComponent,
+    ).position;
+    assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
+    assert.ok(decelerated);
+    assert.ok(Math.abs(ship.distanceTo(body.position) - 100_000) < 100);
+    assert.ok(arrivalVelocity.distanceTo(velocity) < 1e-6);
+    world.dispose();
+  }
+});
+
+test('station cruise rejects blocked routes and cancels when a route becomes blocked', () => {
+  for (const id of ['star', 'planet', 'moon']) {
+    const obstacle = {
+      id,
+      position: new SegmentedPosition([0, 0, -250_000]),
+      nextPosition: new SegmentedPosition([0, 0, -250_000]),
+      radiusMetres: 10_000,
+    };
+    const fixture = createCruiseFixture({
+      destination: new SegmentedPosition([0, 0, -500_000]),
+      safetyBodies: [obstacle],
+      config: {
+        chargingSeconds: 0,
+        acceleration: 10_000,
+        deceleration: 10_000,
+        maximumSpeed: 20_000,
+      },
+    });
+    fixture.body.kind = 'station';
+    const drive = fixture.world.getComponent(
+      fixture.entity,
+      PropulsionStateComponent,
+    );
+    assert.equal(
+      fixture.cruise.engage(fixture.entity, { destinationId: fixture.body.id }),
+      false,
+    );
+    assert.equal(drive.warning, 'CRUISE PATH OBSTRUCTED');
+    obstacle.position.addMeters([100_000, 0, 0]);
+    obstacle.nextPosition.copy(obstacle.position);
+    assert.equal(
+      fixture.cruise.engage(fixture.entity, { destinationId: fixture.body.id }),
+      true,
+    );
+    fixture.world.fixedUpdate(0);
+    fixture.world.fixedUpdate(1);
+    obstacle.position.addMeters([-100_000, 0, 0]);
+    obstacle.nextPosition.copy(obstacle.position);
+    fixture.world.fixedUpdate(1);
+    assert.equal(drive.warning, 'CRUISE PATH OBSTRUCTED');
+    assert.ok(
+      [
+        PROPULSION_STATES.CRUISE_DECELERATION,
+        PROPULSION_STATES.COOLDOWN,
+      ].includes(drive.state),
+    );
+    const ship = fixture.world.getComponent(
+      fixture.entity,
+      AstronomicalPositionComponent,
+    ).position;
+    assert.ok(ship.distanceTo(obstacle.position) > obstacle.radiusMetres);
+    fixture.world.dispose();
+  }
+});
+
+test('station cruise sweeps moving obstructions crossing the ship path', () => {
+  const obstacle = {
+    id: 'moving-moon',
+    position: new SegmentedPosition([20_000, 0, -5_000]),
+    nextPosition: new SegmentedPosition([-20_000, 0, -5_000]),
+    radiusMetres: 10_000,
+  };
+  const fixture = createCruiseFixture({
+    destination: new SegmentedPosition([0, 0, -500_000]),
+    safetyBodies: [obstacle],
+    config: {
+      chargingSeconds: 0,
+      acceleration: 10_000,
+      deceleration: 10_000,
+      maximumSpeed: 20_000,
+    },
+  });
+  fixture.body.kind = 'station';
+  assert.equal(
+    fixture.cruise.engage(fixture.entity, { destinationId: fixture.body.id }),
+    true,
+  );
+  fixture.world.fixedUpdate(0);
+  fixture.world.fixedUpdate(1);
+  const drive = fixture.world.getComponent(
+    fixture.entity,
+    PropulsionStateComponent,
+  );
+  assert.equal(drive.warning, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+  assert.equal(drive.state, PROPULSION_STATES.CRUISE_DECELERATION);
+  assert.ok(drive.travelledMetres < 5_000);
+  fixture.world.dispose();
+});
+
+test('station arrival uses its position and velocity in the ship reference frame', () => {
+  const coordinates = new AstronomicalCoordinateSystem();
+  coordinates.setFramePose('stellar', { position: [1_000_000, 0, 0] });
+  const velocity = new THREE.Vector3(0, 0, -200);
+  let arrived = null;
+  const fixture = createCruiseFixture({
+    coordinates,
+    destination: new SegmentedPosition([1_000_000, 0, -300_000]),
+    stationVelocity: velocity,
+    onStationArrival: (_entity, value) => {
+      arrived = value.clone();
+    },
+    config: {
+      chargingSeconds: 0,
+      acceleration: 20_000,
+      deceleration: 20_000,
+      maximumSpeed: 50_000,
+    },
+  });
+  fixture.body.kind = 'station';
+  fixture.body.frameId = 'sector';
+  assert.equal(
+    fixture.cruise.engage(fixture.entity, { destinationId: fixture.body.id }),
+    true,
+  );
+  fixture.world.fixedUpdate(0);
+  const drive = fixture.world.getComponent(
+    fixture.entity,
+    PropulsionStateComponent,
+  );
+  for (
+    let i = 0;
+    i < 2_000 && drive.state !== PROPULSION_STATES.COOLDOWN;
+    i += 1
+  ) {
+    fixture.world.fixedUpdate(0.1);
+    fixture.body.position.addMeters(velocity.clone().multiplyScalar(0.1));
+  }
+  const ship = fixture.world.getComponent(
+    fixture.entity,
+    AstronomicalPositionComponent,
+  ).position;
+  const target = coordinates.convert(
+    fixture.body.position,
+    'sector',
+    'stellar',
+  );
+  assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
+  assert.ok(Math.abs(ship.distanceTo(target) - 100_000) < 100);
+  assert.ok(arrived.distanceTo(velocity) < 1e-6);
+  fixture.world.dispose();
 });
 
 test('cruise action engages once through the fixed-step action interface', () => {

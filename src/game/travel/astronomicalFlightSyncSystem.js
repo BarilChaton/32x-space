@@ -13,6 +13,7 @@ export class AstronomicalFlightSyncSystem {
     coordinates,
     floatingOrigin = null,
     metresPerLocalUnit = 1,
+    isCarried = () => false,
   }) {
     if (
       !Number.isInteger(entity) ||
@@ -28,6 +29,8 @@ export class AstronomicalFlightSyncSystem {
     this.coordinates = coordinates;
     this.floatingOrigin = floatingOrigin;
     this.metresPerLocalUnit = metresPerLocalUnit;
+    // Externally driven ships still publish movement inherited from a frame.
+    this.isCarried = isCarried;
     this.previousPosition = null;
     this.previousAstronomicalPosition = null;
     this.previousOrigin = new THREE.Vector3();
@@ -59,7 +62,7 @@ export class AstronomicalFlightSyncSystem {
     );
     if (!transform || !flight || !astronomical) return;
     const origin = this.floatingOrigin?.origin ?? new THREE.Vector3();
-    if (flight.externalMovement) {
+    if (flight.externalMovement && !this.isCarried()) {
       this.previousPosition.copy(transform.position);
       this.previousAstronomicalPosition.copy(astronomical.position);
       this.previousOrigin.copy(origin);

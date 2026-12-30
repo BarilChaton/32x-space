@@ -95,6 +95,35 @@ lock tracks the moving body, but deliberate steering can override and release
 it. It does not change the selected navigation destination; independent free
 look does not acquire a lock. The HUD identifies the locked body.
 
+Planetary departure requires at least 1 km above the sampled local terrain.
+Within the surface-assistance altitude or the local body's safety envelope,
+the ship must point away from the surface; the drive permits outward escape
+without disabling collision checks for other bodies. Terrain sampling accounts
+for the body's rotation.
+
+While cruise charges, the planetary exploration ship stays in its departure
+body's frame, following its orbital motion and rotation so its body-local
+position holds still; pilot-controlled speed pauses until travel or
+cancellation. Gas and ice giants have no planet frame, so only their orbital
+motion is followed. When travel begins, the carried velocity fades linearly to
+zero over `departureCarrySeconds` (2 by default, 0 disables it) and is included
+in the swept safety checks. A charge started under station velocity assistance
+is not carried.
+
+Station targets use their moving positions and brake to approximately 100 km
+from the station. The route to that boundary is checked against celestial
+safety envelopes before charging and during travel; an obstructed route
+produces a warning and cancels cruise. Arrival transfers station velocity to
+conventional flight in the planetary exploration environment.
+
+Every other cruise exit (planet or moon arrival, safety-boundary stop, and
+cancellation during charging or travel) makes the planetary exploration ship
+co-move with a reference body: the arrival target, otherwise the nearest planet
+or moon within the planet frame's entry radius. The inherited velocity is the
+body's orbital velocity, plus surface rotation for solid bodies within that
+radius. Ship position is unchanged. Without a reference body the ship is left at
+rest in system axes.
+
 In the travel demo, the drive accelerates to its configured maximum, estimates braking distance
 from current speed, and automatically enters deceleration before the safety
 boundary. Each fixed-step movement is swept against all stars, planets and moons
@@ -147,7 +176,9 @@ configured cruise steering rate.
 Core `CruiseDriveSystem` tuning defaults are charging 1.5 seconds,
 acceleration 25,000 m/s², deceleration 40,000 m/s², maximum speed 250,000 m/s,
 minimum engagement distance 50,000 m, arrival safety distance 20,000 m, and
-terrain/atmosphere clearances of 0 m and cooldown 3 seconds. Integrations that
+terrain/atmosphere clearances of 0 m and cooldown 3 seconds. The minimum
+surface departure altitude is 1,000 m and station arrival distance is
+100,000 m. Integrations that
 need system-wide protection provide `getSafetyBodies(deltaSeconds)`, returning
 each body's stable ID, frame, start and end `SegmentedPosition`, and physical
 `radiusMetres`. The integrated demo supplies all stars, planets and moons from
@@ -158,7 +189,9 @@ local scale and is `1` for the integrated metre-scale travel renderer.
 Cruise APIs:
 
 - `new CruiseDriveSystem({ coordinates, getDestination, getControlledEntity,
-config })`
+getSafetyBodies, getDepartureSurface, getDepartureVelocity, onStationArrival,
+onExit, config })`
+- `isHoldingDeparture(entity)`
 - `setDestination(entity, stableBodyId)`
 - `engage(entity, { destinationId, direction })`
 - `disengage(entity, warning)`
@@ -166,6 +199,17 @@ config })`
 
 ETA is an approximate acceleration/cruise/braking estimate based on the
 current target pose. Arbitrary directions do not have a destination ETA.
+`getDestination(id, deltaSeconds)` supplies a predicted position for moving
+station arrival. `getDepartureSurface(entity)` supplies the sampled altitude,
+body ID, world-space up vector and optional `nearSurface` flag;
+`onStationArrival(entity, velocity)` receives
+the station velocity in the ship's astronomical frame.
+`onExit(entity, destinationId)` reports every other release to conventional
+flight; `destinationId` is set only for arrivals.
+`getDepartureVelocity(entity)` returns the velocity, in metres per second, that
+a charging ship is being carried with, or `null`. While `isHoldingDeparture` is
+true the integration moves the ship, and `AstronomicalFlightSyncSystem` must be
+told so through its `isCarried` option.
 
 ## Interstellar jumps
 
