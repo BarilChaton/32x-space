@@ -124,7 +124,11 @@ export class StationTradeRoute {
  * Preview the best next trade without changing markets or trader state.
  * The caller supplies the trader's jump range and estimated cost.
  */
-  planNextTrade({ jumpRangeLy, jumpCostPerLy = 0 }) {
+  planNextTrade({
+    jumpRangeLy,
+    jumpCostPerLy = 0,
+    jumpDurationSeconds = 30,
+  }) {
     if (
       !this.universe ||
       this.phase !== 'buying' ||
@@ -133,7 +137,7 @@ export class StationTradeRoute {
       return null;
     }
 
-    return findBestTradePlan({
+    const plan = findBestTradePlan({
       universe: this.universe,
       sourceStationId: this.route.sourceStationId,
       market: this.market,
@@ -141,6 +145,16 @@ export class StationTradeRoute {
       jumpRangeLy,
       jumpCostPerLy,
     });
+
+    if (plan?.kind === 'interstellar') {
+      this.traderJump.validateStart(plan.destinationSystemId, {
+        jumpRangeLy,
+        durationSeconds: jumpDurationSeconds,
+        destinationStationId: plan.destinationStationId,
+      });
+    }
+
+    return plan;
   }
 
   /** Advances travel, bay manoeuvres and service exclusively on simulation time. */

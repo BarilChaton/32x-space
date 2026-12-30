@@ -52,4 +52,16 @@ test('a route trader can preview an interstellar trade without changing state', 
   assert.deepEqual(trader.serialize(), traderBefore);
   assert.deepEqual(market.serialize(), marketBefore);
   assert.equal(market.stations.has('remote'), false);
+
+  assert.throws(
+    () =>
+      trader.planNextTrade({
+        jumpRangeLy: 12,
+        jumpDurationSeconds: 0,
+      }),
+    /Invalid trader jump configuration/,
+  );
+
+  assert.deepEqual(trader.serialize(), traderBefore);
+  assert.deepEqual(market.serialize(), marketBefore);
 });

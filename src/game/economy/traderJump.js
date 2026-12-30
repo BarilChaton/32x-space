@@ -30,12 +30,34 @@ export class TraderJump {
     }
   }
 
-  start(destinationSystemId, { jumpRangeLy, durationSeconds }) {
+  validateDestinationStation(destinationSystemId, destinationStationId) {
+    // Older jumps do not contain a destination station.
+    if (destinationStationId == null) return;
+
+    if (
+      typeof destinationStationId !== 'string' ||
+      !destinationStationId ||
+      !Array.isArray(this.universe.stations) ||
+      !this.universe.stations.some(
+        (station) =>
+          station.id === destinationStationId &&
+          station.systemId === destinationSystemId,
+      )
+    ) {
+      throw new TypeError('Trader jump destination station is unavailable');
+    }
+  }
+
+  validateStart(
+    destinationSystemId,
+    { jumpRangeLy, durationSeconds, destinationStationId = null },
+  ) {
     if (this.jump) {
       throw new Error('Trader is already jumping');
     }
 
     this.validateSystem(destinationSystemId);
+    this.validateDestinationStation(destinationSystemId, destinationStationId);
 
     if (destinationSystemId === this.currentSystemId) {
       throw new RangeError('Jump destination must be another system');
@@ -63,11 +85,22 @@ export class TraderJump {
       throw new RangeError('Trader jump is out of range');
     }
 
+    return distanceLy;
+  }
+
+  start(destinationSystemId, options) {
+    this.validateStart(destinationSystemId, options);
+    const { durationSeconds, destinationStationId = null } = options;
+
     this.jump = {
       destinationSystemId,
       durationSeconds,
       elapsedSeconds: 0,
     };
+
+    if (destinationStationId !== null) {
+      this.jump.destinationStationId = destinationStationId;
+    }
   }
 
   /**
@@ -112,6 +145,10 @@ export class TraderJump {
 
     if (data.jump !== null) {
       this.validateSystem(data.jump?.destinationSystemId);
+      this.validateDestinationStation(
+        data.jump?.destinationSystemId,
+        data.jump?.destinationStationId,
+      );
 
       if (
         data.jump.destinationSystemId === data.currentSystemId ||
@@ -129,6 +166,10 @@ export class TraderJump {
         durationSeconds: data.jump.durationSeconds,
         elapsedSeconds: data.jump.elapsedSeconds,
       };
+
+      if (data.jump.destinationStationId != null) {
+        jump.destinationStationId = data.jump.destinationStationId;
+      }
     }
 
     // Replace state only after validation succeeds.

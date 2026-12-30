@@ -67,3 +67,59 @@ test('an out-of-range jump is rejected without changing state', () => {
 
   assert.deepEqual(jump.serialize(), before);
 });
+
+test('a jump can be validated without starting it', () => {
+  const jump = new TraderJump(universe(), 'home');
+  const before = jump.serialize();
+  const options = { jumpRangeLy: 10, durationSeconds: 30 };
+
+  assert.equal(jump.validateStart('near', options), 5);
+  assert.deepEqual(jump.serialize(), before);
+
+  assert.throws(() => jump.validateStart('far', options), RangeError);
+  assert.deepEqual(jump.serialize(), before);
+
+  jump.start('near', options);
+  assert.throws(
+    () => jump.validateStart('near', options),
+    /already jumping/,
+  );
+});
+
+test('a jump preserves and validates its destination station', () => {
+  const world = universe();
+  world.stations = [{ id: 'remote-station', systemId: 'near' }];
+
+  const original = new TraderJump(world, 'home');
+  original.start('near', {
+    jumpRangeLy: 10,
+    durationSeconds: 30,
+    destinationStationId: 'remote-station',
+  });
+  original.fixedUpdate(12);
+
+  const saved = original.serialize();
+  const restored = new TraderJump(world, 'home');
+  restored.restore(saved);
+
+  assert.equal(restored.jump.destinationStationId, 'remote-station');
+  assert.deepEqual(restored.serialize(), saved);
+
+  const invalid = structuredClone(saved);
+  invalid.jump.destinationStationId = 'missing';
+
+  assert.throws(() => restored.restore(invalid), TypeError);
+  assert.deepEqual(restored.serialize(), saved);
+
+  const before = new TraderJump(world, 'home');
+  assert.throws(
+    () =>
+      before.start('near', {
+        jumpRangeLy: 10,
+        durationSeconds: 30,
+        destinationStationId: 'missing',
+      }),
+    TypeError,
+  );
+  assert.equal(before.jump, null);
+});
