@@ -289,6 +289,16 @@ to hide its controls and **EXPAND** to restore them; Escape releases the mouse
 first if it is captured. The performance readout and graph are inside the panel;
 their setting is retained when the panel is minimized and expanded.
 
+Surface rocks retain their existing placement and mining IDs. Most yield stone;
+iron, copper, silicon and crystal occur in locally clustered deposits, in that
+order of decreasing abundance. Iron and copper reflect their relative base
+market values; silicon and crystal do not yet have market prices. Deposit
+sampling uses planet-relative coordinates, independent of terrain LOD and cube
+faces. Mined rock IDs remain depleted after regeneration and loading, including
+IDs from older saves; unmined rocks may have different resources after this
+distribution change. Solid surfaces retain the existing resource eligibility
+rules.
+
 Ship interiors, atmospheric flight forces, new atmospheric effects, and
 additional generated content are not implemented. The exit search samples a
 few sites near the ship; uneven terrain or obstacles can prevent exit.

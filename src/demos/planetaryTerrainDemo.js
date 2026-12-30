@@ -29,6 +29,7 @@ import {
   supportsSolidTerrain,
   terrainReliefBound,
 } from '../game/planets/planetaryTerrain.js';
+import { createPlanetaryOreSampler } from '../game/planets/planetaryOreDeposits.js';
 import {
   colorPlanetaryTerrainChunk,
   createPlanetaryClimateDescriptor,
@@ -65,6 +66,13 @@ import {
 } from '../engine/rendering/cameraRelativeMaterial.js';
 
 const TERRAIN_INPUT_CONTEXT = 'demo.planetary-terrain';
+const ROCK_APPEARANCE = {
+  stone: [0x88847b, 1],
+  iron: [0x9b5b40, 1.15],
+  copper_ore: [0xc28b46, 1],
+  silicon: [0x686ca8, 1],
+  crystal: [0x4ca99d, 1.3],
+};
 const REGIONAL_PLANNING_INTERVAL_MS = 100;
 const ROOTS = 6;
 const FACE_COLORS = {
@@ -2434,17 +2442,7 @@ export class PlanetaryTerrainDemo {
     const scale = new THREE.Vector3();
     const localUp = new THREE.Vector3(0, 1, 0);
 
-    // Every region on the same body gets the same abundance values.
-    const abundanceRandom = new SeededRandom(
-      deriveSeed(
-        this.descriptor.seed,
-        'surface-mineral-abundance',
-        this.selectedBody.id,
-      ),
-    );
-
-    const copperChance = abundanceRandom.float(0.08, 0.2);
-    const siliconChance = abundanceRandom.float(0.08, 0.2);
+    const sampleOre = createPlanetaryOreSampler(this.descriptor.seed, radius);
 
     for (let index = 0; index < rockCount; index += 1) {
       const u = minimumU + random.float() * cellWidth;
@@ -2466,47 +2464,9 @@ export class PlanetaryTerrainDemo {
         ),
       );
 
-      const roll = resourceRandom.float();
-
-      let resource;
-      let colour;
-      let sizeMultiplier;
-
-      if (roll < 0.65) {
-        // Use a separate random sequence so existing rock positions,
-        // shapes, and estimated yields do not change.
-        const mineralRandom = new SeededRandom(
-          deriveSeed(
-            this.descriptor.seed,
-            'surface-extra-mineral',
-            `${face}/${level}/${x}/${y}/${index}`,
-          ),
-        );
-
-        const mineralRoll = mineralRandom.float();
-
-        if (mineralRoll < copperChance) {
-          resource = 'copper_ore';
-          colour = 0xc28b46;
-        } else if (mineralRoll < copperChance + siliconChance) {
-          resource = 'silicon';
-          colour = 0x686ca8;
-        } else {
-          resource = 'stone';
-          colour = 0x88847b;
-        }
-
-        // Match the old stone size to preserve placement.
-        sizeMultiplier = 1;
-      } else if (roll < 0.92) {
-        resource = 'iron';
-        colour = 0x9b5b40;
-        sizeMultiplier = 1.15;
-      } else {
-        resource = 'crystal';
-        colour = 0x4ca99d;
-        sizeMultiplier = 1.3;
-      }
+      resourceRandom.float(); // Preserve the existing shape and yield sequence.
+      const resource = sampleOre(direction.toArray());
+      const [colour, sizeMultiplier] = ROCK_APPEARANCE[resource];
 
       const width =
         random.float(0.35, 2.5) * sizeMultiplier;
