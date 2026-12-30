@@ -42,6 +42,7 @@ export class PlanetaryFlightDynamicsSystem {
     gravityScale = 0.2,
     gravityDamping = 1.5,
     surfaceSweepStep = 2,
+    surfaceDriftRelease = 80,
   }) {
     if (
       !Number.isInteger(entity) ||
@@ -60,6 +61,7 @@ export class PlanetaryFlightDynamicsSystem {
         surfaceSteeringSmoothing,
         gravityDamping,
         surfaceSweepStep,
+        surfaceDriftRelease,
       ].some((value) => !Number.isFinite(value) || value <= 0) ||
       !Number.isFinite(gravityScale) ||
       gravityScale < 0
@@ -89,6 +91,10 @@ export class PlanetaryFlightDynamicsSystem {
     this.frameDrift = new THREE.Vector3();
     this.brakeReference = null;
     this.bodyId = null;
+    this.surfaceDriftRelease = surfaceDriftRelease;
+    this.surfaceBlend = 0;
+    /** Set while another system, such as station assist, owns frameDrift. */
+    this.holdDrift = false;
   }
 
   initialize(world) {
@@ -128,6 +134,7 @@ export class PlanetaryFlightDynamicsSystem {
           THREE.MathUtils.smoothstep(altitude, 0, this.assistAltitudeMetres);
       }
     }
+    this.surfaceBlend = blend;
     for (const key of Object.keys(this.surfaceConfig)) {
       flight.config[key] = THREE.MathUtils.lerp(
         this.spaceConfig[key],
@@ -192,6 +199,7 @@ export class PlanetaryFlightDynamicsSystem {
       this.bodyId = body.id;
       this.gravityVelocity.set(0, 0, 0);
     }
+    if (!this.holdDrift) this.releaseDrift(delta);
 
     const bodyRelativePosition = transform.position.clone().sub(body.position);
     const distance = bodyRelativePosition.length();
@@ -270,6 +278,18 @@ export class PlanetaryFlightDynamicsSystem {
       }
     }
     this.physics.setPose(this.entity, transform.position, transform.rotation);
+  }
+
+  /**
+   * Bleeds momentum inherited from another reference frame, so that forward
+   * flight becomes surface-relative as the ship nears the ground.
+   */
+  releaseDrift(delta) {
+    const change = this.surfaceDriftRelease * this.surfaceBlend * delta;
+    const speed = this.frameDrift.length();
+    if (change > 0 && speed > 0) {
+      this.frameDrift.multiplyScalar(Math.max(0, 1 - change / speed));
+    }
   }
 
   moveDrift(transform, delta) {

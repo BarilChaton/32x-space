@@ -17,6 +17,11 @@ braking are progressively assisted. The navigation HUD's conventional velocity
 uses surface-relative velocity (including gravity and frame drift) throughout
 the nearby planet frame, labeled `SURFACE` with the body name. Assisted takeoff
 shows its actual surface-relative climb speed; landed speed is zero.
+Momentum inherited from another frame (for example after undocking from a
+station, which does not rotate with its planet) is kept above 250 km, then
+released progressively during descent (`surfaceDriftRelease`, at most 80 m/s²)
+so the ship can be brought to rest over the ground. Station velocity assist
+takes precedence near stations.
 On departure the label changes to `SYSTEM` and includes inherited orbital and
 rotational velocity, so the number can change without an actual velocity jump.
 
@@ -92,7 +97,9 @@ assist. Once fully docked, E (gamepad west) exits beside the ship at its assigne
 bay. Enclosed, lit corridors connect every bay to a shared room. Floors, walls
 and ceilings use deterministic station-local geometry and collision cover;
 the docking shafts remain open. Ribs, panels, lights and safety markings frame
-the bays. Corridor supports, panels, cyan lights and amber doorway accents
+the bays. Angular, visual-only guides extend above operational hangar openings:
+blue means available and red means reserved by the player or a trader. The
+legacy starter hangar has the same guide. Corridor supports, panels, cyan lights and amber doorway accents
 frame the routes, with seed-selected benches, crates and maintenance panels
 along the walls. Seeded, role-dependent furniture, wall panels, structural
 supports, cyan lights and amber markings decorate the shared room.

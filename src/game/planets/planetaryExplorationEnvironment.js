@@ -967,7 +967,10 @@ export class PlanetaryExplorationEnvironment {
     this.stationAssistActive = false;
     this.stationAssistId = null;
     this.stationExitVelocity = null;
-    if (this.dynamics) this.dynamics.brakeReference = null;
+    if (this.dynamics) {
+      this.dynamics.brakeReference = null;
+      this.dynamics.holdDrift = false;
+    }
   }
 
   updateStationVelocityAssist(delta) {
@@ -1040,6 +1043,7 @@ export class PlanetaryExplorationEnvironment {
       }
       this.stationAssistActive = false;
       this.stationAssistId = null;
+      this.dynamics.holdDrift = false;
       if (this.stationExitVelocity) {
         const change = baseVelocity.clone().sub(this.stationExitVelocity);
         const length = change.length();
@@ -1065,6 +1069,7 @@ export class PlanetaryExplorationEnvironment {
       return;
     }
     this.stationAssistActive = true;
+    this.dynamics.holdDrift = true;
     this.stationAssistId = nearest.station.id;
     this.stationExitVelocity = null;
     const stationVelocity = nearest.destination.position

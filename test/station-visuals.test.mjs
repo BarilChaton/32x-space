@@ -21,6 +21,7 @@ import {
   StationPortReservations,
 } from '../src/game/stations/stationLayout.js';
 import { generateStationInterior } from '../src/game/stations/stationInterior.js';
+import { StationTradeFleet } from '../src/game/economy/stationTradeFleet.js';
 import {
   generateStationInteriorDetails,
   stationConsolePosition,
@@ -410,6 +411,105 @@ function createScene() {
     },
   };
 }
+
+test('hangar guides track shared reservations, station transforms and cleanup across layouts', () => {
+  const { generator, universe, starter } = createStationFixture();
+  const solarSystem = generator.generateSolarSystem(universe, starter.systemId);
+  for (const layoutVersion of [1, 4, 5]) {
+    const reservations = new Map();
+    const demo = {
+      stationLayoutVersion: layoutVersion,
+      engine: { world: {} },
+      getStationPortReservations(id) {
+        if (!reservations.has(id)) {
+          reservations.set(id, new StationPortReservations(generateExteriorBays({
+            seed: universe.query.findByIdentifier(starter.systemId).seed,
+            stationId: id,
+            layoutVersion,
+          })));
+        }
+        return reservations.get(id);
+      },
+    };
+    const scene = createScene();
+    const visuals = new StationVisuals(scene, universe, demo);
+    visuals.setActiveSystem(starter.systemId, solarSystem);
+    const visual = visuals.visuals[0];
+    const guide = visual.hangarGuides;
+    const [core, glow] = guide.meshes;
+    assert.equal(core.geometry, glow.geometry);
+    assert.equal(core.count, visual.bays.length * guide.segmentsPerBay);
+    assert.equal(guide.meshes.length, 2);
+    assert.equal(visual.group.children.includes(core), true);
+    assert.deepEqual(new THREE.Raycaster().intersectObject(core), []);
+    const matrix = new THREE.Matrix4();
+    glow.geometry.computeBoundingBox();
+    for (const [bayIndex, bay] of visual.bays.entries()) {
+      const shaft = new THREE.Box3(
+        new THREE.Vector3(bay.position[0] - 32, bay.position[1] + bay.gateHeight, bay.position[2] - 32),
+        new THREE.Vector3(bay.position[0] + 32, bay.position[1] + bay.gateHeight + 80, bay.position[2] + 32),
+      );
+      for (let index = 0; index < guide.segmentsPerBay; index++) {
+        glow.getMatrixAt(bayIndex * guide.segmentsPerBay + index, matrix);
+        const bounds = glow.geometry.boundingBox.clone().applyMatrix4(matrix);
+        assert.equal(bounds.intersectsBox(shaft), false, 'guide stays outside the shaft');
+      }
+    }
+    const color = (bayIndex, mesh = core) => {
+      const result = new THREE.Color();
+      mesh.getColorAt(bayIndex * guide.segmentsPerBay, result);
+      return result.getHex();
+    };
+    assert.equal(color(0), 0x55aaff);
+    assert.equal(color(1), 0x55aaff);
+    const [first, second] = visual.bays;
+    assert.equal(visual.portReservations.reserve(first.id, 'player', [12, 5, 20]), true);
+    assert.equal(visual.portReservations.reserve(second.id, 'ai', [12, 5, 20]), true);
+    visuals.update(1, () => new THREE.Vector3(10, 20, 30));
+    assert.equal(color(0), 0xff3d3d);
+    assert.equal(color(1), 0xff3d3d);
+    assert.equal(color(1, glow), 0xff3d3d);
+    assert.equal(color(2), 0x55aaff);
+    assert.equal(visual.portReservations.release(first.id, 'player'), true);
+    visuals.update(1, () => new THREE.Vector3(-500, 60, 700));
+    assert.equal(color(0), 0x55aaff);
+    assert.equal(color(1), 0xff3d3d);
+    const trader = (id, bayId) => ({
+      id,
+      bayId,
+      stationId: visual.id,
+      getReservations: () => visual.portReservations,
+    });
+    StationTradeFleet.replaceReservations(
+      { traders: [trader('ai', second.id)] },
+      { traders: [trader('restored-ai', first.id)] },
+    );
+    visuals.update(1, () => new THREE.Vector3(-500, 60, 700));
+    assert.equal(color(0), 0xff3d3d);
+    assert.equal(color(1), 0x55aaff);
+    assert.equal(visual.portReservations.release(first.id, 'restored-ai'), true);
+    visuals.update(1, () => new THREE.Vector3(-500, 60, 700));
+    assert.equal(color(0), 0x55aaff);
+    assert.deepEqual(visual.group.position, visual.offset.clone().add(new THREE.Vector3(-500, 60, 700)));
+    assert.equal(core.parent, visual.group);
+
+    const disposed = [];
+    for (const [name, resource] of [
+      ['geometry', guide.geometry],
+      ['core', core],
+      ['glow', glow],
+      ['core material', guide.materials[0]],
+      ['glow material', guide.materials[1]],
+    ]) {
+      resource.addEventListener('dispose', () => disposed.push(name));
+    }
+    // The test demo has no physics; no colliders were created.
+    visuals.clear();
+    assert.deepEqual(disposed.sort(), ['core', 'core material', 'geometry', 'glow', 'glow material'].sort());
+    assert.equal(core.parent, null);
+    assert.equal(scene.children.length, 0);
+  }
+});
 
 test('corridor roofs and hangar walls have no coplanar rendered junction faces', () => {
   const { generator, universe, starter } = createStationFixture();

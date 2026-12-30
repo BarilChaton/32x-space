@@ -4,6 +4,7 @@ import { TransformComponent } from '../../engine/ecs/components.js';
 import { VehicleCollisionComponent } from '../../engine/controllers/flightSystem.js';
 import { starterStationId } from './stationGenerator.js';
 import { getStarterStationOffset } from './stationPositions.js';
+import { HangarGuides } from './hangarGuides.js';
 import {
   generateStationLayout,
   StationPortReservations,
@@ -183,6 +184,11 @@ export class StarterStationVisual {
       new StationPortReservations(this.layout.ports);
 
     this.primaryPortId = this.layout.ports[0].id;
+    this.hangarGuides = new HangarGuides(
+      this.group,
+      this.layout.ports.filter((port) => port.operational),
+    );
+    this.hangarGuides.update(this.portReservations);
 
     // Build four exterior districts and their connecting structures.
     // They are solid, but their interiors are not walkable yet.
@@ -1335,6 +1341,7 @@ export class StarterStationVisual {
   }
 
   update(alpha = 1) {
+    this.hangarGuides.update(this.portReservations);
     const travel = this.demo.travel;
     const record = travel.currentPresentation;
 
@@ -1486,6 +1493,7 @@ export class StarterStationVisual {
     this.clearColliders();
     this.demo.engine.scene.remove(this.group);
     this.label.remove();
+    this.hangarGuides.dispose();
 
     for (const geometry of this.geometries) {
       geometry.dispose();

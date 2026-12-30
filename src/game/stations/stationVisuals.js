@@ -11,6 +11,7 @@ import { generateStationInterior } from './stationInterior.js';
 import { generateStationInteriorDetails } from './stationInteriorDetails.js';
 import { TransformComponent } from '../../engine/ecs/components.js';
 import { VehicleCollisionComponent } from '../../engine/controllers/flightSystem.js';
+import { HangarGuides } from './hangarGuides.js';
 
 const METRES_PER_SOLAR_RADIUS = 695_700_000;
 const BOX_FACE_ORDER = [
@@ -69,6 +70,7 @@ export class StationVisuals {
       if (this.demo?.getStationPortReservations) {
         visual.portReservations = this.demo.getStationPortReservations(station.id);
       }
+      visual.hangarGuides.update(visual.portReservations);
       this.visuals.push(visual);
       this.scene.add(this.visuals.at(-1).group);
     }
@@ -79,6 +81,7 @@ export class StationVisuals {
 
   update(alpha, getBodyPosition, docking = null, getShipTransform = null) {
     for (const visual of this.visuals) {
+      visual.hangarGuides.update(visual.portReservations);
       const bodyPosition = getBodyPosition(visual.body.id, alpha);
       if (!bodyPosition) {
         visual.group.visible = false;
@@ -99,6 +102,7 @@ export class StationVisuals {
     for (const visual of this.visuals) {
       this.clearColliders(visual);
       this.scene.remove(visual.group);
+      visual.hangarGuides.dispose();
       for (const mesh of visual.instancedDetails) mesh.dispose();
       for (const geometry of visual.geometries) geometry.dispose();
       for (const material of visual.materials) material.dispose();
@@ -459,6 +463,7 @@ function createStationVisual(
   group.visible = false;
 
   const primaryPortId = `${station.id}/port/primary`;
+  const hangarGuides = new HangarGuides(group, bays);
   return {
     ...station,
     group,
@@ -467,6 +472,7 @@ function createStationVisual(
     geometries,
     materials,
     instancedDetails,
+    hangarGuides,
     solidParts,
     colliderEntities: new Map(),
     bays,

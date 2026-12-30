@@ -3,7 +3,11 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { World } from '../src/engine/ecs/world.js';
 import { TransformComponent } from '../src/engine/ecs/components.js';
-import { ReferenceFrameSystem } from '../src/engine/coordinates/referenceFrameSystem.js';
+import {
+  ReferenceFrameComponent,
+  ReferenceFrameSystem,
+} from '../src/engine/coordinates/referenceFrameSystem.js';
+import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
 import { AstronomicalCoordinateSystem } from '../src/engine/coordinates/astronomicalCoordinates.js';
 import {
   FlightSystem,
@@ -14,7 +18,10 @@ import {
 import { RadialGravityComponent } from '../src/engine/controllers/radialGravity.js';
 import { InterstellarSystemEnvironment } from '../src/demos/interstellarSystemEnvironment.js';
 import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryExplorationEnvironment.js';
-import { PlanetaryFlightDynamicsSystem } from '../src/game/planets/planetaryFlightDynamics.js';
+import {
+  PlanetaryFlightDynamicsSystem,
+  surfaceVelocity,
+} from '../src/game/planets/planetaryFlightDynamics.js';
 import {
   PlanetaryReferenceFrame,
   planetaryRotation,
@@ -375,6 +382,124 @@ test('station entry limits acceleration even while braking', () => {
     f.demo.updateStationVelocityAssist(1 / 60);
     assert.equal(f.demo.stationAssistActive, false);
     assert.equal(f.dynamics.brakeReference, null);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('undocked station velocity is released smoothly on planetary approach', () => {
+  const f = fixture();
+  try {
+    const delta = 1 / 60;
+    const { world } = f.demo.engine;
+    const ship = f.demo.travel.flight.entity;
+    const station = f.demo.stationVisuals.visuals.find(
+      (item) => f.demo.terrain.bodyById.has(item.bodyId),
+    );
+    f.demo.terrain.selectBody(station.bodyId);
+    f.demo.activeBodyId = station.bodyId;
+    const body = f.demo.terrain.selectedBody;
+    // A fast, explicit spin makes the inherited velocity unmistakable.
+    body.rotationPeriodHours = 10;
+    const descriptor = {
+      radiusMetres: body.radiusKm * 1_000,
+      surfaceGravityMS2: 10,
+    };
+    const gravity = new RadialGravityComponent(descriptor);
+    f.dynamics.getBody = () => ({
+      id: body.id,
+      position: f.demo.getBodyPosition(body.id),
+      descriptor,
+      gravity,
+      heightSampler: () => 0,
+    });
+    const origin = new FloatingOriginSystem(world, {
+      frames: f.demo.travel.flight.frames,
+    });
+    origin.registerObject(f.record.presentation.group);
+    const centre = () => f.demo.getBodyPosition(body.id);
+    const spin = () => planetaryRotation(body, f.record.elapsed).angularVelocity;
+    const surfaceSpeed = () =>
+      surfaceVelocity(
+        f.transform,
+        f.flight,
+        f.dynamics.gravityVelocity,
+        f.dynamics.frameDrift,
+      ).length();
+    const step = (input) => {
+      f.record.elapsed += delta;
+      f.demo.updateBodyMotion(delta);
+      f.demo.updateStationVelocityAssist(delta);
+      f.dynamics.prepareFlight();
+      f.flightSystem.fixedUpdate(delta);
+      f.dynamics.fixedUpdate(delta);
+      docking.fixedUpdate(delta, input);
+      f.demo.shipFrame.commit();
+    };
+
+    const docking = new StationDockingSystem(f.demo);
+    f.demo.stationDocking = docking;
+    const relative = new THREE.Vector3(0, 200, 0).applyQuaternion(
+      station.group.quaternion,
+    );
+    f.transform.position.copy(f.destination(station)).add(relative);
+    f.transform.rotation.copy(station.group.quaternion);
+    f.demo.frameBodyId = null;
+    docking.restoreDocked(relative, station);
+    step({ getAction: (action) => ({ pressed: action === 'takeoff' }) });
+    while (docking.busy) step();
+    assert.notEqual(f.demo.shipFrame.parent, null);
+
+    // The station does not rotate with its planet, so the ship inherits -ω×r.
+    const inherited = spin()
+      .cross(f.transform.position.clone().sub(centre()))
+      .length();
+    assert.ok(inherited > 15, `inherited ${inherited}`);
+    assert.ok(Math.abs(surfaceSpeed() - inherited) < 1);
+
+    const moveTo = (position) => {
+      f.demo.travel.flight.frames.teleport(ship, { position });
+    };
+    const radial = () =>
+      f.transform.position.clone().sub(centre()).normalize();
+
+    // Far above the assist band the inherited momentum is left alone.
+    moveTo(centre().addScaledVector(radial(), descriptor.radiusMetres + 400_000));
+    const high = f.dynamics.frameDrift.length();
+    step();
+    assert.ok(Math.abs(f.dynamics.frameDrift.length() - high) < 1e-6);
+
+    moveTo(centre().addScaledVector(radial(), descriptor.radiusMetres + 100));
+    let speed = surfaceSpeed();
+    for (
+      let tick = 0;
+      tick < 60 * 60 && f.dynamics.frameDrift.length() > 0;
+      tick++
+    ) {
+      // Rebasing mid-approach must neither move the ship nor change velocity.
+      if (tick === 5) {
+        const offset = f.transform.position.clone().sub(centre());
+        assert.ok(origin.rebase(new THREE.Vector3(5_000, -3_000, 1_000)));
+        assert.ok(
+          f.transform.position.clone().sub(centre()).distanceTo(offset) < 0.01,
+        );
+      }
+      const local = world
+        .getComponent(ship, ReferenceFrameComponent)
+        .position.clone();
+      const before = f.dynamics.frameDrift.length();
+      step();
+      const moved = world
+        .getComponent(ship, ReferenceFrameComponent)
+        .position.distanceTo(local);
+      // Motion relative to the rotating ground is applied exactly once.
+      assert.ok(moved <= (before + 5) * delta, `moved ${moved}`);
+      assert.ok(Math.abs(surfaceSpeed() - speed) <= 100 * delta, 'no snap');
+      speed = surfaceSpeed();
+    }
+    assert.equal(f.dynamics.frameDrift.length(), 0);
+    // Only the gravity assist remains, well inside the 15 m/s landing limit.
+    assert.ok(speed < 2, `surface speed ${speed}`);
   } finally {
     f.dispose();
   }

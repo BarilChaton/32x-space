@@ -256,6 +256,7 @@ async function fixture(layoutVersion = 4) {
       systemId: 'system',
       bodyId: body.id,
       seed: 'seed',
+      layoutVersion: Math.min(layoutVersion, 4),
     });
   } finally {
     globalThis.document = previousDocument;
@@ -362,6 +363,19 @@ function stationLocal(f, entity, station) {
     .position.clone()
     .sub(f.demo.getBodyPosition(station.bodyId).add(station.offset))
     .applyQuaternion(station.group.quaternion.clone().invert());
+}
+
+function guideColor(station, bayId) {
+  const guide = station.hangarGuides;
+  const index = guide.bays.findIndex((bay) => bay.id === bayId);
+  assert.notEqual(index, -1);
+  const color = new THREE.Color();
+  guide.meshes[0].getColorAt(index * guide.segmentsPerBay, color);
+  return color.getHex();
+}
+
+function updateGuides(f) {
+  f.demo.stationVisuals.update(1, () => new THREE.Vector3());
 }
 
 test('every generated bay supports safe exit, connected walking routes, walls and boarding', async () => {
@@ -825,6 +839,11 @@ test('starter station still captures and undocks using its existing port', async
     f.physics.fixedUpdate(1 / 60);
     f.demo.stationDocking.fixedUpdate(1 / 60);
     assert.equal(f.demo.stationDocking.mode, 'braking');
+    const record = f.demo.travel.currentPresentation;
+    f.demo.travel.currentPresentation = null;
+    station.update();
+    f.demo.travel.currentPresentation = record;
+    assert.equal(guideColor(station, station.primaryPortId), 0xff3d3d);
     for (let tick = 0; tick < 2000 && f.demo.stationDocking.mode !== 'docked'; tick++) {
       station.updateColliders();
       f.physics.fixedUpdate(1 / 60);
@@ -843,8 +862,35 @@ test('starter station still captures and undocks using its existing port', async
     }
     assert.equal(f.demo.stationDocking.mode, 'idle');
     assert.equal(f.flight.motionLocked, false);
+    f.demo.travel.currentPresentation = null;
+    station.update();
+    f.demo.travel.currentPresentation = record;
+    assert.equal(guideColor(station, station.primaryPortId), 0x55aaff);
   } finally {
     f.close();
+  }
+});
+
+test('legacy starter hangar guides follow reservations in every layout version', async () => {
+  for (const version of [1, 2, 3, 4]) {
+    const f = await fixture(version);
+    try {
+      const station = f.demo.starterStation;
+      const bayId = station.primaryPortId;
+      assert.equal(station.hangarGuides.bays.length, 1);
+      assert.equal(guideColor(station, bayId), 0x55aaff);
+      assert.equal(station.portReservations.reserve(bayId, 'trader', [12, 5, 20]), true);
+      const record = f.demo.travel.currentPresentation;
+      f.demo.travel.currentPresentation = null;
+      station.update();
+      assert.equal(guideColor(station, bayId), 0xff3d3d);
+      assert.equal(station.portReservations.release(bayId, 'trader'), true);
+      station.update();
+      assert.equal(guideColor(station, bayId), 0x55aaff);
+      f.demo.travel.currentPresentation = record;
+    } finally {
+      f.close();
+    }
   }
 });
 
@@ -875,6 +921,8 @@ test('route service shares generated bays with player docking and survives visua
     const station = source.demo.stationVisuals.visuals[0];
     const bayId = trader.bayId;
     assert.strictEqual(station.portReservations, trader.getReservations(station.id));
+    updateGuides(source);
+    assert.equal(guideColor(station, bayId), 0xff3d3d);
     assert.throws(
       () => source.demo.stationDocking.restoreDocked(new THREE.Vector3(), station, bayId),
       /unavailable/,
@@ -882,6 +930,7 @@ test('route service shares generated bays with player docking and survives visua
     source.demo.stationVisuals.clear();
     source.demo.stationVisuals.setActiveSystem('system', source.demo.travel.currentPresentation.solarSystem);
     assert.equal(source.demo.stationVisuals.visuals[0].portReservations.owner(bayId), trader.id);
+    assert.equal(guideColor(source.demo.stationVisuals.visuals[0], bayId), 0xff3d3d);
     const playerBay = dockGenerated(source, 1).bay.id;
     const saved = structuredClone(source.demo.captureSaveState().gameState);
     await target.demo.restorePlanetaryExplorationGameState(saved);
@@ -891,6 +940,9 @@ test('route service shares generated bays with player docking and survives visua
     assert.equal(target.demo.stationDocking.mode, 'docked');
     assert.equal(target.demo.stationDocking.reservedPortId, playerBay);
     assert.equal(target.demo.stationVisuals.visuals[0].portReservations.owner(playerBay), String(target.ship));
+    updateGuides(target);
+    assert.equal(guideColor(target.demo.stationVisuals.visuals[0], bayId), 0xff3d3d);
+    assert.equal(guideColor(target.demo.stationVisuals.visuals[0], playerBay), 0xff3d3d);
     trader.fixedUpdate(trader.serviceRemaining);
     restored.fixedUpdate(restored.serviceRemaining);
     assert.deepEqual(restored.serialize(), trader.serialize());
@@ -935,6 +987,8 @@ test('each generated bay has collision clearance and supports docking and releas
       assert.equal(docking.mode, 'braking', bay.id);
       assert.equal(docking.reservedPortId, bay.id);
       assert.equal(station.portReservations.owner(bay.id), String(f.ship));
+      updateGuides(f);
+      assert.equal(guideColor(station, bay.id), 0xff3d3d);
       for (let tick = 0; tick < 2000 && docking.mode !== 'docked'; tick++) {
         docking.fixedUpdate(1 / 60);
         if (!docking.busy) break;
@@ -949,6 +1003,8 @@ test('each generated bay has collision clearance and supports docking and releas
       }
       assert.equal(docking.mode, 'idle', warning);
       assert.equal(station.portReservations.owner(bay.id), null);
+      updateGuides(f);
+      assert.equal(guideColor(station, bay.id), 0x55aaff);
     }
   } finally {
     f.close();
