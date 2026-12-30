@@ -26,6 +26,7 @@ export function createAtmosphereUniforms() {
     tint: { value: new THREE.Color(0xffffff) },
     samples: { value: 8 },
     cameraInside: { value: false },
+    overlayPass: { value: true },
     scatteringEnabled: { value: 0 },
   };
 }
@@ -180,9 +181,21 @@ function validateProfile(profile) {
 /**
  * Renders one data-driven spherical atmosphere in the parent's render frame.
  * The caller owns the profile, stellar direction, and body transform.
+ *
+ * `surface` is the object whose materials use
+ * `configureAtmosphericTerrainMaterial`. While it is visible the shell draws
+ * only the sky behind it, so the ground looks the same from inside and outside
+ * the atmosphere. Otherwise, the shell also overlays the disk seen from space.
  */
 export class AtmosphereRenderer {
-  constructor({ parent, profile, samples = 8, uniforms = null }) {
+  constructor({
+    parent,
+    profile,
+    samples = 8,
+    uniforms = null,
+    surface = null,
+    surfaceElevationMetres = 0,
+  }) {
     if (!parent?.isObject3D) {
       throw new TypeError('An atmospheric profile and parent are required.');
     }
@@ -212,21 +225,32 @@ export class AtmosphereRenderer {
     this.mesh.name = 'Atmospheric scattering';
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 10;
+    this.surface = surface;
+    // Resolved at draw time, after every system has set surface visibility.
+    this.mesh.onBeforeRender = () => this.selectPass();
     parent.add(this.mesh);
     this.options = {};
-    this.setProfile(profile);
+    this.setProfile(profile, { surfaceElevationMetres });
     this.setOptions({ samples });
   }
 
-  /** Reuses the shell and uniform storage for temporary diagnostic profiles. */
-  setProfile(profile) {
+  /**
+   * Reuses the shell and uniform storage for temporary diagnostic profiles.
+   * `surfaceElevationMetres` is the typical ground height above the profile
+   * radius; density is measured from there so raised terrain stays in the air.
+   */
+  setProfile(profile, { surfaceElevationMetres = 0 } = {}) {
     validateProfile(profile);
+    if (!Number.isFinite(surfaceElevationMetres) || surfaceElevationMetres < 0) {
+      throw new RangeError('Surface elevation must be non-negative.');
+    }
     this.profile = profile;
+    this.radiusMetres = profile.radiusMetres + surfaceElevationMetres;
     const physical = profile.physical;
     const visual = profile.visual;
-    this.uniforms.planetRadiusMetres.value = profile.radiusMetres;
+    this.uniforms.planetRadiusMetres.value = this.radiusMetres;
     this.uniforms.scaleHeight.value =
-      physical.scaleHeightMetres / profile.radiusMetres;
+      physical.scaleHeightMetres / this.radiusMetres;
     this.uniforms.density.value = Math.min(
       16,
       physical.surfaceDensityKgM3 / EARTH_REFERENCE_DENSITY_KG_M3,
@@ -237,7 +261,6 @@ export class AtmosphereRenderer {
     this.uniforms.aerosol.value = visual.aerosolDensity;
     this.uniforms.anisotropy.value = visual.anisotropy;
     this.uniforms.tint.value.set(visual.color);
-    this.uniforms.hazeMultiplier.value = visual.hazeIntensity ?? 0;
     this.uniforms.scatteringEnabled.value = 1;
     this.setOptions(this.options);
   }
@@ -289,16 +312,14 @@ export class AtmosphereRenderer {
     this.uniforms.rayleighMultiplier.value = rayleigh;
     this.uniforms.mieMultiplier.value = mie;
     this.uniforms.exposure.value = exposure;
-    this.uniforms.hazeMultiplier.value =
-      (this.profile.visual.hazeIntensity ?? 0) * haze;
+    this.uniforms.hazeMultiplier.value = haze;
     this.uniforms.stellarIntensity.value = stellarIntensity;
     this.uniforms.samples.value = samples;
     const outerRadius =
       1 +
-      (this.profile.physical.thicknessMetres * thickness) /
-        this.profile.radiusMetres;
+      (this.profile.physical.thicknessMetres * thickness) / this.radiusMetres;
     this.uniforms.outerRadius.value = outerRadius;
-    this.mesh.scale.setScalar(this.profile.radiusMetres * outerRadius);
+    this.mesh.scale.setScalar(this.radiusMetres * outerRadius);
   }
 
   /**
@@ -327,7 +348,7 @@ export class AtmosphereRenderer {
     this.observer
       .sub(this.center)
       .applyQuaternion(this.inverseRotation)
-      .divideScalar(this.profile.radiusMetres);
+      .divideScalar(this.radiusMetres);
     this.sun
       .copy(stellarDirection)
       .normalize()
@@ -336,6 +357,13 @@ export class AtmosphereRenderer {
     this.uniforms.sunDirection.value.copy(this.sun);
     this.uniforms.cameraInside.value =
       this.observer.length() < this.uniforms.outerRadius.value;
+    this.selectPass();
+  }
+
+  /** Chooses front faces (disk overlay) or back faces (sky only). */
+  selectPass() {
+    this.uniforms.overlayPass.value =
+      !this.uniforms.cameraInside.value && !this.surface?.visible;
   }
 
   /** Removes the shell and releases its GPU resources. */
@@ -348,8 +376,10 @@ export class AtmosphereRenderer {
 }
 
 /**
- * Adds a low-cost depth-aware atmospheric perspective term to camera-relative
- * opaque terrain. Near fragments receive negligible optical depth.
+ * Adds depth-aware atmospheric perspective to camera-relative opaque terrain.
+ * It integrates and blends exactly like the shell, limited to the air between
+ * the camera and the fragment. Near fragments receive negligible optical depth.
+ * The `haze` renderer option scales the effect from 0 to 1.
  */
 export function configureAtmosphericTerrainMaterial(material, uniforms) {
   if (!material?.isMaterial || !uniforms?.observer?.value?.isVector3) {
@@ -365,6 +395,7 @@ export function configureAtmosphericTerrainMaterial(material, uniforms) {
       'rayleigh',
       'absorption',
       'tint',
+      'outerRadius',
       'planetRadiusMetres',
       'scaleHeight',
       'density',
@@ -377,6 +408,7 @@ export function configureAtmosphericTerrainMaterial(material, uniforms) {
       'exposure',
       'hazeMultiplier',
       'stellarIntensity',
+      'samples',
       'scatteringEnabled',
     ]) {
       shader.uniforms[`atmosphere_${name}`] = uniforms[name];
@@ -393,63 +425,150 @@ export function configureAtmosphericTerrainMaterial(material, uniforms) {
       '#include <common>',
       `#include <common>
       varying vec3 atmospherePosition;
-      uniform vec3 atmosphere_observer;
-      uniform vec3 atmosphere_sunDirection;
-      uniform vec3 atmosphere_rayleigh;
-      uniform vec3 atmosphere_absorption;
-      uniform vec3 atmosphere_tint;
       uniform float atmosphere_planetRadiusMetres;
-      uniform float atmosphere_scaleHeight;
-      uniform float atmosphere_density;
-      uniform float atmosphere_densityMultiplier;
-      uniform float atmosphere_rayleighMultiplier;
-      uniform float atmosphere_mieMultiplier;
-      uniform float atmosphere_mie;
-      uniform float atmosphere_aerosol;
-      uniform float atmosphere_anisotropy;
-      uniform float atmosphere_exposure;
       uniform float atmosphere_hazeMultiplier;
-      uniform float atmosphere_stellarIntensity;
-      uniform float atmosphere_scatteringEnabled;
+      ${scatteringChunk('atmosphere_')}
 
-      vec3 applyAtmosphereTerrainHaze(vec3 surfaceLight) {
+      vec3 applyAtmosphereTerrainHaze(vec3 surfaceColor) {
         if (atmosphere_scatteringEnabled < 0.5 ||
-            atmosphere_hazeMultiplier <= 0.0) return surfaceLight;
-        vec3 terrainPoint = atmospherePosition / atmosphere_planetRadiusMetres;
-        vec3 ray = terrainPoint - atmosphere_observer;
-        float rayLength = length(ray);
-        if (rayLength <= 0.000001) return surfaceLight;
-        float stepLength = rayLength * 0.25;
-        float opticalDepth = 0.0;
-        for (int i = 0; i < 4; i++) {
-          vec3 point = atmosphere_observer +
-            ray * ((float(i) + 0.5) * 0.25);
-          float height = max(0.0, length(point) - 1.0);
-          opticalDepth += exp(-height / max(atmosphere_scaleHeight, 0.000001)) *
-            atmosphere_density * atmosphere_densityMultiplier *
-            stepLength / max(atmosphere_scaleHeight, 0.000001);
-        }
-        vec3 betaR = atmosphere_rayleigh *
-          vec3(0.046, 0.108, 0.265) * atmosphere_rayleighMultiplier;
-        float betaM = 0.08 * (0.25 + 3.0 * atmosphere_mie) *
-          atmosphere_aerosol * atmosphere_mieMultiplier;
-        vec3 extinction = betaR + vec3(betaM) + atmosphere_absorption * 0.03;
-        vec3 transmission = exp(-extinction * opticalDepth);
-        float daylight = smoothstep(-0.08, 0.12,
-          dot(normalize(terrainPoint), atmosphere_sunDirection));
-        vec3 inScattering = (1.0 - transmission) * atmosphere_tint *
-          (0.18 * atmosphere_exposure * atmosphere_stellarIntensity *
-           daylight * atmosphere_hazeMultiplier);
-        return surfaceLight * transmission + inScattering;
+            atmosphere_hazeMultiplier <= 0.0) return surfaceColor;
+        vec3 segment = atmospherePosition / atmosphere_planetRadiusMetres -
+          atmosphere_observer;
+        float segmentLength = length(segment);
+        if (segmentLength <= 0.000001) return surfaceColor;
+        vec3 ray = segment / segmentLength;
+        vec2 outer = atmosphere_sphereIntersection(
+          atmosphere_observer, ray, atmosphere_outerRadius);
+        float start = max(0.0, outer.x);
+        float end = min(segmentLength, outer.y);
+        if (end <= start) return surfaceColor;
+        vec4 air = atmosphere_airColor(ray, start, end, true);
+        vec3 airColor = clamp(
+          linearToOutputTexel(vec4(air.rgb, 1.0)).rgb, 0.0, 1.0);
+        return mix(surfaceColor, airColor,
+          air.a * min(1.0, atmosphere_hazeMultiplier));
       }`,
     );
+    // Blended after color conversion, like the alpha-blended sky shell.
     shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <output_fragment>',
-      'outgoingLight = applyAtmosphereTerrainHaze(outgoingLight);\n#include <output_fragment>',
+      '#include <colorspace_fragment>',
+      '#include <colorspace_fragment>\ngl_FragColor.rgb = applyAtmosphereTerrainHaze(gl_FragColor.rgb);',
     );
   };
   material.customProgramCacheKey = () =>
-    `${previousKey?.() ?? ''}|atmosphere-terrain-haze-v1`;
+    `${previousKey?.() ?? ''}|atmosphere-terrain-haze-v2`;
+}
+
+/**
+ * GLSL single-scattering integral shared by the sky shell and terrain haze.
+ * Returns straight-alpha linear color for a ray segment in planet radii.
+ */
+function scatteringChunk(p) {
+  return `
+  uniform vec3 ${p}observer;
+  uniform vec3 ${p}sunDirection;
+  uniform vec3 ${p}rayleigh;
+  uniform vec3 ${p}absorption;
+  uniform vec3 ${p}tint;
+  uniform float ${p}outerRadius;
+  uniform float ${p}scaleHeight;
+  uniform float ${p}density;
+  uniform float ${p}densityMultiplier;
+  uniform float ${p}rayleighMultiplier;
+  uniform float ${p}mieMultiplier;
+  uniform float ${p}mie;
+  uniform float ${p}aerosol;
+  uniform float ${p}anisotropy;
+  uniform int ${p}samples;
+  uniform float ${p}exposure;
+  uniform float ${p}stellarIntensity;
+  uniform float ${p}scatteringEnabled;
+
+  vec2 ${p}sphereIntersection(vec3 origin, vec3 ray, float radius) {
+    float b = dot(origin, ray);
+    float c = dot(origin, origin) - radius * radius;
+    float discriminant = b * b - c;
+    if (discriminant < 0.0) return vec2(1.0, -1.0);
+    float root = sqrt(discriminant);
+    return vec2(-b - root, -b + root);
+  }
+
+  vec4 ${p}airColor(vec3 ray, float start, float end, bool hitsSurface) {
+    float stepLength = (end - start) / float(${p}samples);
+    float opticalDepth = 0.0;
+    vec3 scattered = vec3(0.0);
+    vec3 betaR = ${p}rayleigh * vec3(0.046, 0.108, 0.265) * ${p}rayleighMultiplier;
+    float betaM = 0.08 * (0.25 + 3.0 * ${p}mie) * ${p}aerosol * ${p}mieMultiplier;
+    vec3 extinction = betaR + vec3(betaM) + ${p}absorption * 0.03;
+    float mu = dot(ray, ${p}sunDirection);
+    float phaseR = 0.0596831 * (1.0 + mu * mu);
+    float g = ${p}anisotropy;
+    float phaseM = (1.0 - g * g) /
+      (12.56637 * pow(max(0.001, 1.0 + g * g - 2.0 * g * mu), 1.5));
+
+    for (int i = 0; i < ${MAX_SAMPLES}; i++) {
+      if (i >= ${p}samples) break;
+      float distance = start + (float(i) + 0.5) * stepLength;
+      vec3 point = ${p}observer + ray * distance;
+      float height = max(0.0, length(point) - 1.0);
+      float localDensity = exp(-height / ${p}scaleHeight) * ${p}density * ${p}densityMultiplier;
+      float amount = localDensity * stepLength / ${p}scaleHeight;
+      vec3 up = normalize(point);
+      float pointRadius = length(point);
+      float horizonElevation = -acos(clamp(1.0 / pointRadius, 0.0, 1.0));
+      float visibleSun = smoothstep(
+        horizonElevation - 0.003,
+        horizonElevation + 0.003,
+        dot(up, ${p}sunDirection)
+      );
+      float sunDepth = localDensity / max(
+        0.02,
+        dot(up, ${p}sunDirection) - horizonElevation
+      );
+      vec3 attenuation = exp(-extinction * (opticalDepth + sunDepth));
+      scattered += attenuation * (betaR * phaseR + vec3(betaM * phaseM)) *
+        amount * visibleSun * ${p}stellarIntensity;
+      opticalDepth += amount;
+    }
+    vec3 transmission = exp(-extinction * opticalDepth);
+    float alpha = clamp(1.0 - dot(transmission, vec3(0.333333)), 0.0, 0.98);
+    vec3 light = scattered * ${p}tint * ${p}exposure * 24.0;
+    vec3 observerUp = normalize(${p}observer);
+    float solarElevation = asin(clamp(dot(observerUp, ${p}sunDirection), -1.0, 1.0));
+    float viewElevation = asin(clamp(dot(observerUp, ray), -1.0, 1.0));
+    vec3 sunTangent = ${p}sunDirection - observerUp * dot(observerUp, ${p}sunDirection);
+    vec3 viewTangent = ray - observerUp * dot(observerUp, ray);
+    float azimuthAlignment = 0.0;
+    if (dot(sunTangent, sunTangent) > 0.000001 &&
+        dot(viewTangent, viewTangent) > 0.000001) {
+      azimuthAlignment = max(
+        0.0,
+        dot(normalize(sunTangent), normalize(viewTangent))
+      );
+    }
+    float horizonView = 1.0 - smoothstep(0.02, 0.3, abs(viewElevation));
+    float twilight = exp(-abs(solarElevation) * 5.0);
+    float solarPath = min(
+      20.0,
+      ${p}density * ${p}densityMultiplier /
+        max(0.035, abs(sin(solarElevation)))
+    );
+    vec3 directSunTransmission = exp(-extinction * solarPath);
+    float brightestSunTransmission = max(
+      max(directSunTransmission.r, directSunTransmission.g),
+      max(directSunTransmission.b, 0.0001)
+    );
+    vec3 horizonSunTransmission =
+      directSunTransmission * directSunTransmission /
+      brightestSunTransmission;
+    // The glow ignores path length, so short rays to the ground must fade it.
+    float glowWeight = hitsSurface ? alpha * alpha : 1.0;
+    light += horizonSunTransmission * ${p}tint * ${p}exposure *
+      ${p}stellarIntensity * 24.0 * horizonView * twilight * glowWeight *
+      (0.35 + 0.65 * pow(azimuthAlignment, 4.0));
+    return vec4(light / max(alpha, 0.0001), alpha);
+  }
+`;
 }
 
 const vertexShader = `
@@ -465,120 +584,24 @@ const vertexShader = `
 `;
 
 const fragmentShader = `
-  uniform vec3 observer;
-  uniform vec3 sunDirection;
-  uniform vec3 rayleigh;
-  uniform vec3 absorption;
-  uniform vec3 tint;
-  uniform float outerRadius;
-  uniform float scaleHeight;
-  uniform float density;
-  uniform float densityMultiplier;
-  uniform float rayleighMultiplier;
-  uniform float mieMultiplier;
-  uniform float mie;
-  uniform float aerosol;
-  uniform float anisotropy;
-  uniform int samples;
-  uniform bool cameraInside;
-  uniform float exposure;
-  uniform float stellarIntensity;
-  uniform float scatteringEnabled;
+  uniform bool overlayPass;
   varying vec3 shellPosition;
   #include <logdepthbuf_pars_fragment>
-
-  vec2 sphereIntersection(vec3 origin, vec3 ray, float radius) {
-    float b = dot(origin, ray);
-    float c = dot(origin, origin) - radius * radius;
-    float discriminant = b * b - c;
-    if (discriminant < 0.0) return vec2(1.0, -1.0);
-    float root = sqrt(discriminant);
-    return vec2(-b - root, -b + root);
-  }
+  ${scatteringChunk('')}
 
   void main() {
     if (scatteringEnabled < 0.5) discard;
-    if (cameraInside == gl_FrontFacing) discard;
+    if (overlayPass != gl_FrontFacing) discard;
     #include <logdepthbuf_fragment>
     vec3 ray = normalize(shellPosition * outerRadius - observer);
     vec2 outer = sphereIntersection(observer, ray, outerRadius);
     float start = max(0.0, outer.x);
     float end = outer.y;
+    // Only the overlay lacks terrain geometry to end rays at the ground.
     vec2 solid = sphereIntersection(observer, ray, 1.0);
-    if (length(observer) >= 1.0 && solid.x > start) end = min(end, solid.x);
+    if (overlayPass && solid.x > start) end = min(end, solid.x);
     if (end <= start) discard;
-
-    float stepLength = (end - start) / float(samples);
-    float opticalDepth = 0.0;
-    vec3 scattered = vec3(0.0);
-    vec3 betaR = rayleigh * vec3(0.046, 0.108, 0.265) * rayleighMultiplier;
-    float betaM = 0.08 * (0.25 + 3.0 * mie) * aerosol * mieMultiplier;
-    vec3 extinction = betaR + vec3(betaM) + absorption * 0.03;
-    float mu = dot(ray, sunDirection);
-    float phaseR = 0.0596831 * (1.0 + mu * mu);
-    float g = anisotropy;
-    float phaseM = (1.0 - g * g) /
-      (12.56637 * pow(max(0.001, 1.0 + g * g - 2.0 * g * mu), 1.5));
-
-    for (int i = 0; i < ${MAX_SAMPLES}; i++) {
-      if (i >= samples) break;
-      float distance = start + (float(i) + 0.5) * stepLength;
-      vec3 point = observer + ray * distance;
-      float height = max(0.0, length(point) - 1.0);
-      float localDensity = exp(-height / scaleHeight) * density * densityMultiplier;
-      float amount = localDensity * stepLength / scaleHeight;
-      vec3 up = normalize(point);
-      float pointRadius = length(point);
-      float horizonElevation = -acos(clamp(1.0 / pointRadius, 0.0, 1.0));
-      float visibleSun = smoothstep(
-        horizonElevation - 0.003,
-        horizonElevation + 0.003,
-        dot(up, sunDirection)
-      );
-      float sunDepth = localDensity / max(
-        0.02,
-        dot(up, sunDirection) - horizonElevation
-      );
-      vec3 attenuation = exp(-extinction * (opticalDepth + sunDepth));
-      scattered += attenuation * (betaR * phaseR + vec3(betaM * phaseM)) *
-        amount * visibleSun * stellarIntensity;
-      opticalDepth += amount;
-    }
-    vec3 transmission = exp(-extinction * opticalDepth);
-    float alpha = clamp(1.0 - dot(transmission, vec3(0.333333)), 0.0, 0.98);
-    vec3 light = scattered * tint * exposure * 24.0;
-    vec3 observerUp = normalize(observer);
-    float solarElevation = asin(clamp(dot(observerUp, sunDirection), -1.0, 1.0));
-    float viewElevation = asin(clamp(dot(observerUp, ray), -1.0, 1.0));
-    vec3 sunTangent = sunDirection - observerUp * dot(observerUp, sunDirection);
-    vec3 viewTangent = ray - observerUp * dot(observerUp, ray);
-    float azimuthAlignment = 0.0;
-    if (dot(sunTangent, sunTangent) > 0.000001 &&
-        dot(viewTangent, viewTangent) > 0.000001) {
-      azimuthAlignment = max(
-        0.0,
-        dot(normalize(sunTangent), normalize(viewTangent))
-      );
-    }
-    float horizonView = 1.0 - smoothstep(0.02, 0.3, abs(viewElevation));
-    float twilight = exp(-abs(solarElevation) * 5.0);
-    float solarPath = min(
-      20.0,
-      density * densityMultiplier /
-        max(0.035, abs(sin(solarElevation)))
-    );
-    vec3 directSunTransmission = exp(-extinction * solarPath);
-    float brightestSunTransmission = max(
-      max(directSunTransmission.r, directSunTransmission.g),
-      max(directSunTransmission.b, 0.0001)
-    );
-    vec3 horizonSunTransmission =
-      directSunTransmission * directSunTransmission /
-      brightestSunTransmission;
-    light += horizonSunTransmission * tint * exposure *
-      stellarIntensity * 24.0 * horizonView * twilight *
-      (0.35 + 0.65 * pow(azimuthAlignment, 4.0));
-    gl_FragColor = vec4(light / max(alpha, 0.0001), alpha);
+    gl_FragColor = airColor(ray, start, end, false);
     #include <colorspace_fragment>
   }
 `;

@@ -271,5 +271,6 @@ const fragmentShader = `
     lightColor = mix(lightColor, atmosphereColor, twilight * 0.25);
     vec3 color = cloudColor * lightColor * (0.015 + day * min(stellarIntensity, 2.0));
     gl_FragColor = vec4(color, alpha);
+    #include <colorspace_fragment>
   }
 `;

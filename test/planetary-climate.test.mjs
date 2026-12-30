@@ -12,6 +12,11 @@ import {
   createPlanetaryHeightSampler,
 } from '../src/game/planets/planetaryTerrain.js';
 import { UniverseGenerator } from '../src/game/universe/universeGenerator.js';
+import { createPlanetarySurfaceAppearance } from '../src/game/planets/planetarySurfaceAppearance.js';
+import { InterstellarSystemEnvironment } from '../src/demos/interstellarSystemEnvironment.js';
+import { AstronomicalCoordinateSystem } from '../src/engine/coordinates/astronomicalCoordinates.js';
+import { planetaryRotation } from '../src/game/planets/planetaryReferenceFrame.js';
+import * as THREE from 'three';
 
 function demoBody() {
   const generator = new UniverseGenerator();
@@ -82,7 +87,7 @@ test('documented planet has coherent and continuous regional biomes', () => {
   for (const [lat, lon, biome] of [
     [-80, 0, 'icy'],
     [-80, 45, 'rocky'],
-    [-70, 75, 'temperate'],
+    [-70, 75, 'rocky'],
     [-70, 270, 'desert'],
   ]) {
     const point = direction(lat, lon);
@@ -102,6 +107,19 @@ test('documented planet has coherent and continuous regional biomes', () => {
   assert.ok(
     a.color.every((value, index) => Math.abs(value - b.color[index]) < 0.001),
   );
+  const wetProfile = {
+    ...createPlanetaryClimateDescriptor(body),
+    surfaceWaterPotential: true,
+  };
+  const wet = createPlanetaryClimateSampler(wetProfile);
+  const dry = createPlanetaryClimateSampler({
+    ...wetProfile,
+    surfaceWaterPotential: false,
+  });
+  const temperateDirection = direction(-70, 75);
+  const elevation = height(temperateDirection);
+  assert.equal(wet(temperateDirection, elevation).biome, 'temperate');
+  assert.equal(dry(temperateDirection, elevation).biome, 'rocky');
 });
 
 test('shared vertices keep colors across cube faces and LOD without changing geometry', async () => {
@@ -148,4 +166,46 @@ test('shared vertices keep colors across cube faces and LOD without changing geo
     }
   }
   assert.deepEqual(colorAt(root, 0), colorAt(root, root.surfaceVertexCount));
+});
+
+test('distant solid surfaces use saved terrain version, climate samples and body rotation', () => {
+  const generator = new UniverseGenerator();
+  const universe = generator.generate('biome-demo-245');
+  const solar = generator.generateSolarSystem(universe, universe.systems[0].id);
+  const body = solar.planets[0];
+  const saved = JSON.parse(JSON.stringify({ seed: universe.seed, version: '2' }));
+  const create = (system) => new InterstellarSystemEnvironment({
+    scene: new THREE.Scene(),
+    solarSystem: system,
+    coordinates: new AstronomicalCoordinateSystem(),
+    terrainVersion: saved.version,
+  });
+  const first = create(solar);
+  const regeneratedUniverse = generator.generate(saved.seed);
+  const restored = create(generator.generateSolarSystem(
+    regeneratedUniverse,
+    regeneratedUniverse.systems[0].id,
+  ));
+  try {
+    const mesh = first.meshes.get(body.id);
+    const positions = mesh.geometry.getAttribute('position');
+    const colors = mesh.geometry.getAttribute('color');
+    const sample = createPlanetarySurfaceAppearance(body, { version: saved.version });
+    for (const index of [0, 17, Math.floor(positions.count / 2), positions.count - 1]) {
+      const direction = new THREE.Vector3().fromBufferAttribute(positions, index).normalize().toArray();
+      const expected = sample(direction).color;
+      assert.ok(expected.every((value, channel) =>
+        Math.abs(colors.array[index * 3 + channel] - value) < 1e-6,
+      ));
+    }
+    assert.deepEqual(
+      colors.array,
+      restored.meshes.get(body.id).geometry.getAttribute('color').array,
+    );
+    first.update(12345);
+    assert.ok(mesh.quaternion.angleTo(planetaryRotation(body, 12345).rotation) < 1e-7);
+  } finally {
+    first.dispose();
+    restored.dispose();
+  }
 });

@@ -77,6 +77,7 @@ export function createPlanetaryClimateDescriptor(body) {
   return {
     seed,
     atmospheric,
+    surfaceWaterPotential: Boolean(body.surfaceWaterPotential),
     temperatureSeed: deriveSeed(seed, 'temperature'),
     moistureSeed: deriveSeed(seed, 'moisture'),
     meanTemperatureK:
@@ -160,6 +161,7 @@ export function createPlanetaryClimateSampler(profile) {
 
     const ice = 1 - smooth(263, 277, temperatureK);
     const vegetation =
+      (profile.surfaceWaterPotential ? 1 : 0) *
       smooth(0.25, 0.5, moisture) *
       smooth(268, 285, temperatureK) *
       (1 - smooth(310, 335, temperatureK));

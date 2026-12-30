@@ -78,15 +78,20 @@ determine an approximate surface temperature in kelvin and a relative moisture
 index from 0 to 1. Airless bodies are always barren. Atmospheric bodies blend
 rocky, desert, temperate and icy colors; the diagnostic biome is the dominant
 color contribution. The blends are continuous across biome boundaries, while
-the label changes discretely.
+the label changes discretely. Temperate green is restricted to bodies with
+generated surface-water potential; dry atmospheric bodies retain rock, desert
+and ice instead.
 
 Worker-generated terrain is colored when each mesh is built. Both orbital and
 surface views use the same samples; shared vertices agree across faces and
 LODs. Between vertices, colors are interpolated, so coarse orbital meshes
-approximate fine boundaries. The distant simple celestial mesh used before
-exploration terrain streams in is not biome-colored. Color generation runs on
-the main thread within the existing chunk-build budget; terrain geometry and
-collision remain unchanged. The fixed-sphere diagnostic keeps its face colors.
+approximate fine boundaries. Normal-flight distant solid-body meshes sample
+the same height and climate at their low-poly vertices using the save's terrain
+version and rotate with the same body frame. Their coarse interpolation is an
+approximation, not a detailed terrain map. Terrain color generation runs on
+the main thread within the existing chunk-build budget; distant colors are
+generated when a system is prepared. Terrain geometry and collision remain
+unchanged. The fixed-sphere diagnostic keeps its face colors.
 
 Climate is regenerated from body data on load or revisit, without adding save
 fields or changing terrain versions. These are illustrative static climate
@@ -97,9 +102,10 @@ To inspect multiple biomes, open **Planetary Terrain**, enter seed
 `biome-demo-245`, and select **Tavenen Aster** in the initial system. Orbit with
 the arrow keys or mouse and zoom toward the surface; the terrain panel reports
 the biome, temperature and moisture at the observer's surface direction. Use
-**SPAWN ON SURFACE** to inspect the same terrain on foot. For reference,
+**SPAWN ON SURFACE** to inspect the same terrain on foot. This dry planet
+shows ice, rock and desert rather than temperate green. For reference,
 latitude/longitude samples (-80, 0), (-80, 45), (-70, 75), and (-70, 270)
-degrees are icy, rocky, temperate, and desert respectively. Longitude is
+degrees are icy, rocky, rocky, and desert respectively. Longitude is
 measured from +Z toward +X; the demo initially points near 11.5 degrees north
 at longitude zero.
 

@@ -13,6 +13,11 @@ import {
 import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
 import { World } from '../src/engine/ecs/world.js';
 import { createPlanetaryAtmosphereDescriptor } from '../src/game/planets/planetaryAtmosphere.js';
+import {
+  createPlanetTerrainDescriptor,
+  createPlanetaryHeightSampler,
+  typicalTerrainElevation,
+} from '../src/game/planets/planetaryTerrain.js';
 
 const profile = createPlanetaryAtmosphereDescriptor({
   id: 'planet',
@@ -166,12 +171,12 @@ test('calibrated optical depth decreases with altitude and terrain material acce
   assert.equal(calculateAtmosphericOpticalDepth({ present: false }, 0), 0);
 
   const uniforms = createAtmosphereUniforms();
-  const material = new THREE.MeshStandardMaterial();
+  const material = new THREE.MeshLambertMaterial();
   configureAtmosphericTerrainMaterial(material, uniforms);
   const shader = {
     uniforms: {},
-    vertexShader: '#include <common>\n#include <begin_vertex>',
-    fragmentShader: '#include <common>\n#include <output_fragment>',
+    vertexShader: THREE.ShaderLib.lambert.vertexShader,
+    fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
   };
   material.onBeforeCompile(shader, {});
   assert.match(
@@ -180,8 +185,71 @@ test('calibrated optical depth decreases with altitude and terrain material acce
   );
   assert.match(
     shader.fragmentShader,
-    /applyAtmosphereTerrainHaze\(outgoingLight\)/,
+    /applyAtmosphereTerrainHaze\(gl_FragColor\.rgb\)/,
   );
   assert.equal(shader.uniforms.atmosphere_observer, uniforms.observer);
   material.dispose();
+});
+
+test('raised terrain sits inside the atmosphere instead of above it', () => {
+  const terrain = createPlanetTerrainDescriptor({
+    id: 'planet',
+    seed: 1,
+    radiusKm: 6371,
+    classification: 'rocky',
+  });
+  const elevation = typicalTerrainElevation(terrain);
+  const height = createPlanetaryHeightSampler(terrain);
+  let above = 0;
+  for (let index = 0; index < 200; index += 1) {
+    const y = 1 - (2 * index + 1) / 200;
+    const ring = Math.sqrt(1 - y * y);
+    const sample = [ring * Math.cos(index), y, ring * Math.sin(index)];
+    if (height(sample) > elevation) above += 1;
+  }
+  assert.ok(
+    elevation === 0 || (above > 60 && above < 140),
+    `the reference is typical ground (${above}/200 above ${elevation} m)`,
+  );
+  const parent = new THREE.Group();
+  const atmosphere = new AtmosphereRenderer({
+    parent,
+    profile,
+    surfaceElevationMetres: 27_000,
+  });
+  const ground = profile.radiusMetres + 27_000;
+  assert.equal(
+    atmosphere.mesh.scale.x,
+    ground + profile.physical.thicknessMetres,
+  );
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(ground, 0, 0);
+  atmosphere.update(camera, new THREE.Vector3(1, 0, 0));
+  assert.equal(atmosphere.uniforms.observer.value.x, 1, 'full density here');
+  atmosphere.dispose();
+});
+
+test('the shell overlays surfaces only when they have no terrain haze', () => {
+  const surface = new THREE.Group();
+  const parent = new THREE.Group();
+  const atmosphere = new AtmosphereRenderer({ parent, profile, surface });
+  const camera = new THREE.PerspectiveCamera();
+  const sun = new THREE.Vector3(1, 0, 0);
+  const outer = profile.radiusMetres + profile.physical.thicknessMetres;
+  const passAt = (radius) => {
+    camera.position.set(radius, 0, 0);
+    atmosphere.update(camera, sun);
+    atmosphere.mesh.onBeforeRender();
+    return atmosphere.uniforms.overlayPass.value;
+  };
+
+  surface.visible = true;
+  assert.equal(passAt(outer + 100), false, 'descending: outside the shell');
+  assert.equal(passAt(outer - 100), false, 'descending: inside the shell');
+  assert.equal(passAt(outer + 100), false, 'ascending');
+
+  surface.visible = false;
+  assert.equal(passAt(outer * 9), true, 'distant mesh needs the overlay');
+  assert.equal(passAt(outer - 100), false);
+  atmosphere.dispose();
 });

@@ -9,6 +9,8 @@ import {
   createGasGiantTextureData,
 } from '../game/planets/gasGiantAppearance.js';
 import { PixelPlanetMaterial } from '../engine/rendering/pixelPlanetMaterial.js';
+import { createPlanetarySurfaceAppearance } from '../game/planets/planetarySurfaceAppearance.js';
+import { planetaryRotation } from '../game/planets/planetaryReferenceFrame.js';
 import { createStellarVisuals } from '../engine/rendering/stellarVisuals.js';
 import { celestialRadiusMetres, METRES_PER_AU } from './celestialScale.js';
 
@@ -18,10 +20,17 @@ const GAS_GIANT_MESH_DIAMETER_PIXELS = 3;
 
 /** Builds temporary low-poly solar-system views owned by an environment scope. */
 export class InterstellarSystemEnvironment {
-  constructor({ scene, solarSystem, coordinates, floatingOrigin = null }) {
+  constructor({
+    scene,
+    solarSystem,
+    coordinates,
+    floatingOrigin = null,
+    terrainVersion,
+  }) {
     this.scene = scene;
     this.solarSystem = solarSystem;
     this.coordinates = coordinates;
+    this.terrainVersion = terrainVersion;
     this.group = new THREE.Group();
     this.group.name = `System ${solarSystem.systemId}`;
     if (floatingOrigin)
@@ -65,6 +74,10 @@ export class InterstellarSystemEnvironment {
       const color =
         planet.baseColorPalette?.[0] ??
         (planet.classification === 'iceGiant' ? '#85aeb7' : '#81715e');
+      if (planet.classification !== 'iceGiant' && planet.seed !== undefined) {
+        this.addSolidBody(planet, radius, 2);
+        continue;
+      }
       this.addBody(
         planet,
         new THREE.IcosahedronGeometry(radius, 2),
@@ -72,6 +85,10 @@ export class InterstellarSystemEnvironment {
       );
     }
     for (const moon of this.solarSystem.moons) {
+      if (moon.seed !== undefined) {
+        this.addSolidBody(moon, celestialRadiusMetres(moon), 1);
+        continue;
+      }
       this.addBody(
         moon,
         new THREE.IcosahedronGeometry(celestialRadiusMetres(moon), 1),
@@ -121,6 +138,35 @@ export class InterstellarSystemEnvironment {
       mesh.rotation.x = Math.PI / 2 + belt.inclinationRad;
       this.addBody(belt, null, null, mesh);
     }
+  }
+
+  addSolidBody(body, radius, detail) {
+    const geometry = new THREE.IcosahedronGeometry(radius, detail);
+    const positions = geometry.getAttribute('position');
+    const colors = new Float32Array(positions.count * 3);
+    const sample = createPlanetarySurfaceAppearance(body, {
+      version: this.terrainVersion,
+    });
+    const cache = new Map();
+    const direction = new THREE.Vector3();
+    const average = [0, 0, 0];
+    for (let index = 0; index < positions.count; index += 1) {
+      direction.fromBufferAttribute(positions, index).normalize();
+      const key = direction.toArray().join(',');
+      let color = cache.get(key);
+      if (!color) {
+        color = sample(direction.toArray()).color;
+        cache.set(key, color);
+      }
+      colors.set(color, index * 3);
+      for (let channel = 0; channel < 3; channel += 1) {
+        average[channel] += color[channel] / positions.count;
+      }
+    }
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const material = new THREE.MeshBasicMaterial({ vertexColors: true });
+    material.averageColor = new THREE.Color().setRGB(...average);
+    this.addBody(body, geometry, material);
   }
 
   addBody(body, geometry, material, object = null) {
@@ -187,6 +233,11 @@ export class InterstellarSystemEnvironment {
       const position = positions.get(body.id);
       if (position) {
         mesh.position.fromArray(scaleAu(position));
+        if (mesh.material?.vertexColors && body.seed !== undefined) {
+          mesh.quaternion.copy(
+            planetaryRotation(body, simulationTimeSeconds).rotation,
+          );
+        }
         const point = this.points.get(id);
         if (point) point.position.copy(mesh.position);
         const stellar = this.stellarVisuals.get(id);

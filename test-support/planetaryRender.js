@@ -178,8 +178,9 @@ async function settleNearest(altitudeMetres, timeoutMs = 90_000) {
   );
 }
 
-function renderPixels(size = 256) {
+function renderPixels(size = 256, prepare = null) {
   demo.update(0);
+  prepare?.();
   const renderer = engine.renderer.renderer;
   const target = new THREE.WebGLRenderTarget(size, size);
   const previousAspect = engine.camera.aspect;
@@ -240,15 +241,65 @@ function checkOcclusion() {
   };
 }
 
+/** Compares the ground just inside and just outside the atmosphere's top. */
+function checkAtmosphereBoundary() {
+  const savedSun = demo.stellarDirection.clone();
+  const nadir = engine.camera.position.clone().normalize();
+  const outerMetres =
+    demo.atmosphereRenderer.uniforms.outerRadius.value *
+    demo.descriptor.radiusMetres;
+  const renderNadir = (radius) =>
+    renderPixels(256, () => {
+      engine.camera.position.copy(nadir).multiplyScalar(radius);
+      engine.camera.up.set(0, 1, 0);
+      if (Math.abs(nadir.y) > 0.9) engine.camera.up.set(1, 0, 0);
+      engine.camera.lookAt(0, 0, 0);
+      engine.camera.updateMatrixWorld();
+      demo.atmosphereRenderer.update(engine.camera, demo.stellarDirection);
+    });
+  const meanDifference = (first, second) => {
+    let total = 0;
+    for (let index = 0; index < first.length; index += 4) {
+      for (let channel = 0; channel < 3; channel += 1) {
+        total += Math.abs(first[index + channel] - second[index + channel]);
+      }
+    }
+    return total / ((first.length / 4) * 3);
+  };
+  const measure = (sun) => {
+    demo.stellarDirection.copy(sun);
+    demo.atmosphereLightElapsed = 0;
+    return meanDifference(
+      renderNadir(outerMetres * 1.0005),
+      renderNadir(outerMetres * 0.9995),
+    );
+  };
+  const day = measure(nadir);
+  const night = measure(nadir.clone().negate());
+  demo.stellarDirection.copy(nadir);
+  const hazed = renderNadir(outerMetres * 0.9995);
+  const haze = demo.atmosphereUniforms.hazeMultiplier.value;
+  demo.atmosphereUniforms.hazeMultiplier.value = 0;
+  const clear = renderNadir(outerMetres * 0.9995);
+  demo.atmosphereUniforms.hazeMultiplier.value = haze;
+  demo.stellarDirection.copy(savedSun);
+  return { day, night, haze: meanDifference(hazed, clear) };
+}
+
 export async function runRenderingRegression() {
   elements.oblique.checked = false;
   await settle(100_000);
+  const atmosphereBoundary = checkAtmosphereBoundary();
+  // Disables both the sky shell and terrain haze.
+  const setScattering = (enabled) => {
+    demo.atmosphereUniforms.scatteringEnabled.value = enabled ? 1 : 0;
+  };
   demo.stellarDirection.copy(engine.camera.position).normalize();
   demo.atmosphereLightElapsed = 0;
   const outsideAtmosphere = renderPixels();
-  demo.atmosphereRenderer.mesh.visible = false;
+  setScattering(false);
   const outsideWithoutAtmosphere = renderPixels();
-  demo.atmosphereRenderer.mesh.visible = true;
+  setScattering(true);
   let outsideAtmosphereDifferences = 0;
   for (let index = 0; index < outsideAtmosphere.length; index += 4) {
     if (
@@ -284,15 +335,15 @@ export async function runRenderingRegression() {
   const atmosphereDay = renderPixels();
   demo.stellarDirection.copy(sunward).negate();
   const atmosphereNight = renderPixels();
-  demo.atmosphereRenderer.mesh.visible = false;
+  setScattering(false);
   const atmosphereDisabled = renderPixels();
-  demo.atmosphereRenderer.mesh.visible = true;
+  setScattering(true);
   const previousBackground = engine.scene.background;
   engine.scene.background = new THREE.Color(0xffffff);
   const nightWithAtmosphere = renderPixels();
-  demo.atmosphereRenderer.mesh.visible = false;
+  setScattering(false);
   const nightWithoutAtmosphere = renderPixels();
-  demo.atmosphereRenderer.mesh.visible = true;
+  setScattering(true);
   engine.scene.background = previousBackground;
   demo.stellarDirection.copy(savedSun);
   let atmospherePixelDifferences = 0;
@@ -549,6 +600,7 @@ export async function runRenderingRegression() {
     atmospherePixelDifferences,
     atmosphereDayNightDifferences,
     outsideAtmosphereDifferences,
+    atmosphereBoundary,
     atmosphereExtinctionPixels,
     atmosphereDensityMatchesReference,
     cameraRadialUpDot,

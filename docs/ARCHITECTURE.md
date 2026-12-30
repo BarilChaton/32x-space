@@ -98,8 +98,8 @@ content rather than engine samples.
   body seeds. The terrain demo passes these and generated stellar directions to
   the reusable atmosphere renderer; see [ATMOSPHERES.md](./game/ATMOSPHERES.md).
   An incomplete cloud-rendering prototype derives a layer from the generated
-  atmosphere cloud seed and remains subject to the limitations documented
-  there.
+  atmosphere cloud seed and places it above the body's typical ground and
+  highest estimated peak. See the limitations documented there.
 - `game/navigation/` owns navigation rules and UI composition for the generated
   sector. It may use the astronomical coordinate system and reusable rendering
   APIs; `engine/rendering/` must receive game-specific direction data through

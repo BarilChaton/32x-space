@@ -457,8 +457,8 @@ can later expand beyond that initial region remains a design decision.
 ## Known limitations
 
 - This is an early playable environment; full gameplay systems and content remain in development.
-- Cloud rendering remains experimental. Terrain intersections, transitions and save/load continuity are documented in [ATMOSPHERES.md](./docs/game/ATMOSPHERES.md).
-- Climate and biome generation are static approximations. The distant planet placeholder does not yet show the streamed terrain's biome colours.
+- Cloud rendering remains experimental: one analytic layer per planet, placed above its highest estimated peak, so on high-relief worlds it sits far above the lowlands and sometimes above the thin rendered air. See [ATMOSPHERES.md](./docs/game/ATMOSPHERES.md).
+- Climate and biome generation are static approximations; distant low-poly surfaces approximate streamed biome colours.
 - Saving is supported in conventional flight and stable landed/on-foot states; cruise, jumps, landing, takeoff, boarding and the sector map must finish or close before saving.
 - The documented destination-landing integration fixture does not verify uninterrupted conventional descent from cruise clearance to touchdown; physical controls and visuals need continued manual testing.
 - Landing and terrain collision use approximations and depend on streamed collision coverage.

@@ -217,6 +217,79 @@ export function createPlanetaryHeightSampler(descriptor) {
   return createSphericalHeightSampler(descriptor.profile);
 }
 
+const typicalElevations = new WeakMap();
+const highestElevations = new WeakMap();
+const ELEVATION_SAMPLES = 512;
+const PEAK_SAMPLES = 2048;
+const PEAK_CANDIDATES = 24;
+const PEAK_REFINEMENT_RADIANS = 0.001;
+const GOLDEN_ANGLE_RADIANS = Math.PI * (3 - Math.sqrt(5));
+
+/** Evenly spread directions on a Fibonacci sphere. */
+function sphereDirections(count) {
+  return Array.from({ length: count }, (_, index) => {
+    const y = 1 - (2 * index + 1) / count;
+    const ring = Math.sqrt(1 - y * y);
+    const angle = index * GOLDEN_ANGLE_RADIANS;
+    return [ring * Math.cos(angle), y, ring * Math.sin(angle)];
+  });
+}
+
+/**
+ * Median terrain height in metres above the body radius, never negative.
+ * Visual effects use it as the ground reference; it does not alter terrain.
+ */
+export function typicalTerrainElevation(descriptor) {
+  let elevation = typicalElevations.get(descriptor);
+  if (elevation !== undefined) return elevation;
+  const sample = createPlanetaryHeightSampler(descriptor);
+  const heights = sphereDirections(ELEVATION_SAMPLES).map(sample);
+  heights.sort((first, second) => first - second);
+  elevation = Math.max(0, heights[ELEVATION_SAMPLES >> 1]);
+  typicalElevations.set(descriptor, elevation);
+  return elevation;
+}
+
+/**
+ * Estimated highest terrain in metres above the body radius, never negative.
+ * A coarse global search is refined uphill from its best points. Unlike
+ * `terrainReliefBound` it is close to the real peak but not a strict bound.
+ */
+export function highestTerrainElevation(descriptor) {
+  let highest = highestElevations.get(descriptor);
+  if (highest !== undefined) return highest;
+  const sample = createPlanetaryHeightSampler(descriptor);
+  const candidates = sphereDirections(PEAK_SAMPLES)
+    .map((direction) => ({ direction, height: sample(direction) }))
+    .sort((first, second) => second.height - first.height)
+    .slice(0, PEAK_CANDIDATES);
+  highest = 0;
+  for (let { direction, height } of candidates) {
+    let step = Math.sqrt((4 * Math.PI) / PEAK_SAMPLES);
+    while (step > PEAK_REFINEMENT_RADIANS) {
+      let improved = false;
+      for (let axis = 0; axis < 3; axis += 1) {
+        for (const offset of [-step, step]) {
+          const next = direction.slice();
+          next[axis] += offset;
+          const length = Math.hypot(...next);
+          const unit = next.map((value) => value / length);
+          const nextHeight = sample(unit);
+          if (nextHeight > height) {
+            direction = unit;
+            height = nextHeight;
+            improved = true;
+          }
+        }
+      }
+      if (!improved) step /= 2;
+    }
+    highest = Math.max(highest, height);
+  }
+  highestElevations.set(descriptor, highest);
+  return highest;
+}
+
 /** Samples height, surface pose, normal, slope and stable face coordinates. */
 export function samplePlanetarySurface(descriptor, planetRelativeDirection) {
   validateDescriptor(descriptor);

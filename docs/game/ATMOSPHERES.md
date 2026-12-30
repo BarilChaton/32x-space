@@ -89,24 +89,33 @@ terrain-occlusion regressions and are hidden in the visual captures below.
 
 ## Terrain compositing and coordinates
 
-The shell is transparent, depth-tested, and does not write depth. Opaque
-terrain remains the depth occluder, so the shell does not paint over terrain.
+The shell is transparent, depth-tested, and does not write depth. While the
+streamed terrain is visible, the shell draws only the sky behind it, and the
+air in front of the ground comes from the terrain haze. Both inside and outside
+the atmosphere use this same path, so crossing the shell top does not change the
+picture. Only when no hazed surface is visible (the distant planet mesh) does
+the shell also overlay the planet's disk.
+
 The renderer uses the same body-centered reference frame as the planetary
 terrain demo. It transforms the camera and stellar direction into the
 atmosphere parent's frame each update; rebasing and body-frame rotation do not
 change the normalized observer location or stellar direction.
 
-Atmospheric perspective is also applied to the existing opaque terrain
-material. A four-sample view segment estimates density and extinction between
-the camera and terrain fragment, attenuates distant terrain, and adds
-profile-tinted in-scattering. Nearby fragments accumulate little optical
-depth; the atmosphere is not used to cover missing terrain or alter terrain
-coverage.
+Terrain relief can be much taller than a scale height, and typical ground can
+lie well above the body radius. The demo therefore measures rendered density
+from the median terrain elevation
+(`typicalTerrainElevation`, passed as `surfaceElevationMetres`); lower ground
+uses surface density. This affects rendering only: terrain, saves and flight
+physics still use the body radius.
 
-This is not a full-resolution depth-texture compositing pass. The terrain haze
-is a low-cost approximation, the reference sphere is not the displaced terrain
-surface, and a separate transparent object inside the shell may need its own
-atmospheric ordering. A low shell sample count can show limb artifacts. The
+Terrain haze integrates the same scattering function as the shell, limited to
+the air between the camera and the fragment, and blends the same way. The
+horizon twilight glow is additionally faded by that air amount so it does not
+tint nearby ground.
+
+This is not a full-resolution depth-texture compositing pass. A separate
+transparent object inside the shell may need its own atmospheric ordering. A
+low shell sample count can show limb artifacts. The
 dominant-star model does not combine binary/trinary sources or calculate
 eclipses. Generated physical data uses an isothermal atmosphere and should not
 be read as a weather or flight-physics model.
@@ -245,18 +254,41 @@ midpoint, does not write depth, and is drawn before atmospheric scattering.
 Its resources are released on body change. This is not a volumetric
 raymarcher. Cloud shadows are deferred.
 
+The generated cloud altitude is a height above the ground, not above the
+base radius. Both GAME and the terrain inspection demo place the layer at the
+larger of:
+
+- the median terrain elevation (`typicalTerrainElevation`) plus the generated
+  altitude, and
+- the highest estimated peak (`highestTerrainElevation`) plus a clearance of
+  1.5 km or 3% of the peak height, whichever is larger, plus half the layer
+  thickness.
+
+Both heights are deterministic functions of the terrain descriptor, cached
+per descriptor and never saved. The peak is found by sampling 2,048 directions
+and hill-climbing the best 24, so it is an estimate rather than a strict
+bound; the clearance covers the difference. `terrainReliefBound` is not used
+because it is many times taller than real terrain and often taller than the
+whole atmosphere. The peak requirement takes precedence over the atmosphere
+thickness, so a high-relief planet with thin air can have clouds above its
+rendered atmosphere. Manual altitude controls in the demo can still intersect
+terrain. The cloud shader converts its output to the display colour space,
+as terrain and sky do. GAME uses the saved
+solar-system simulation time for cloud wind and stellar illumination, so body
+switches within the active system and save/load use that clock. Unloading and
+later revisiting a system resets its simulation time. The demo retains its own
+fixed-step cloud clock.
+
 The prototype has important unresolved problems:
 
-- Generated terrain relief can extend above the generated cloud altitude. On
-  the benchmark body, a sampled surface site was about 6.8 km above the
-  reference radius while the generated layer was at 4.6 km. The layer can
-  consequently intersect terrain or be below the observer at the surface.
+- One global layer must clear the tallest peak, so it can be tens of
+  kilometres above the lowlands on high-relief planets.
 - The new analytic layer has not yet been validated through all transitions.
   Midpoint depth is an approximation, particularly for foreground objects
   inside the layer. The inspected orbital and near-surface views still show
   flat, washed-out or overly dark regions rather than convincing clouds.
 - The fixed-step clock survives body switches within the demo and pauses with
-  the simulation, but is not persisted across demo disposal or save/load.
+  the simulation, but is not persisted across demo disposal.
   Independent wind layers, planet rotation integration, quality-preset
   integration and full atmospheric extinction are not implemented.
 - The required complete day/night, continuous approach, environment

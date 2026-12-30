@@ -4,6 +4,12 @@ import * as THREE from 'three';
 import { deriveSeed } from '../src/engine/procedural/index.js';
 import { createPlanetaryAtmosphereDescriptor } from '../src/game/planets/planetaryAtmosphere.js';
 import { createPlanetaryCloudDescriptor } from '../src/game/planets/planetaryClouds.js';
+import {
+  createPlanetTerrainDescriptor,
+  createPlanetaryHeightSampler,
+  highestTerrainElevation,
+  typicalTerrainElevation,
+} from '../src/game/planets/planetaryTerrain.js';
 import { PlanetaryCloudRenderer } from '../src/engine/rendering/planetaryCloudRenderer.js';
 import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
 import { World } from '../src/engine/ecs/world.js';
@@ -50,6 +56,90 @@ test('cloud layers derive independently from generated atmosphere and validate i
   assert.equal(clear.layers[0].coverage, 0);
 });
 
+test('cloud layers sit above high terrain even when it outreaches the air', () => {
+  const atmosphere = createPlanetaryAtmosphereDescriptor(body);
+  const profile = {
+    ...atmosphere,
+    physical: { ...atmosphere.physical, thicknessMetres: 10_000 },
+    clouds: {
+      ...atmosphere.clouds,
+      altitudeMetres: 2000,
+      thicknessMetres: 1000,
+    },
+  };
+  const place = (terrain) =>
+    createPlanetaryCloudDescriptor(profile, { terrain }).layers[0];
+  // Low relief keeps the generated height above typical ground.
+  assert.equal(
+    place({ typicalElevationMetres: 9000, highestElevationMetres: 9000 })
+      .altitudeMetres,
+    11_000,
+  );
+  const high = place({
+    typicalElevationMetres: 39_000,
+    highestElevationMetres: 83_000,
+  });
+  assert.ok(high.altitudeMetres - high.thicknessMetres / 2 > 83_000);
+  assert.equal(profile.clouds.altitudeMetres, 2000);
+  assert.throws(
+    () => place({ highestElevationMetres: -1 }),
+    /heights/,
+  );
+  assert.equal(
+    createPlanetaryCloudDescriptor(
+      createPlanetaryAtmosphereDescriptor({
+        ...body,
+        atmosphericPresence: false,
+        atmosphericComposition: [],
+        atmosphericPressureAtm: 0,
+      }),
+      { terrain: { highestElevationMetres: 83_000 } },
+    ),
+    null,
+  );
+});
+
+test('generated clouds clear every sampled peak of raised terrain', () => {
+  const terrain = createPlanetTerrainDescriptor({
+    id: 'planet',
+    seed: 1,
+    radiusKm: 6371,
+    classification: 'rocky',
+  });
+  const atmosphere = createPlanetaryAtmosphereDescriptor(body);
+  const heights = {
+    typicalElevationMetres: typicalTerrainElevation(terrain),
+    highestElevationMetres: highestTerrainElevation(terrain),
+  };
+  const layer = createPlanetaryCloudDescriptor(atmosphere, {
+    terrain: heights,
+  }).layers[0];
+  const base = layer.altitudeMetres - layer.thicknessMetres / 2;
+  const height = createPlanetaryHeightSampler(terrain);
+  let peak = -Infinity;
+  for (let index = 0; index < 40_000; index += 1) {
+    const y = 1 - (2 * index + 1) / 40_000;
+    const ring = Math.sqrt(1 - y * y);
+    peak = Math.max(
+      peak,
+      height([ring * Math.cos(index), y, ring * Math.sin(index)]),
+    );
+  }
+  assert.ok(base > peak, `cloud base ${base} m, peak ${peak} m`);
+  assert.deepEqual(
+    createPlanetaryCloudDescriptor(
+      createPlanetaryAtmosphereDescriptor(body),
+      {
+        terrain: {
+          typicalElevationMetres: typicalTerrainElevation({ ...terrain }),
+          highestElevationMetres: highestTerrainElevation({ ...terrain }),
+        },
+      },
+    ).layers[0],
+    layer,
+  );
+});
+
 test('cloud shell uses physical altitude, simulation time, body frame and disposes resources', () => {
   const descriptor = createPlanetaryCloudDescriptor(
     createPlanetaryAtmosphereDescriptor(body),
@@ -87,6 +177,14 @@ test('cloud shell uses physical altitude, simulation time, body frame and dispos
   renderer.update(camera, sun, 10);
   assert.ok(Math.abs(renderer.uniforms.windAngle.value - 0.1) < 1e-12);
   assert.ok(Math.abs(renderer.uniforms.sunDirection.value.z - 1) < 1e-12);
+  const restoredRenderer = new PlanetaryCloudRenderer({
+    parent,
+    descriptor: JSON.parse(JSON.stringify(descriptor)),
+  });
+  restoredRenderer.setOptions({ speed: 0.01, direction: 1 });
+  restoredRenderer.update(camera, sun, 10);
+  assert.equal(restoredRenderer.uniforms.windAngle.value, renderer.uniforms.windAngle.value);
+  restoredRenderer.dispose();
   const observer = renderer.uniforms.observer.value.clone();
   const world = new World();
   const origin = new FloatingOriginSystem(world, { automatic: false });

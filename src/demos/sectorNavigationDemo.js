@@ -417,6 +417,7 @@ export class SectorNavigationDemo {
             solarSystem,
             coordinates: this.engine.coordinates,
             floatingOrigin: this.floatingOrigin,
+            terrainVersion: this.universe.generatorVersions?.planetaryTerrain,
           });
           presentation.setVisible(false);
           const record = {

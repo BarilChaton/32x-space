@@ -28,6 +28,8 @@ import {
   samplePlanetarySurface,
   supportsSolidTerrain,
   terrainReliefBound,
+  typicalTerrainElevation,
+  highestTerrainElevation,
 } from '../game/planets/planetaryTerrain.js';
 import { createPlanetaryOreSampler } from '../game/planets/planetaryOreDeposits.js';
 import {
@@ -635,6 +637,10 @@ export class PlanetaryTerrainDemo {
   updateCloudOptions() {
     if (!this.cloudRenderer) return;
     const layer = this.cloudRenderer.layer;
+    if (this.exploration) {
+      this.cloudRenderer.setOptions();
+      return;
+    }
     const preset = this.elements.cloudPreset?.value ?? 'generated';
     const coverage = {
       clear: 0,
@@ -672,6 +678,13 @@ export class PlanetaryTerrainDemo {
       this.atmosphereUniforms.scatteringEnabled.value = 0;
       return;
     }
+    if (this.exploration) {
+      this.atmosphereRenderer.setOptions({
+        stellarIntensity: this.stellarIntensity,
+      });
+      this.atmosphereLightElapsed = 1;
+      return;
+    }
     this.atmosphereRenderer.setOptions({
       enabled: this.elements.atmosphereEnabled?.checked ?? true,
       density: Number(this.elements.atmosphereDensity?.value ?? 1),
@@ -687,7 +700,9 @@ export class PlanetaryTerrainDemo {
   }
 
   updateAtmosphereProfile() {
-    const preset = this.elements.atmospherePreset?.value ?? 'generated';
+    const preset = this.exploration
+      ? 'generated'
+      : (this.elements.atmospherePreset?.value ?? 'generated');
     const profile =
       preset === 'generated'
         ? createCompositionCalibratedAtmosphereProfile(
@@ -703,9 +718,15 @@ export class PlanetaryTerrainDemo {
       this.atmosphereUniforms.scatteringEnabled.value = 0;
       return;
     }
-    const cloudDescriptor = this.exploration
-      ? null
-      : createPlanetaryCloudDescriptor(this.selectedBody.atmosphere);
+    const cloudDescriptor = createPlanetaryCloudDescriptor(
+      this.selectedBody.atmosphere,
+      {
+        terrain: {
+          typicalElevationMetres: typicalTerrainElevation(this.descriptor),
+          highestElevationMetres: highestTerrainElevation(this.descriptor),
+        },
+      },
+    );
     if (!this.cloudRenderer && cloudDescriptor) {
       this.cloudRenderer = new PlanetaryCloudRenderer({
         parent: this.group,
@@ -713,13 +734,16 @@ export class PlanetaryTerrainDemo {
       });
     }
     this.updateCloudOptions();
+    const surfaceElevationMetres = typicalTerrainElevation(this.descriptor);
     if (this.atmosphereRenderer) {
-      this.atmosphereRenderer.setProfile(profile);
+      this.atmosphereRenderer.setProfile(profile, { surfaceElevationMetres });
     } else {
       this.atmosphereRenderer = new AtmosphereRenderer({
         parent: this.group,
         profile,
         uniforms: this.atmosphereUniforms,
+        surface: this.terrainGroup,
+        surfaceElevationMetres,
       });
     }
     this.updateAtmosphereOptions();
@@ -743,21 +767,27 @@ export class PlanetaryTerrainDemo {
       0.5,
       this.selectedBody?.rotationPeriodHours ?? 24,
     );
-    const dayPhase =
-      ((this.atmosphereTimeOfDayHours - rotationPeriodHours / 2) /
-        rotationPeriodHours) *
-      Math.PI *
-      2;
+    const dayPhase = this.exploration
+      ? 0
+      : ((this.atmosphereTimeOfDayHours - rotationPeriodHours / 2) /
+          rotationPeriodHours) *
+        Math.PI *
+        2;
     this.stellarDirection
       .copy(this.baseStellarDirection)
       .applyAxisAngle(this.stellarAxis, dayPhase)
       .applyAxisAngle(
         this.stellarAxis,
         THREE.MathUtils.degToRad(
-          Number(this.elements.atmosphereLightAngle?.value ?? 0),
+          this.exploration
+            ? 0
+            : Number(this.elements.atmosphereLightAngle?.value ?? 0),
         ),
       );
-    if (this.elements.atmosphereStellarElevationOverride?.checked) {
+    if (
+      !this.exploration &&
+      this.elements.atmosphereStellarElevationOverride?.checked
+    ) {
       const localUp = this.localRadialUp
         .copy(this.getObserverPosition())
         .applyQuaternion(this.group.quaternion)
@@ -919,7 +949,7 @@ export class PlanetaryTerrainDemo {
     );
     this.selectedBody = body;
     this.elements.bodySelect.value = body.id;
-    this.atmosphereTimeSeconds = 0;
+    this.atmosphereTimeSeconds = this.exploration?.getSimulationTime?.() ?? 0;
     const rotationPeriodHours = Math.max(0.5, body.rotationPeriodHours ?? 24);
     const cloudBaseline = body.id === this.cloudBaselineBodyId;
     this.atmosphereTimeOfDayHours = cloudBaseline
@@ -1102,7 +1132,9 @@ export class PlanetaryTerrainDemo {
       this.engine.camera.getWorldPosition(new THREE.Vector3()),
     );
     const atmosphereStarted = performance.now();
-    this.atmosphereTimeSeconds += delta;
+    this.atmosphereTimeSeconds =
+      this.exploration?.getSimulationTime?.() ??
+      this.atmosphereTimeSeconds + delta;
     this.atmosphereLightElapsed += delta;
     if (this.atmosphereLightElapsed >= 1) {
       this.updateStellarIllumination();
@@ -1132,7 +1164,7 @@ export class PlanetaryTerrainDemo {
     this.cloudRenderer?.update(
       this.engine.camera,
       this.stellarDirection,
-      this.cloudTimeSeconds,
+      this.exploration?.getSimulationTime?.() ?? this.cloudTimeSeconds,
       this.atmosphereUniforms,
     );
     this.cloudUpdateMs = performance.now() - cloudStarted;

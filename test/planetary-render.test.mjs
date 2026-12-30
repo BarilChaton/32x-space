@@ -129,6 +129,12 @@ test(
         result.outsideAtmosphereDifferences > 100,
         'scattering must be visible from outside the atmosphere',
       );
+      const { day, night, haze } = result.atmosphereBoundary;
+      assert.ok(
+        day < 2 && night < 2,
+        `crossing the atmosphere top must not pop (${day}, ${night})`,
+      );
+      assert.ok(haze > 1, `terrain haze must reach the ground (${haze})`);
       assert.ok(
         result.atmosphereExtinctionPixels > 100,
         'atmosphere must attenuate the background',

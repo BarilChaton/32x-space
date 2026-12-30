@@ -299,6 +299,7 @@ export class PlanetaryExplorationEnvironment {
           this.getRenderBodyPosition(bodyId, alpha),
         getBodyRotation: (bodyId, alpha) =>
           this.getRenderBodyRotation(bodyId, alpha),
+        getSimulationTime: () => this.travel.currentPresentation.elapsed,
         getObserverPosition: (bodyId) => this.getObserverPosition(bodyId),
         prepareRenderCover: (leaves) => this.prepareSurfaceRenderCover(leaves),
       },
