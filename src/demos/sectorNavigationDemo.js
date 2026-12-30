@@ -13,6 +13,7 @@ import { ENVIRONMENT_STATES } from '../engine/environments/environmentManager.js
 import {
   PROPULSION_STATES,
   PropulsionStateComponent,
+  isJumpControlLocked,
 } from '../game/travel/propulsionState.js';
 import { CruiseDriveSystem } from '../game/travel/cruiseDriveSystem.js';
 import { JumpDriveSystem } from '../game/travel/jumpDriveSystem.js';
@@ -21,6 +22,7 @@ import {
   SpaceshipFlightComponent,
   VehicleCollisionComponent,
 } from '../engine/controllers/flightSystem.js';
+import { PlayerControllerComponent } from '../engine/controllers/controllerOwnership.js';
 import { LocalCelestialTargetingSystem } from '../game/navigation/localCelestialTargetingSystem.js';
 import { InterstellarSystemEnvironment } from './interstellarSystemEnvironment.js';
 import { RetroTravelEffects } from './retroTravelEffects.js';
@@ -245,7 +247,8 @@ export class SectorNavigationDemo {
         coordinates: engine.coordinates,
         getDestination: (id) => this.getCruiseDestination(id),
         getSafetyBodies: (delta) => this.getCruiseSafetyBodies(delta),
-        getControlledEntity: () => this.flight.entity,
+        getControlledEntity: () =>
+          this.jump?.pending ? null : this.flight.entity,
         config: {
           acceleration: 500_000_000,
           deceleration: 500_000_000,
@@ -282,6 +285,29 @@ export class SectorNavigationDemo {
           minimumSafeDepartureDistanceMetres: METRES_PER_AU * 0.02,
         },
         getControlledEntity: () => this.flight.entity,
+        getAlignmentAngle: (entity, systemId) =>
+          this.targeting.getAngle(
+            systemId,
+            this.world.getComponent(entity, TransformComponent).rotation,
+          ),
+        canStartCharging: () => !this.mapOpen,
+        canContinueAlignment: (entity) => {
+          const pilot = this.world.getComponent(
+            this.flight.player,
+            PlayerControllerComponent,
+          );
+          const flight = this.world.getComponent(
+            entity,
+            SpaceshipFlightComponent,
+          );
+          return (
+            this.jump.getControlledEntity() === entity &&
+            pilot?.seat === entity &&
+            pilot.target === entity &&
+            !flight.motionLocked &&
+            !flight.externalMovement
+          );
+        },
         getDepartureDistanceMetres: () => this.getDepartureDistanceMetres(),
         prepareDestination: (system, { signal }) =>
           this.prepareDestination(system, signal),
@@ -652,6 +678,14 @@ export class SectorNavigationDemo {
   }
 
   clearTarget() {
+    const drive = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    if (isJumpControlLocked(drive.state)) return false;
+    if (this.jump?.pending?.phase === 'alignment') {
+      this.jump.cancel(this.flight.entity);
+    }
     if (!this.clearLocalDestination()) return false;
     this.navigation.clearDestination();
     this.pendingInterstellarHandoff = false;
@@ -710,13 +744,13 @@ export class SectorNavigationDemo {
     return {
       state: propulsion.state,
       throttle: this.flight.throttle,
-      velocity:
-        [PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
-          propulsion.state,
-        )
-          ? Math.hypot(flight.speed, flight.strafeVelocity.length()) *
-            this.metresPerLocalUnit
-          : flight.speed,
+      velocity: [
+        PROPULSION_STATES.CONVENTIONAL,
+        PROPULSION_STATES.COOLDOWN,
+      ].includes(propulsion.state)
+        ? Math.hypot(flight.speed, flight.strafeVelocity.length()) *
+          this.metresPerLocalUnit
+        : flight.speed,
       cruiseSpeed: isCruiseState(propulsion.state)
         ? propulsion.cruiseSpeed
         : null,
@@ -752,6 +786,15 @@ export class SectorNavigationDemo {
 
   fixedUpdate(delta, input) {
     this.syncCurrentSystem();
+    const propulsion = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    if (isJumpControlLocked(propulsion.state)) {
+      this.clearTargetRequested = false;
+      if (this.mapOpen) this.closeMap();
+      return;
+    }
     if (this.pendingInterstellarHandoff) {
       if (!this.navigation.destinationId) {
         this.pendingInterstellarHandoff = false;
@@ -789,10 +832,6 @@ export class SectorNavigationDemo {
     ) {
       this.selectInterstellarDestination();
     }
-    const propulsion = this.world.getComponent(
-      this.flight.entity,
-      PropulsionStateComponent,
-    );
     // Release the map selection if the drive has cleared or changed it.
     if (
       this.localMapDestinationId &&
@@ -811,6 +850,7 @@ export class SectorNavigationDemo {
 
     if (
       propulsion.state === PROPULSION_STATES.CONVENTIONAL &&
+      this.jump?.pending?.phase !== 'alignment' &&
       localCandidate &&
       localCandidate.id !== this.suppressedLocalCandidateId &&
       !this.localMapDestinationId
@@ -855,11 +895,21 @@ export class SectorNavigationDemo {
       this.flight.entity,
       PropulsionStateComponent,
     );
-    this.effects.update(delta, drive, this.engine.camera);
+    this.effects.update(
+      delta,
+      drive,
+      this.engine.camera,
+      shipTransform.rotation,
+    );
   }
 
   openMap() {
     if (this.mapOpen) return;
+    const drive = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    if (isJumpControlLocked(drive.state)) return;
     this.mapOpen = true;
     this.map = new SectorMap({
       universe: this.universe,
@@ -936,7 +986,14 @@ export class SectorNavigationDemo {
   async debugRelocate(systemId) {
     const system = this.navigation.systemsById.get(systemId);
     if (!system) throw new RangeError(`Unknown star system: ${systemId}`);
-    if (this.jump.pending) return false;
+    if (
+      this.jump.pending ||
+      isJumpControlLocked(
+        this.world.getComponent(this.flight.entity, PropulsionStateComponent)
+          .state,
+      )
+    )
+      return false;
     const sourceSystemId = this.navigation.currentSystemId;
     const sourceId = this.currentEnvironmentId;
     const destinationId = await this.prepareSystemEnvironment(system);

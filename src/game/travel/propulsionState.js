@@ -10,6 +10,15 @@ export const PROPULSION_STATES = Object.freeze({
   COOLDOWN: 'Cooldown',
 });
 
+/** True while a jump owns flight controls and the selected destination. */
+export function isJumpControlLocked(state) {
+  return (
+    state === PROPULSION_STATES.JUMP_CHARGING ||
+    state === PROPULSION_STATES.JUMP_TRANSIT ||
+    state === PROPULSION_STATES.JUMP_ARRIVAL
+  );
+}
+
 const STATE_VERSION = 1;
 
 /** Game-owned propulsion status shared by travel, navigation, and presentation. */

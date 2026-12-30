@@ -2,7 +2,10 @@ import {
   PropulsionStateComponent,
   PROPULSION_STATES,
 } from './propulsionState.js';
-import { SpaceshipFlightComponent } from '../../engine/controllers/flightSystem.js';
+import {
+  clearFlightControls,
+  SpaceshipFlightComponent,
+} from '../../engine/controllers/flightSystem.js';
 
 const DEFAULT_CONFIG = Object.freeze({
   chargingSeconds: 4,
@@ -10,6 +13,7 @@ const DEFAULT_CONFIG = Object.freeze({
   arrivalSeconds: 1.5,
   cooldownSeconds: 6,
   minimumSafeDepartureDistanceMetres: 100_000,
+  alignmentDegrees: 5,
 });
 
 /** Coordinates asynchronous, stable-ID interstellar transitions through engine managers. */
@@ -30,6 +34,9 @@ export class JumpDriveSystem {
     onCommit = () => {},
     onError = () => {},
     getControlledEntity = () => null,
+    getAlignmentAngle,
+    canStartCharging = () => true,
+    canContinueAlignment = () => true,
     config = {},
   } = {}) {
     if (
@@ -37,7 +44,8 @@ export class JumpDriveSystem {
       !transitions ||
       typeof prepareDestination !== 'function' ||
       typeof sourceEnvironmentForSystem !== 'function' ||
-      typeof entitiesForTransfer !== 'function'
+      typeof entitiesForTransfer !== 'function' ||
+      typeof getAlignmentAngle !== 'function'
     ) {
       throw new TypeError(
         'JumpDriveSystem requires navigation and transition adapters.',
@@ -68,12 +76,18 @@ export class JumpDriveSystem {
       onCommit,
       onError,
       getControlledEntity,
+      getAlignmentAngle,
+      canStartCharging,
+      canContinueAlignment,
     })) {
       if (typeof callback !== 'function') {
         throw new TypeError(`${name} must be a function.`);
       }
     }
     this.getControlledEntity = getControlledEntity;
+    this.getAlignmentAngle = getAlignmentAngle;
+    this.canStartCharging = canStartCharging;
+    this.canContinueAlignment = canContinueAlignment;
     const configuredRange =
       config.jumpRangeLy ?? navigation.universe?.config?.baselineJumpRangeLy;
     if (!Number.isFinite(configuredRange) || configuredRange < 0) {
@@ -86,6 +100,9 @@ export class JumpDriveSystem {
       ...config,
       jumpRangeLy: configuredRange,
     });
+    if (this.config.alignmentDegrees > 180) {
+      throw new RangeError('Jump alignment must not exceed 180 degrees.');
+    }
     this.pending = null;
     this.pendingByEntity = new Map();
     this.transitioning = false;
@@ -155,13 +172,12 @@ export class JumpDriveSystem {
       drive.warning = result.reason;
       return false;
     }
-    this.world
-      .getComponent(entity, SpaceshipFlightComponent)
-      ?.strafeVelocity.set(0, 0);
     this.pending = {
       entity,
       elapsed: 0,
+      phase: 'alignment',
       destinationId: result.destination.id,
+      selectedDestinationId: this.navigation.destinationId,
       sourceId: this.navigation.currentSystemId,
       controller: new AbortController(),
       transitionStarted: false,
@@ -171,16 +187,16 @@ export class JumpDriveSystem {
       error: null,
       committed: false,
     };
-    this.pendingByEntity.set(entity, this.pending);
-    drive.state = PROPULSION_STATES.JUMP_CHARGING;
+    const pending = this.pending;
+    this.pendingByEntity.set(entity, pending);
     drive.destinationId = result.destination.id;
     drive.destinationName = result.destination.name;
-    drive.warning = null;
     drive.progress = 0;
-    return true;
+    this.align(pending);
+    return this.isPending(pending);
   }
 
-  cancel(entity = this.pending?.entity) {
+  cancel(entity = this.pending?.entity, warning = 'JUMP CANCELLED') {
     const pending = this.pendingByEntity.get(entity);
     if (!pending) return false;
     if (pending.transitionStarted || pending.committed) return false;
@@ -188,9 +204,16 @@ export class JumpDriveSystem {
     this.removePending(pending);
     this.tryCleanupDestination(pending);
     const drive = this.getDrive(entity);
+    if (
+      pending.phase === 'alignment' &&
+      drive.state !== PROPULSION_STATES.CONVENTIONAL
+    ) {
+      drive.warning = warning;
+      return true;
+    }
     drive.state = PROPULSION_STATES.CONVENTIONAL;
     drive.progress = 0;
-    drive.warning = 'JUMP CANCELLED';
+    drive.warning = warning;
     drive.destinationId = null;
     drive.destinationName = null;
     return true;
@@ -236,6 +259,10 @@ export class JumpDriveSystem {
 
   advance(pending, delta) {
     const drive = this.getDrive(pending.entity);
+    if (pending.phase === 'alignment') {
+      this.align(pending);
+      return;
+    }
     pending.elapsed += delta;
     if (drive.state === PROPULSION_STATES.JUMP_CHARGING) {
       drive.progress =
@@ -244,6 +271,7 @@ export class JumpDriveSystem {
           : Math.min(1, pending.elapsed / this.config.chargingSeconds);
       if (drive.progress < 1) return;
       drive.state = PROPULSION_STATES.JUMP_TRANSIT;
+      pending.phase = 'transit';
       drive.progress = 0;
       pending.elapsed = 0;
       this.prepare(pending);
@@ -265,6 +293,56 @@ export class JumpDriveSystem {
     }
   }
 
+  align(pending) {
+    const drive = this.getDrive(pending.entity);
+    if (this.navigation.destinationId !== pending.selectedDestinationId) {
+      this.cancel(pending.entity, 'JUMP CANCELLED: TARGET CHANGED');
+      return;
+    }
+    try {
+      if (!this.canContinueAlignment(pending.entity)) {
+        this.cancel(pending.entity, 'JUMP CANCELLED: PILOT UNAVAILABLE');
+        return;
+      }
+      const angle = this.getAlignmentAngle(
+        pending.entity,
+        pending.destinationId,
+      );
+      if (!Number.isFinite(angle) || angle < 0 || angle > Math.PI) {
+        throw new RangeError('Jump target direction is unavailable.');
+      }
+      if (angle > (this.config.alignmentDegrees * Math.PI) / 180) {
+        drive.warning = 'ALIGN SHIP TO TARGET';
+        return;
+      }
+      if (!this.canStartCharging(pending.entity)) {
+        drive.warning = 'CLOSE MAP TO CHARGE JUMP';
+        return;
+      }
+      const validation = this.validate(pending.entity, pending.destinationId);
+      if (!validation.valid) {
+        this.cancel(pending.entity, validation.reason);
+        return;
+      }
+      const flight = this.world.getComponent(
+        pending.entity,
+        SpaceshipFlightComponent,
+      );
+      if (flight) {
+        clearFlightControls(flight.controls);
+        flight.strafeVelocity.set(0, 0);
+        flight.steering.set(0, 0, 0);
+        flight.bank = 0;
+      }
+      pending.phase = 'charging';
+      pending.elapsed = 0;
+      drive.state = PROPULSION_STATES.JUMP_CHARGING;
+      drive.warning = null;
+    } catch (error) {
+      this.fail(pending, error);
+    }
+  }
+
   async prepare(pending) {
     try {
       const destination = this.navigation.systemsById.get(
@@ -282,39 +360,42 @@ export class JumpDriveSystem {
           'Destination preparation must return an environment ID.',
         );
       }
-      if (
-        pending.controller.signal.aborted ||
-        !this.pendingByEntity.has(pending.entity)
-      ) {
-        this.tryCleanupDestination(pending);
+      if (pending.controller.signal.aborted || !this.isPending(pending)) {
+        if (this.isPending(pending)) {
+          this.fail(pending, new Error('Jump preparation interrupted.'));
+        } else {
+          this.tryCleanupDestination(pending);
+        }
         return;
       }
       pending.ready = true;
     } catch (error) {
-      if (!pending.controller.signal.aborted) this.fail(pending, error);
+      if (this.isPending(pending)) this.fail(pending, error);
     }
   }
 
   async commit(pending) {
-    if (pending.transitionStarted || !this.pendingByEntity.has(pending.entity))
-      return;
+    if (pending.transitionStarted || !this.isPending(pending)) return;
     if (this.transitioning) return;
     pending.transitionStarted = true;
     this.transitioning = true;
-    const destination = this.navigation.systemsById.get(pending.destinationId);
-    const source = this.sourceEnvironmentForSystem(pending.sourceId);
     try {
+      const destination = this.navigation.systemsById.get(
+        pending.destinationId,
+      );
+      const source = this.sourceEnvironmentForSystem(pending.sourceId);
       pending.arrival = await this.getArrival({
         destination,
         entity: pending.entity,
         signal: pending.controller.signal,
       });
-      if (
-        pending.controller.signal.aborted ||
-        !this.pendingByEntity.has(pending.entity)
-      ) {
-        this.tryCleanupDestination(pending);
+      if (pending.controller.signal.aborted || !this.isPending(pending)) {
         this.transitioning = false;
+        if (this.isPending(pending)) {
+          this.fail(pending, new Error('Jump transition interrupted.'));
+        } else {
+          this.tryCleanupDestination(pending);
+        }
         return;
       }
       await this.transitions.transition({
@@ -323,10 +404,7 @@ export class JumpDriveSystem {
         entities: this.entitiesForTransfer(pending.entity),
         signal: pending.controller.signal,
       });
-      if (
-        pending.controller.signal.aborted ||
-        !this.pendingByEntity.has(pending.entity)
-      ) {
+      if (!this.isPending(pending)) {
         this.transitioning = false;
         return;
       }
@@ -374,12 +452,16 @@ export class JumpDriveSystem {
       }
     } catch (error) {
       this.transitioning = false;
-      this.fail(pending, error);
+      if (this.isPending(pending)) {
+        this.fail(pending, error);
+      } else if (pending.controller.signal.aborted) {
+        this.tryCleanupDestination(pending);
+      }
     }
   }
 
   fail(pending, error) {
-    if (!this.pendingByEntity.has(pending.entity)) return;
+    if (!this.isPending(pending)) return;
     pending.error = error;
     this.removePending(pending);
     const drive = this.getDrive(pending.entity);
@@ -393,6 +475,14 @@ export class JumpDriveSystem {
   }
 
   tryCleanupDestination(pending) {
+    if (
+      [...this.pendingByEntity.values()].some(
+        (active) =>
+          active !== pending && active.destinationId === pending.destinationId,
+      )
+    ) {
+      return;
+    }
     try {
       this.cleanupDestination(
         pending.destinationId,
@@ -408,18 +498,52 @@ export class JumpDriveSystem {
     this.pending = this.pendingByEntity.values().next().value ?? null;
   }
 
+  isPending(pending) {
+    return this.pendingByEntity.get(pending.entity) === pending;
+  }
+
   getDrive(entity) {
     const drive = this.world?.getComponent(entity, PropulsionStateComponent);
     if (!drive) throw new Error(`Entity ${entity} has no propulsion state.`);
     return drive;
   }
 
+  onEntityDestroyed(entity) {
+    const pending = this.pendingByEntity.get(entity);
+    if (!pending) return;
+    pending.controller.abort();
+    this.removePending(pending);
+    if (!pending.transitionStarted) this.tryCleanupDestination(pending);
+  }
+
   dispose() {
     this.disposed = true;
     for (const pending of this.pendingByEntity.values()) {
-      if (!pending.transitionStarted) {
-        pending.controller.abort();
-        this.tryCleanupDestination(pending);
+      pending.controller.abort();
+      if (!pending.transitionStarted) this.tryCleanupDestination(pending);
+      if (pending.phase === 'alignment') {
+        const drive = this.getDrive(pending.entity);
+        if (drive.state === PROPULSION_STATES.CONVENTIONAL) {
+          drive.warning = 'JUMP INTERRUPTED';
+          drive.destinationId = null;
+          drive.destinationName = null;
+        }
+      }
+    }
+    if (this.world) {
+      for (const entity of this.world.query(PropulsionStateComponent)) {
+        const drive = this.getDrive(entity);
+        if (
+          drive.state === PROPULSION_STATES.JUMP_CHARGING ||
+          drive.state === PROPULSION_STATES.JUMP_TRANSIT ||
+          drive.state === PROPULSION_STATES.JUMP_ARRIVAL
+        ) {
+          drive.state = PROPULSION_STATES.CONVENTIONAL;
+          drive.progress = 0;
+          drive.warning = 'JUMP INTERRUPTED';
+          drive.destinationId = null;
+          drive.destinationName = null;
+        }
       }
     }
     this.pendingByEntity.clear();

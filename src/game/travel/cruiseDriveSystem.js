@@ -8,6 +8,7 @@ import { SpaceshipFlightComponent } from '../../engine/controllers/flightSystem.
 import {
   PropulsionStateComponent,
   PROPULSION_STATES,
+  isJumpControlLocked,
 } from './propulsionState.js';
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
@@ -235,7 +236,11 @@ export class CruiseDriveSystem {
 
   fixedUpdate(delta, input) {
     const controlled = this.getControlledEntity();
-    if (controlled && input?.getAction('cruiseDrive').pressed) {
+    if (
+      controlled &&
+      !isJumpControlLocked(this.getDrive(controlled).state) &&
+      input?.getAction('cruiseDrive').pressed
+    ) {
       const state = this.getDrive(controlled);
       if (state.state.startsWith('Cruise')) this.disengage(controlled);
       else this.engage(controlled, { destinationId: state.destinationId });

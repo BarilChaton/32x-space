@@ -36,7 +36,10 @@ import {
 } from '../src/demos/flightDemo.js';
 import { createBrowserWindow } from '../test-support/browserWindow.mjs';
 import { GameEnvironment } from '../src/game/gameEnvironment.js';
-import { PropulsionStateComponent } from '../src/game/travel/propulsionState.js';
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../src/game/travel/propulsionState.js';
 
 function pad(axes = [0, 0, 0, 0], buttons = []) {
   return {
@@ -903,6 +906,92 @@ test('cruise mouse steering scale reduces mouse response without changing gamepa
   scale = 0.35;
   FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
   assert.ok(Math.abs(flight.controls.yaw) < Math.abs(normalYaw) / 4);
+});
+
+test('jump locks mouse and gamepad flight commands while retaining camera look and toggle', (t) => {
+  const previousDocument = globalThis.document;
+  t.after(() => {
+    globalThis.document = previousDocument;
+  });
+  const canvas = {};
+  globalThis.document = { pointerLockElement: canvas };
+  const flight = new SpaceshipFlightComponent();
+  const propulsion = new PropulsionStateComponent();
+  const camera = {
+    look: { yaw: 0, pitch: 0 },
+    toggles: 0,
+    toggle() {
+      this.toggles++;
+    },
+  };
+  const demo = {
+    player: 1,
+    world: {
+      getComponent: (_entity, type) =>
+        type === PlayerControllerComponent
+          ? { target: 2 }
+          : type === PropulsionStateComponent
+            ? propulsion
+            : flight,
+    },
+    controlledFlight: flight,
+    enabled: true,
+    joystick: { x: 0.4, y: 0.5 },
+    throttle: 0.5,
+    camera,
+    settings: {
+      mouseMode: 'direct',
+      mouseSteeringSensitivity: 0.003,
+      mouseLookSensitivity: 0.003,
+      invertMouseY: false,
+    },
+  };
+  let freeLook = true;
+  const input = {
+    canvas,
+    activeContext: 'demo.flight',
+    activeDevice: 'keyboard/mouse',
+    getMouseDelta: () => ({ x: 100, y: -50 }),
+    getAction: (name) => ({
+      value: ['yaw', 'pitch', 'thrust', 'rollLeft', 'strafeRight'].includes(
+        name,
+      )
+        ? 1
+        : 0,
+      held: name === 'boost' || (name === 'freeLook' && freeLook),
+      pressed: name === 'camera',
+    }),
+  };
+  for (const state of [
+    PROPULSION_STATES.JUMP_CHARGING,
+    PROPULSION_STATES.JUMP_TRANSIT,
+    PROPULSION_STATES.JUMP_ARRIVAL,
+  ]) {
+    propulsion.state = state;
+    for (const device of ['keyboard/mouse', 'gamepad']) {
+      input.activeDevice = device;
+      FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+      assert.deepEqual(flight.controls, {
+        pitch: 0,
+        yaw: 0,
+        roll: 0,
+        strafeX: 0,
+        strafeY: 0,
+        thrust: 0,
+        brake: 0,
+        boost: false,
+      });
+    }
+  }
+  assert.notEqual(camera.look.yaw, 0);
+  assert.equal(camera.toggles, 6);
+  assert.equal(demo.throttle, 0.5);
+  propulsion.state = PROPULSION_STATES.COOLDOWN;
+  input.activeDevice = 'gamepad';
+  freeLook = false;
+  FlightDemo.prototype.fixedUpdate.call(demo, 1 / 60, input);
+  assert.equal(flight.controls.yaw, 1);
+  assert.equal(flight.controls.boost, true);
 });
 
 test('flight input retargets ownership and neutralizes the previously controlled ship', () => {

@@ -111,7 +111,17 @@ export class StarTargetingSystem {
   }
 
   getAngle(systemId, shipRotation) {
-    const direction = this.directions.get(systemId);
+    const direction =
+      this.directions.get(systemId) ??
+      (systemId !== this.navigation.currentSystemId &&
+      this.navigation.systemsById.has(systemId)
+        ? calculateStarDirection(
+            this.coordinates,
+            this.universe,
+            this.navigation.currentSystemId,
+            systemId,
+          )
+        : null);
     if (!direction) return Infinity;
     const forward = SHIP_FORWARD.clone()
       .applyQuaternion(shipRotation)

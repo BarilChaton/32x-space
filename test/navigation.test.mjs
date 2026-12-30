@@ -61,6 +61,9 @@ test('navigation speed readout identifies surface and system velocity references
     /CRUISE 20000.0 M\/S \/ INFLUENCE Untargeted Moon/,
   );
   assert.match(hud.travelReadout.textContent, /CRUISE LOCK Target Planet/);
+  travel.warning = 'ALIGN SHIP TO TARGET';
+  NavigationHud.prototype.updateTravelReadout.call(hud);
+  assert.match(hud.travelReadout.textContent, /WARNING ALIGN SHIP TO TARGET/);
 });
 
 function createUniverse() {
@@ -157,6 +160,8 @@ test('targeting uses angular tolerance, hysteresis, and ship orientation', () =>
   });
   const aligned = new THREE.Quaternion();
   assert.equal(targeting.update(aligned).id, 'forward');
+  assert.equal(targeting.directions.has('far'), false);
+  assert.ok(targeting.getAngle('far', aligned) < 1e-10);
 
   const withinHysteresis = new THREE.Quaternion().setFromAxisAngle(
     new THREE.Vector3(0, 1, 0),
@@ -657,6 +662,7 @@ function localTargetFixture() {
     sourceEnvironmentForSystem: () => 'source',
     entitiesForTransfer: () => [entity],
     getDepartureDistanceMetres: () => 1_000_000,
+    getAlignmentAngle: () => 0,
     config: { jumpRangeLy: 5, minimumSafeDepartureDistanceMetres: 1 },
   });
   jump.initialize(world);
@@ -666,6 +672,7 @@ function localTargetFixture() {
     flight: { entity },
     navigation,
     cruise,
+    jump,
     targeting: new StarTargetingSystem(universe, coordinates, navigation),
     currentPresentation: {
       elapsed: 0,
@@ -697,6 +704,41 @@ function localTargetFixture() {
     },
   };
 }
+
+test('alignment keeps the selected destination while charging and arrival reject retargeting', () => {
+  const { demo, drive, navigation, jump, entity, world, tick } =
+    localTargetFixture();
+  navigation.setDestination('forward');
+  jump.getAlignmentAngle = () => 1;
+  assert.equal(jump.engage(entity), true);
+  tick();
+  assert.equal(drive.destinationId, 'forward');
+  jump.fixedUpdate(0.1);
+  assert.equal(drive.warning, 'ALIGN SHIP TO TARGET');
+
+  jump.getAlignmentAngle = () => 0;
+  jump.fixedUpdate(0.1);
+  navigation.setCandidate('nearby-angle');
+  for (const state of [
+    PROPULSION_STATES.JUMP_CHARGING,
+    PROPULSION_STATES.JUMP_TRANSIT,
+    PROPULSION_STATES.JUMP_ARRIVAL,
+  ]) {
+    drive.state = state;
+    tick('confirmTarget');
+    tick('clearTarget');
+    tick('sectorMap');
+    demo.clearTargetRequested = true;
+    tick();
+    assert.equal(demo.clearTargetRequested, false);
+    assert.equal(demo.clearTarget(), false);
+    assert.equal(navigation.destinationId, 'forward');
+    assert.equal(navigation.candidateId, 'nearby-angle');
+    assert.equal(demo.mapOpen, false);
+  }
+  jump.cancel(entity);
+  world.dispose();
+});
 
 test('clearing a selected station persists while aimed at a planet and allows a star jump', () => {
   const fixture = localTargetFixture();

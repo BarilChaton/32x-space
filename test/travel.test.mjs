@@ -30,6 +30,7 @@ import { JumpDriveSystem } from '../src/game/travel/jumpDriveSystem.js';
 import {
   PROPULSION_STATES,
   PropulsionStateComponent,
+  isJumpControlLocked,
 } from '../src/game/travel/propulsionState.js';
 import { AstronomicalFlightSyncSystem } from '../src/game/travel/astronomicalFlightSyncSystem.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
@@ -125,6 +126,9 @@ function createJumpFixture({
   onCommit = () => {},
   onError = () => {},
   cleanupDestination = () => {},
+  getAlignmentAngle = () => 0,
+  canStartCharging = () => true,
+  canContinueAlignment = () => true,
 } = {}) {
   const world = new World();
   const navigation = new NavigationState(createUniverse());
@@ -147,6 +151,9 @@ function createJumpFixture({
       getArrival: () => ({ position: new THREE.Vector3(1, 2, 3) }),
       applyArrival: () => {},
       getControlledEntity: () => entity,
+      getAlignmentAngle,
+      canStartCharging,
+      canContinueAlignment,
       onCommit,
       onError,
       cleanupDestination,
@@ -1017,6 +1024,7 @@ test('jump arrival uses the current star position and preserves flight speed and
       sourceEnvironmentForSystem: () => 'source',
       entitiesForTransfer: () => [entity],
       getDepartureDistanceMetres: () => 10,
+      getAlignmentAngle: () => 0,
       getArrival: ({ destination }) => demo.getArrival(destination),
       applyArrival: ({ entity: ship, destination }) =>
         demo.applyArrival(ship, demo.getArrival(destination), {
@@ -1152,6 +1160,211 @@ test('jump validation enforces destination range, safe departure, charging and c
   world.dispose();
 });
 
+test('jump waits for ship alignment, then clears steering and starts charging', () => {
+  let world;
+  const destinationDirection = new THREE.Vector3(1, 0, 0);
+  const fixture = createJumpFixture({
+    getAlignmentAngle: (entity) =>
+      new THREE.Vector3(0, 0, -1)
+        .applyQuaternion(
+          world.getComponent(entity, TransformComponent).rotation,
+        )
+        .angleTo(destinationDirection),
+  });
+  ({ world } = fixture);
+  const { jump, entity } = fixture;
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  const flight = world.getComponent(entity, SpaceshipFlightComponent);
+  const transform = world.getComponent(entity, TransformComponent);
+  flight.speed = 42;
+  flight.controls.yaw = 0.8;
+  flight.steering.y = 0.6;
+  flight.strafeVelocity.set(3, -2);
+  assert.equal(jump.engage(entity), true);
+  assert.equal(drive.state, PROPULSION_STATES.CONVENTIONAL);
+  assert.equal(drive.warning, 'ALIGN SHIP TO TARGET');
+  assert.equal(flight.controls.yaw, 0.8);
+  assert.deepEqual(flight.strafeVelocity.toArray(), [3, -2]);
+  jump.fixedUpdate(1);
+  assert.equal(drive.progress, 0);
+
+  transform.rotation.setFromUnitVectors(
+    new THREE.Vector3(0, 0, -1),
+    destinationDirection
+      .clone()
+      .applyAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        THREE.MathUtils.degToRad(5.1),
+      ),
+  );
+  jump.fixedUpdate(0.1);
+  assert.equal(drive.state, PROPULSION_STATES.CONVENTIONAL);
+  transform.rotation.setFromUnitVectors(
+    new THREE.Vector3(0, 0, -1),
+    destinationDirection
+      .clone()
+      .applyAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        THREE.MathUtils.degToRad(4.9),
+      ),
+  );
+  jump.fixedUpdate(0.5);
+  assert.equal(drive.state, PROPULSION_STATES.JUMP_CHARGING);
+  assert.equal(drive.warning, null);
+  assert.equal(drive.progress, 0);
+  assert.equal(flight.controls.yaw, 0);
+  assert.equal(flight.steering.length(), 0);
+  assert.equal(flight.strafeVelocity.length(), 0);
+  assert.equal(flight.speed, 42);
+  jump.fixedUpdate(1);
+  assert.equal(drive.progress, 0.5);
+  jump.cancel(entity);
+  world.dispose();
+});
+
+test('alignment can be cancelled or interrupted by a changed target or unsafe departure', () => {
+  let angle = 1;
+  let departureDistance = 100;
+  const fixture = createJumpFixture({
+    getAlignmentAngle: () => angle,
+    departureDistance: () => departureDistance,
+  });
+  const { jump, entity, world, navigation } = fixture;
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  assert.equal(jump.engage(entity), true);
+  assert.equal(jump.cancel(entity), true);
+  assert.equal(drive.warning, 'JUMP CANCELLED');
+  assert.equal(isJumpControlLocked(drive.state), false);
+
+  assert.equal(jump.engage(entity), true);
+  navigation.clearDestination();
+  jump.fixedUpdate(0.1);
+  assert.equal(jump.pending, null);
+  assert.equal(drive.warning, 'JUMP CANCELLED: TARGET CHANGED');
+
+  navigation.setDestination('near');
+  assert.equal(jump.engage(entity), true);
+  departureDistance = 1;
+  angle = 0;
+  jump.fixedUpdate(0.1);
+  assert.equal(jump.pending, null);
+  assert.equal(drive.warning, 'TOO CLOSE TO THE DEPARTURE STAR');
+  assert.equal(isJumpControlLocked(drive.state), false);
+  world.dispose();
+});
+
+test('jump waits for map closure and cancels alignment if the pilot becomes unavailable', () => {
+  let mapOpen = true;
+  let pilotAvailable = true;
+  const fixture = createJumpFixture({
+    canStartCharging: () => !mapOpen,
+    canContinueAlignment: () => pilotAvailable,
+  });
+  const { jump, entity, world } = fixture;
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  assert.equal(jump.engage(entity), true);
+  assert.equal(drive.warning, 'CLOSE MAP TO CHARGE JUMP');
+  pilotAvailable = false;
+  jump.fixedUpdate(0.1);
+  assert.equal(jump.pending, null);
+  assert.equal(drive.warning, 'JUMP CANCELLED: PILOT UNAVAILABLE');
+  pilotAvailable = true;
+  assert.equal(jump.engage(entity), true);
+  mapOpen = false;
+  jump.fixedUpdate(0.1);
+  assert.equal(drive.state, PROPULSION_STATES.JUMP_CHARGING);
+  jump.cancel(entity);
+  world.dispose();
+});
+
+test('jump controls remain locked through arrival and release on cooldown', async () => {
+  const { jump, entity, world } = createJumpFixture({
+    config: { chargingSeconds: 0, transitSeconds: 0, arrivalSeconds: 1 },
+  });
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  assert.equal(jump.engage(entity), true);
+  assert.equal(isJumpControlLocked(drive.state), true);
+  jump.fixedUpdate(0);
+  assert.equal(drive.state, PROPULSION_STATES.JUMP_TRANSIT);
+  await waitFor(() => jump.pending?.ready);
+  jump.fixedUpdate(0);
+  await waitFor(() => drive.state === PROPULSION_STATES.JUMP_ARRIVAL);
+  assert.equal(isJumpControlLocked(drive.state), true);
+  jump.fixedUpdate(0.5);
+  assert.equal(isJumpControlLocked(drive.state), true);
+  jump.fixedUpdate(0.5);
+  assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
+  assert.equal(isJumpControlLocked(drive.state), false);
+  world.dispose();
+});
+
+test('aborted transition and removed jump system release flight control', async () => {
+  let transitionStarted = false;
+  const { jump, entity, world } = createJumpFixture({
+    transitions: {
+      transition: ({ signal }) =>
+        new Promise((_resolve, reject) => {
+          transitionStarted = true;
+          signal.addEventListener(
+            'abort',
+            () => reject(new DOMException('interrupted', 'AbortError')),
+            { once: true },
+          );
+        }),
+    },
+    config: { chargingSeconds: 0, transitSeconds: 0 },
+  });
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  assert.equal(jump.engage(entity), true);
+  jump.fixedUpdate(0);
+  await waitFor(() => jump.pending?.ready);
+  jump.fixedUpdate(0);
+  await waitFor(() => transitionStarted);
+  jump.pending.controller.abort();
+  await waitFor(() => jump.pending === null);
+  assert.equal(drive.state, PROPULSION_STATES.CONVENTIONAL);
+  assert.match(drive.warning, /JUMP FAILED/);
+  assert.equal(isJumpControlLocked(drive.state), false);
+
+  assert.equal(jump.engage(entity), true);
+  world.removeSystem(jump);
+  assert.equal(drive.state, PROPULSION_STATES.CONVENTIONAL);
+  assert.equal(drive.warning, 'JUMP INTERRUPTED');
+  world.dispose();
+});
+
+test('disposing an in-progress transition aborts it and releases the drive', async () => {
+  let signal;
+  let cleaned = 0;
+  const { jump, entity, world } = createJumpFixture({
+    transitions: {
+      transition: ({ signal: transitionSignal }) =>
+        new Promise((_resolve, reject) => {
+          signal = transitionSignal;
+          signal.addEventListener(
+            'abort',
+            () => reject(new DOMException('interrupted', 'AbortError')),
+            { once: true },
+          );
+        }),
+    },
+    cleanupDestination: () => cleaned++,
+    config: { chargingSeconds: 0, transitSeconds: 0 },
+  });
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  jump.engage(entity);
+  jump.fixedUpdate(0);
+  await waitFor(() => jump.pending?.ready);
+  jump.fixedUpdate(0);
+  await waitFor(() => Boolean(signal));
+  world.removeSystem(jump);
+  assert.equal(signal.aborted, true);
+  assert.equal(drive.state, PROPULSION_STATES.CONVENTIONAL);
+  assert.equal(drive.warning, 'JUMP INTERRUPTED');
+  await waitFor(() => cleaned === 1);
+  world.dispose();
+});
+
 test('jump drive consumes the device-independent action edge', () => {
   const fixture = createJumpFixture();
   fixture.jump.fixedUpdate(0, {
@@ -1197,6 +1410,44 @@ test('jump cancellation aborts pending destination preparation without committin
   assert.equal(fixture.navigation.currentSystemId, 'home');
   assert.equal(cleaned, 1);
   fixture.world.dispose();
+});
+
+test('late results from cancelled preparation do not interrupt a new jump', async () => {
+  const preparations = [];
+  let cleaned = 0;
+  const fixture = createJumpFixture({
+    prepareDestination: () =>
+      new Promise((resolve, reject) => preparations.push({ resolve, reject })),
+    cleanupDestination: () => cleaned++,
+    config: { chargingSeconds: 0 },
+  });
+  const { jump, entity, world } = fixture;
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  jump.engage(entity);
+  jump.fixedUpdate(0);
+  jump.cancel(entity);
+  assert.equal(cleaned, 1);
+  jump.engage(entity);
+  jump.fixedUpdate(0);
+  const second = jump.pending;
+  preparations[0].resolve('destination');
+  await delay();
+  assert.equal(jump.pending, second);
+  assert.equal(drive.state, PROPULSION_STATES.JUMP_TRANSIT);
+  assert.equal(cleaned, 1);
+
+  jump.cancel(entity);
+  jump.engage(entity);
+  jump.fixedUpdate(0);
+  const third = jump.pending;
+  preparations[1].reject(new Error('late preparation failure'));
+  await delay();
+  assert.equal(jump.pending, third);
+  assert.equal(drive.state, PROPULSION_STATES.JUMP_TRANSIT);
+  preparations[2].resolve('destination');
+  await waitFor(() => third.ready);
+  jump.cancel(entity);
+  world.dispose();
 });
 
 test('repeated jumps transfer persistent entities, update navigation, and release old environments', async () => {
@@ -1280,6 +1531,7 @@ test('repeated jumps transfer persistent entities, update navigation, and releas
         cooldownSeconds: 0.1,
       },
       getDepartureDistanceMetres: () => 10,
+      getAlignmentAngle: () => 0,
       sourceEnvironmentForSystem: (id) => environmentIds.get(id),
       entitiesForTransfer: () => [player, ship],
       prepareDestination: async (system) => {
@@ -1432,19 +1684,75 @@ test('procedural travel effect supports reduced flashing and disposes its resour
   });
   const geometry = effect.points.geometry;
   const material = effect.points.material;
+  const tunnelGeometry = effect.tunnel.geometry;
+  const tunnelMaterial = effect.tunnel.material;
   let geometryDisposed = false;
   let materialDisposed = false;
+  let tunnelGeometryDisposed = false;
+  let tunnelMaterialDisposed = false;
   geometry.addEventListener('dispose', () => (geometryDisposed = true));
   material.addEventListener('dispose', () => (materialDisposed = true));
+  tunnelGeometry.addEventListener(
+    'dispose',
+    () => (tunnelGeometryDisposed = true),
+  );
+  tunnelMaterial.addEventListener(
+    'dispose',
+    () => (tunnelMaterialDisposed = true),
+  );
+  const camera = new THREE.PerspectiveCamera(100, 2.4, 0.1, 2000);
+  const cameraParent = new THREE.Group();
+  cameraParent.position.set(100, 20, -40);
+  cameraParent.rotation.y = 0.8;
+  cameraParent.add(camera);
+  const shipRotation = new THREE.Quaternion().setFromAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    -0.5,
+  );
   effect.update(
     1,
     { state: PROPULSION_STATES.JUMP_TRANSIT },
-    new THREE.PerspectiveCamera(),
+    camera,
+    shipRotation,
   );
   assert.equal(effect.group.visible, true);
+  assert.equal(effect.tunnel.visible, true);
   assert.equal(material.uniforms.uIntensity.value, 0.8 * 0.9 * 0.62);
+  effect.group.updateMatrixWorld(true);
+  assert.ok(
+    effect.group.position.distanceTo(
+      camera.getWorldPosition(new THREE.Vector3()),
+    ) < 1e-10,
+  );
+  assert.ok(
+    effect.tunnel
+      .getWorldQuaternion(new THREE.Quaternion())
+      .angleTo(shipRotation) < 1e-7,
+  );
+  for (const direction of [
+    [0, 0, -1],
+    [0, 0, 1],
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+  ]) {
+    const ray = new THREE.Raycaster(
+      effect.group.position,
+      new THREE.Vector3(...direction),
+    );
+    assert.ok(ray.intersectObject(effect.tunnel).length > 0);
+  }
+  assert.equal(tunnelMaterial.depthTest, true);
+  assert.equal(tunnelMaterial.depthWrite, false);
+  effect.update(1, { state: PROPULSION_STATES.JUMP_ARRIVAL }, camera);
+  assert.equal(effect.tunnel.visible, false);
+  effect.update(1, { state: PROPULSION_STATES.CONVENTIONAL }, camera);
+  assert.equal(effect.group.visible, false);
   effect.dispose();
   assert.equal(geometryDisposed, true);
   assert.equal(materialDisposed, true);
+  assert.equal(tunnelGeometryDisposed, true);
+  assert.equal(tunnelMaterialDisposed, true);
   assert.equal(scene.children.length, 0);
 });

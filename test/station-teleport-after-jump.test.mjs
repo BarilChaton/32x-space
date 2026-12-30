@@ -141,6 +141,7 @@ async function createGame() {
       },
       getControlledEntity: () => ship,
       getDepartureDistanceMetres: () => 10,
+      getAlignmentAngle: () => 0,
       sourceEnvironmentForSystem: (id) => travel.environmentIds.get(id),
       entitiesForTransfer: () => [player, ship],
       prepareDestination: (system, { signal }) =>

@@ -1,6 +1,20 @@
 import * as THREE from 'three';
 import { TransformComponent } from '../ecs/components.js';
 
+/** Clears device-independent pilot commands without changing flight velocity. */
+export function clearFlightControls(controls) {
+  Object.assign(controls, {
+    pitch: 0,
+    yaw: 0,
+    roll: 0,
+    strafeX: 0,
+    strafeY: 0,
+    thrust: 0,
+    brake: 0,
+    boost: false,
+  });
+}
+
 /** Basic vehicle lifecycle states used by the flight and landing loop. */
 export class SpaceshipStateComponent {
   static LANDED = 'Landed';

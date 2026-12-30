@@ -14,6 +14,7 @@ import {
 import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem.js';
 import {
   FlightSystem,
+  clearFlightControls,
   SpaceshipFlightComponent,
   SpaceshipStateComponent,
   VehicleCollisionComponent,
@@ -27,6 +28,7 @@ import { CharacterComponent } from '../engine/controllers/characterSystem.js';
 import {
   PROPULSION_STATES,
   PropulsionStateComponent,
+  isJumpControlLocked,
 } from '../game/travel/propulsionState.js';
 
 const key = (code) => ({ type: 'key', code });
@@ -306,16 +308,7 @@ export class FlightDemo {
         : this.world.getComponent(target, SpaceshipFlightComponent);
     if (flight !== this.controlledFlight) {
       if (this.controlledFlight)
-        Object.assign(this.controlledFlight.controls, {
-          pitch: 0,
-          yaw: 0,
-          roll: 0,
-          strafeX: 0,
-          strafeY: 0,
-          thrust: 0,
-          brake: 0,
-          boost: false,
-        });
+        clearFlightControls(this.controlledFlight.controls);
       this.controlledFlight = flight;
       this.joystick.x = 0;
       this.joystick.y = 0;
@@ -324,30 +317,13 @@ export class FlightDemo {
     if (!flight) return;
     const controls = flight.controls;
     if (input.activeContext === 'demo.sector-map') {
-      Object.assign(controls, {
-        pitch: 0,
-        yaw: 0,
-        roll: 0,
-        strafeX: 0,
-        strafeY: 0,
-        thrust: 0,
-        brake: 0,
-        boost: false,
-      });
+      clearFlightControls(controls);
       this.joystick.x = this.joystick.y = 0;
       return;
     }
     if (!this.enabled) {
-      Object.assign(controls, {
-        pitch: 0,
-        yaw: 0,
-        roll: 0,
-        strafeX: 0,
-        strafeY: 0,
-        thrust: 0,
-        brake: 1,
-        boost: false,
-      });
+      clearFlightControls(controls);
+      controls.brake = 1;
       this.joystick.x = this.joystick.y = 0;
       return;
     }
@@ -363,15 +339,20 @@ export class FlightDemo {
     const steeringScale = this.getMouseSteeringScale?.(target) ?? 1;
     const look = action('freeLook').held;
     const usePad = input.activeDevice === 'gamepad';
+    const propulsion = this.world.getComponent(
+      target,
+      PropulsionStateComponent,
+    );
+    const jumpLocked = isJumpControlLocked(propulsion?.state);
     const ySign = this.settings.invertMouseY ? -1 : 1;
-    if (look || usePad) {
+    if (look || usePad || jumpLocked) {
       this.joystick.x = this.joystick.y = 0;
     }
     if (look) {
       this.camera.look.yaw -= mouse.x * this.settings.mouseLookSensitivity;
       this.camera.look.pitch -=
         mouse.y * this.settings.mouseLookSensitivity * ySign;
-    } else if (!usePad) {
+    } else if (!usePad && !jumpLocked) {
       const factor = this.settings.mouseSteeringSensitivity * steeringScale;
       if (this.settings.mouseMode === 'virtual') {
         this.joystick.x = THREE.MathUtils.clamp(
@@ -415,6 +396,11 @@ export class FlightDemo {
       -1.3,
       1.3,
     );
+    if (jumpLocked) {
+      clearFlightControls(controls);
+      flight.strafeLocked = true;
+      return;
+    }
     const steering = shapeMouseSteering(this.joystick.x, this.joystick.y);
     controls.yaw = usePad
       ? action('yaw').value
@@ -429,10 +415,6 @@ export class FlightDemo {
     controls.roll = action('rollLeft').value - action('rollRight').value;
     controls.strafeX = action('strafeRight').value - action('strafeLeft').value;
     controls.strafeY = action('strafeUp').value - action('strafeDown').value;
-    const propulsion = this.world.getComponent(
-      target,
-      PropulsionStateComponent,
-    );
     flight.strafeLocked = Boolean(
       propulsion?.state &&
       ![PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(

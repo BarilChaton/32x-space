@@ -397,7 +397,8 @@ export class PlanetaryExplorationEnvironment {
         SpaceshipStateComponent.IN_FLIGHT
         ? flight.entity
         : null;
-    this.travel.cruise.getControlledEntity = controlledForTravel;
+    this.travel.cruise.getControlledEntity = () =>
+      this.travel.jump.pending ? null : controlledForTravel();
     this.travel.jump.getControlledEntity = controlledForTravel;
     this.travel.hud.getTravelStatus = () => {
       const status = this.travel.getTravelStatus();
@@ -414,6 +415,14 @@ export class PlanetaryExplorationEnvironment {
         SpaceshipFlightComponent,
       );
       const telemetry = this.getFlightTelemetry(transform, shipFlight, body);
+      const operationalWarning =
+        this.stationDocking?.message ??
+        this.landing.message ??
+        (this.error
+          ? 'TERRAIN COLLISION STREAM FAILED - CHECK SETTINGS'
+          : null);
+      const alignmentWarning =
+        this.travel.jump.pending?.phase === 'alignment' ? status.warning : null;
       return {
         ...status,
         velocity:
@@ -431,12 +440,9 @@ export class PlanetaryExplorationEnvironment {
         state:
           state === SpaceshipStateComponent.IN_FLIGHT ? status.state : state,
         warning:
-          this.stationDocking?.message ??
-          this.landing.message ??
-          (this.error
-            ? 'TERRAIN COLLISION STREAM FAILED - CHECK SETTINGS'
-            : null) ??
-          status.warning,
+          alignmentWarning && operationalWarning
+            ? `${alignmentWarning} / ${operationalWarning}`
+            : (operationalWarning ?? status.warning),
       };
     };
     this.travel.hud.root.querySelector('.navigation-hud__hint').textContent +=

@@ -92,12 +92,68 @@ export class RetroTravelEffects {
     this.points.renderOrder = 1000;
     this.points.frustumCulled = false;
     this.group.add(this.points);
+    this.tunnel = new THREE.Mesh(
+      new THREE.SphereGeometry(250, 32, 20),
+      new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uIntensity: { value: 0 },
+          uColor: { value: new THREE.Color(0xb394ff) },
+        },
+        vertexShader: `
+          #include <common>
+          varying vec3 vDirection;
+          #include <logdepthbuf_pars_vertex>
+          void main() {
+            vDirection = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            #include <logdepthbuf_vertex>
+          }
+        `,
+        fragmentShader: `
+          uniform float uTime;
+          uniform float uIntensity;
+          uniform vec3 uColor;
+          varying vec3 vDirection;
+          #include <logdepthbuf_pars_fragment>
+          void main() {
+            vec3 direction = normalize(vDirection);
+            float radius = max(length(direction.xy), 0.015);
+            float angle = atan(direction.y, direction.x);
+            float spokes = pow(max(0.0, cos(angle * 16.0 + uTime * 0.15)), 8.0);
+            float bands = pow(max(0.0, cos(log2(radius) * 7.0 + uTime * 3.0)), 6.0);
+            float core = pow(abs(direction.z), 28.0);
+            float glow = pow(abs(direction.z), 4.0);
+            vec3 color = uColor * (0.055 + 0.22 * glow + 0.42 * spokes + 0.14 * bands);
+            color = mix(color, vec3(0.86, 0.90, 1.0), core * 0.75);
+            gl_FragColor = vec4(color, min(0.96, uIntensity * 1.1));
+            #include <logdepthbuf_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+        side: THREE.BackSide,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.tunnel.name = 'Jump tunnel';
+    this.tunnel.visible = false;
+    this.tunnel.renderOrder = 999;
+    this.tunnel.frustumCulled = false;
+    this.group.add(this.tunnel);
+    this.cameraPosition = new THREE.Vector3();
+    this.cameraRotation = new THREE.Quaternion();
     scene.add(this.group);
   }
 
-  update(delta, state, camera) {
+  update(delta, state, camera, shipRotation = null) {
     if (!Number.isFinite(delta) || delta < 0 || !camera?.isCamera) {
       throw new TypeError('Travel effect updates require a delta and camera.');
+    }
+    if (shipRotation !== null && !shipRotation?.isQuaternion) {
+      throw new TypeError('Travel effect ship rotation must be a quaternion.');
     }
     this.time += delta;
     const active = ACTIVE_STATES.has(state?.state);
@@ -120,20 +176,30 @@ export class RetroTravelEffects {
     }
     if (this.reducedFlashing) amount *= 0.62;
     this.group.visible = amount > 0;
-    this.group.position.copy(camera.getWorldPosition(new THREE.Vector3()));
-    this.group.quaternion.copy(
-      camera.getWorldQuaternion(new THREE.Quaternion()),
-    );
+    this.group.position.copy(camera.getWorldPosition(this.cameraPosition));
+    camera.getWorldQuaternion(this.cameraRotation);
+    this.group.quaternion.copy(this.cameraRotation);
+    this.tunnel.quaternion
+      .copy(this.cameraRotation)
+      .invert()
+      .multiply(shipRotation ?? this.cameraRotation);
+    this.tunnel.visible =
+      amount > 0 && state?.state === PROPULSION_STATES.JUMP_TRANSIT;
     const uniforms = this.points.material.uniforms;
     uniforms.uTime.value = this.time;
     uniforms.uIntensity.value = amount;
     uniforms.uMode.value = mode;
     uniforms.uColor.value.set(mode > 1 ? 0xb394ff : 0x56e6f4);
+    this.tunnel.material.uniforms.uTime.value =
+      this.time * (this.reducedFlashing ? 0.35 : 1);
+    this.tunnel.material.uniforms.uIntensity.value = amount;
   }
 
   dispose() {
     this.scene.remove(this.group);
     this.points.geometry.dispose();
     this.points.material.dispose();
+    this.tunnel.geometry.dispose();
+    this.tunnel.material.dispose();
   }
 }

@@ -45,8 +45,9 @@ map is not required for either travel system.
   sub-pixel bodies use point rendering sized from physical angular diameter.
   The separately labeled Solar System Generation Lab is the only view that
   exaggerates body radii.
-- `RetroTravelEffects` is an original deterministic shader-based pixel-streak
-  effect attached to the camera. It supports `intensity` from 0 to 1 and
+- `RetroTravelEffects` combines deterministic pixel streaks with an original
+  violet, ship-aligned tunnel surrounding the camera during jump transit.
+  Nearby ship geometry remains in front of the tunnel. It supports `intensity` from 0 to 1 and
   `reducedFlashing: true`; pass `travelEffectIntensity` and `reducedFlashing`
   when constructing `SectorNavigationDemo` to adjust it.
 
@@ -63,7 +64,8 @@ Engine lifecycle and render composition stay under the existing entry points.
 Conventional flight
 Cruise charging -> Cruise acceleration -> Cruise travel
                   -> Cruise deceleration -> Cooldown
-Jump charging -> Jump transit -> Jump arrival -> Cooldown
+Jump request -> alignment in conventional flight -> Jump charging
+             -> Jump transit -> Jump arrival -> Cooldown
 ```
 
 Only one propulsion mode can control translation at a time. Cruise marks
@@ -180,6 +182,19 @@ applications must supply a real safe-distance query to allow jumps. `canAfford`
 and `consumeResources` are extension points only; this phase does not implement
 fuel or energy inventory.
 
+After a valid request, the HUD prompts `ALIGN SHIP TO TARGET` until the ship
+faces within five degrees of the selected system. Flight steering remains
+available during alignment; K or the gamepad cancel action cancels the request.
+Changing or clearing the destination also cancels it. Charging begins
+automatically once aligned and the map is closed, after the drive constraints
+are checked again. The required `getAlignmentAngle(entity, systemId)` adapter
+returns the ship-to-target angle in radians. Optional `canStartCharging` and
+`canContinueAlignment` adapters guard map and pilot availability.
+
+From charging through arrival, pilot flight commands and target changes are
+disabled. Camera view changes, free look, and pause remain available. Flight
+controls return after arrival, cancellation, failure, or interruption.
+
 After charging, destination solar data and render resources are generated
 deterministically on demand. The current environment remains active while the
 destination is prepared and during the original shader-based transit effect.
@@ -206,13 +221,14 @@ commit intact, reports a propulsion warning, and releases prepared destination
 resources. A selected destination may be retried. Cancellation is supported
 while charging or preparing and is refused once the transition has begun.
 Default charging/transit/arrival/cooldown durations are 4, 5, 1.5, and 6
-seconds; all are configurable.
+seconds; these and `alignmentDegrees` are configurable.
 
 Jump APIs:
 
 - `new JumpDriveSystem({ navigation, transitions, prepareDestination,
 sourceEnvironmentForSystem, entitiesForTransfer, getDepartureDistanceMetres,
-getArrival, applyArrival, canAfford, consumeResources, releaseSource,
+getAlignmentAngle, canStartCharging, canContinueAlignment, getArrival,
+applyArrival, canAfford, consumeResources, releaseSource,
 cleanupDestination, onCommit, onError, config })`
 - `validate(entity, destinationId)`
 - `engage(entity, destinationId)`
