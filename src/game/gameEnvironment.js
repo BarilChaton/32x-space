@@ -6,6 +6,8 @@ import {
 import { PlayerControllerComponent } from '../engine/controllers/controllerOwnership.js';
 import { SpaceshipFlightComponent } from '../engine/controllers/flightSystem.js';
 import { MOUSE_STEERING_DEADZONE } from '../demos/flightDemo.js';
+import { TransformComponent } from '../engine/ecs/components.js';
+import { Cockpit } from './ships/cockpit.js';
 
 /**
  * Main playable composition. Reuses the connected exploration runtime directly,
@@ -88,13 +90,46 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
     this.transitionIndicator.setAttribute('aria-live', 'polite');
     this.transitionIndicator.hidden = true;
     this.travel.hud.root.append(this.transitionIndicator);
+    this.cockpitWarning = document.createElement('output');
+    this.cockpitWarning.className = 'navigation-hud__cockpit-warning';
+    this.cockpitWarning.setAttribute('aria-live', 'polite');
+    this.cockpitWarning.hidden = true;
+    this.travel.hud.root
+      .querySelector('.navigation-hud__rail')
+      .prepend(this.cockpitWarning);
+    const flight = this.travel.flight;
+    this.cockpit = this.engine.world.addSystem(
+      new Cockpit({
+        renderer: this.engine.renderer,
+        camera: this.engine.camera,
+        world: this.engine.world,
+        flight,
+        getStatus: () => this.travel.hud.getTravelStatus(),
+        setVisible: (visible) => this.setCockpitHudVisible(visible),
+        getAltitude: () => {
+          const body = this.getDynamicsBody();
+          const transform = this.engine.world.getComponent(
+            flight.entity,
+            TransformComponent,
+          );
+          return body && transform
+            ? transform.position.distanceTo(body.position) -
+                body.descriptor.radiusMetres
+            : null;
+        },
+      }),
+    );
   }
 
   updateExploration() {
     super.updateExploration();
     if (!this.transitionIndicator) return;
     this.updateSteeringIndicator();
-    const status = this.travel.getTravelStatus();
+    const status = this.travel.hud.getTravelStatus();
+    this.cockpitWarning.hidden = !status.warning;
+    this.cockpitWarning.textContent = status.warning
+      ? `WARNING ${status.warning}`
+      : '';
     const transit = status.state === PROPULSION_STATES.JUMP_TRANSIT;
     this.transitionIndicator.hidden = !transit && !this.restoringSurface;
     this.transitionIndicator.textContent = this.restoringSurface
@@ -104,6 +139,12 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
             ? 'IN TRANSIT'
             : 'PREPARING DESTINATION'
         }`;
+  }
+
+  setCockpitHudVisible(visible) {
+    const root = this.travel.hud.root;
+    root.classList.toggle('navigation-hud--cockpit', visible);
+    root.parentElement.classList.toggle('is-cockpit-view', visible);
   }
 
   updateSteeringIndicator() {
@@ -158,5 +199,13 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
       flight.joystick.x = 0;
       flight.joystick.y = 0;
     }
+  }
+
+  dispose() {
+    if (this.cockpit) {
+      this.engine.world.removeSystem(this.cockpit);
+      this.cockpit = null;
+    }
+    super.dispose();
   }
 }

@@ -16,6 +16,12 @@ F fullscreen use the existing flight actions.
 The mouse steering cursor is connected to the center reticle; its inner circle
 is a deadzone and steering strength rises smoothly outside it. Lateral flight
 velocity is included in the displayed speed and landing and docking limits.
+In cockpit view, the ship's family determines the cockpit colors; the layout
+is shared by all ships. The screens show flight speed, throttle, altitude above
+the nearby body's mean radius (`ALT / R`), and the selected destination and
+distance. Unavailable values appear as `--`.
+The cockpit view hides the navigation readout rail and title, while keeping
+target markers, steering, interaction prompts and warnings visible.
 
 - Aim at a labeled local body and press **C** to engage cruise. Mouse steering
   is less sensitive in cruise. Aim the ship at a planet or moon to engage a

@@ -9,6 +9,10 @@ export class FlightCamera {
       cockpitOffset = [0, 1.8, -7],
       positionSmoothing = 5,
       rotationSmoothing = 8,
+      cockpitSwayDistance = 0.06,
+      cockpitSwayRoll = 0.02,
+      cockpitSwayAngle = 0.006,
+      cockpitSwaySmoothing = 6,
     } = {},
   ) {
     this.camera = camera;
@@ -16,7 +20,16 @@ export class FlightCamera {
     this.cockpitOffset = new THREE.Vector3(...cockpitOffset);
     this.positionSmoothing = positionSmoothing;
     this.rotationSmoothing = rotationSmoothing;
+    this.cockpitSwayDistance = cockpitSwayDistance;
+    this.cockpitSwayRoll = cockpitSwayRoll;
+    this.cockpitSwayAngle = cockpitSwayAngle;
+    this.cockpitSwaySmoothing = cockpitSwaySmoothing;
     this.smoothedOffset = new THREE.Vector3();
+    this.smoothedRotation = new THREE.Quaternion();
+    this.sway = new THREE.Vector2();
+    this.swayOffset = new THREE.Vector3();
+    this.swayEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this.swayRotation = new THREE.Quaternion();
     this.mode = 'chase';
     this.look = { yaw: 0, pitch: 0 };
     this.initialized = false;
@@ -28,8 +41,11 @@ export class FlightCamera {
     this.initialized = false;
   }
 
-  /** Follows a transform without mutating it. Look angles are in radians. */
-  update(delta, transform, cockpitPose) {
+  /**
+   * Follows a transform without mutating it. Look angles are in radians;
+   * optional steering is a ship-local vector with pitch and yaw in x and y.
+   */
+  update(delta, transform, cockpitPose, steering) {
     const offset =
       this.mode === 'chase'
         ? this.chaseOffset
@@ -44,18 +60,45 @@ export class FlightCamera {
     targetRotation.multiply(look);
     if (!this.initialized) {
       this.smoothedOffset.copy(targetOffset);
-      this.camera.quaternion.copy(targetRotation);
+      this.smoothedRotation.copy(targetRotation);
+      this.sway.set(0, 0);
       this.initialized = true;
     } else {
       this.smoothedOffset.lerp(
         targetOffset,
         1 - Math.exp(-this.positionSmoothing * delta),
       );
-      this.camera.quaternion.slerp(
+      this.smoothedRotation.slerp(
         targetRotation,
         1 - Math.exp(-this.rotationSmoothing * delta),
       );
     }
     this.camera.position.copy(transform.position).add(this.smoothedOffset);
+    this.camera.quaternion.copy(this.smoothedRotation);
+    if (this.mode === 'cockpit') {
+      const pitch = THREE.MathUtils.clamp(steering?.x ?? 0, -1, 1);
+      const yaw = THREE.MathUtils.clamp(steering?.y ?? 0, -1, 1);
+      const blend = 1 - Math.exp(-this.cockpitSwaySmoothing * delta);
+      this.sway.x += (yaw - this.sway.x) * blend;
+      this.sway.y += (-pitch - this.sway.y) * blend;
+      this.swayOffset
+        .set(this.sway.x, this.sway.y, 0)
+        .multiplyScalar(this.cockpitSwayDistance);
+      if (cockpitPose) this.swayOffset.applyQuaternion(cockpitPose.rotation);
+      this.camera.position.add(
+        this.swayOffset.applyQuaternion(transform.rotation),
+      );
+      this.camera.quaternion.multiply(
+        this.swayRotation.setFromEuler(
+          this.swayEuler.set(
+            this.sway.y * this.cockpitSwayAngle,
+            -this.sway.x * this.cockpitSwayAngle,
+            -this.sway.x * this.cockpitSwayRoll,
+          ),
+        ),
+      );
+    } else {
+      this.sway.set(0, 0);
+    }
   }
 }

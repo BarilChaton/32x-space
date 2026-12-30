@@ -15,6 +15,7 @@ import { ReferenceFrameSystem } from '../engine/coordinates/referenceFrameSystem
 import {
   FlightSystem,
   SpaceshipFlightComponent,
+  SpaceshipStateComponent,
   VehicleCollisionComponent,
 } from '../engine/controllers/flightSystem.js';
 import { SeededRandom } from '../engine/procedural/index.js';
@@ -485,6 +486,12 @@ export class FlightDemo {
         delta,
         transform,
         this.world.getComponent(controller.seat, PilotSeatComponent),
+        flight.motionLocked ||
+          this.engine.simulationPaused ||
+          this.world.getComponent(target, SpaceshipStateComponent)?.state ===
+            SpaceshipStateComponent.LANDED
+          ? null
+          : flight.steering,
       );
     else
       this.characterCamera.update(

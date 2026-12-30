@@ -31,13 +31,14 @@ export class RetroRenderer {
   render(scene) {
     this.renderer.render(scene, this.camera);
 
-    if (this.toolScene) {
+    for (const overlay of [this.cockpitScene, this.toolScene]) {
+      if (!overlay) continue;
       const previousAutoClear = this.renderer.autoClear;
 
       try {
         this.renderer.autoClear = false;
         this.renderer.clearDepth();
-        this.renderer.render(this.toolScene, this.camera);
+        this.renderer.render(overlay, this.camera);
       } finally {
         this.renderer.autoClear = previousAutoClear;
       }

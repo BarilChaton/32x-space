@@ -708,7 +708,8 @@ button:focus-visible {
   gap: 6px;
 }
 
-.planetary-walk-hud {
+.planetary-walk-hud,
+.navigation-hud__cockpit-warning {
   display: block;
   padding: 8px 12px;
   border: 1px solid #347184;
@@ -814,6 +815,23 @@ button:focus-visible {
   width: min(390px, calc(50% - 18px));
   overflow: auto;
   pointer-events: auto;
+}
+
+#game.is-cockpit-view .hud-header > div:first-child,
+.navigation-hud--cockpit .navigation-hud__rail > :not(.planetary-walk-hud):not(.navigation-hud__cockpit-warning) {
+  display: none;
+}
+
+.navigation-hud--cockpit .navigation-hud__rail {
+  pointer-events: none;
+}
+
+.navigation-hud .navigation-hud__cockpit-warning {
+  display: none;
+}
+
+.navigation-hud--cockpit .navigation-hud__cockpit-warning:not([hidden]) {
+  display: block;
 }
 
 .navigation-hud__rail > output,

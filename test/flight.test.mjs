@@ -1179,3 +1179,150 @@ test('free look leaves ship rotation unchanged and camera smoothing is frame-rat
   assert.ok(a.camera.quaternion.angleTo(b.camera.quaternion) < 1e-6);
   assert.deepEqual(transform.rotation.toArray(), [0, 0, 0, 1]);
 });
+
+test('cockpit steering sway is bounded, frame-rate independent, and settles without changing the ship', () => {
+  const transform = new TransformComponent();
+  const steering = new THREE.Vector3(1, -1, 0);
+  const a = new FlightCamera(new THREE.PerspectiveCamera());
+  const b = new FlightCamera(new THREE.PerspectiveCamera());
+  const neutral = new FlightCamera(new THREE.PerspectiveCamera());
+  for (const controller of [a, b, neutral]) {
+    controller.toggle();
+    controller.look.yaw = 0.7;
+    controller.look.pitch = -0.2;
+    controller.update(0, transform);
+  }
+  for (let i = 0; i < 60; i++) {
+    a.update(1 / 60, transform, null, steering);
+    neutral.update(1 / 60, transform);
+  }
+  const oversizedSteering = new THREE.Vector3(100, -100, 0);
+  for (let i = 0; i < 30; i++)
+    b.update(1 / 30, transform, null, oversizedSteering);
+
+  assert.ok(a.camera.position.distanceTo(b.camera.position) < 1e-10);
+  assert.ok(a.camera.quaternion.angleTo(b.camera.quaternion) < 1e-7);
+  assert.ok(a.camera.position.distanceTo(neutral.camera.position) > 0.05);
+  assert.ok(a.camera.position.distanceTo(neutral.camera.position) < 0.09);
+  assert.ok(a.camera.quaternion.angleTo(neutral.camera.quaternion) > 0.01);
+  const forward = new THREE.Vector3(0, 0, -1);
+  const forwardDifference = forward
+    .clone()
+    .applyQuaternion(a.camera.quaternion)
+    .distanceTo(forward.clone().applyQuaternion(neutral.camera.quaternion));
+  assert.ok(forwardDifference > 0.005 && forwardDifference < 0.01);
+  assert.deepEqual(transform.position.toArray(), [0, 0, 0]);
+  assert.deepEqual(transform.rotation.toArray(), [0, 0, 0, 1]);
+  assert.deepEqual(steering.toArray(), [1, -1, 0]);
+
+  const pitchOnly = new FlightCamera(new THREE.PerspectiveCamera());
+  pitchOnly.toggle();
+  pitchOnly.update(0, transform);
+  pitchOnly.update(1, transform, null, new THREE.Vector3(1, 0, 0));
+  assert.ok(pitchOnly.camera.quaternion.angleTo(transform.rotation) > 0.005);
+
+  for (let i = 0; i < 120; i++) {
+    a.update(1 / 60, transform);
+    neutral.update(1 / 60, transform);
+  }
+  assert.ok(a.camera.position.distanceTo(neutral.camera.position) < 1e-6);
+  assert.ok(a.camera.quaternion.angleTo(neutral.camera.quaternion) < 1e-6);
+});
+
+test('cockpit sway does not leak into chase view or a newly selected cockpit', () => {
+  const transform = new TransformComponent();
+  const controller = new FlightCamera(new THREE.PerspectiveCamera());
+  const steering = new THREE.Vector3(1, 1, 0);
+  controller.toggle();
+  controller.update(1, transform, null, steering);
+  assert.ok(controller.sway.length() > 0);
+
+  controller.toggle();
+  controller.update(1, transform, null, steering);
+  assert.deepEqual(controller.sway.toArray(), [0, 0]);
+  assert.ok(
+    controller.camera.position.distanceTo(controller.chaseOffset) < 1e-10,
+  );
+  assert.ok(controller.camera.quaternion.angleTo(transform.rotation) < 1e-7);
+
+  controller.toggle();
+  controller.update(0, transform);
+  assert.deepEqual(controller.sway.toArray(), [0, 0]);
+  assert.ok(
+    controller.camera.position.distanceTo(controller.cockpitOffset) < 1e-10,
+  );
+});
+
+test('flight demo drives cockpit sway only while the piloted ship can turn', (t) => {
+  const fixture = setupInput({}, () => []);
+  const world = new World();
+  const scene = new THREE.Scene();
+  const renderSystem = world.addSystem(new RenderSystem(scene));
+  const engine = {
+    world,
+    scene,
+    renderSystem,
+    camera: new THREE.PerspectiveCamera(),
+    input: fixture.input,
+  };
+  const demo = new FlightDemo(engine, {
+    speed: {},
+    thrust: {},
+    boost: {},
+    device: {},
+  });
+  t.after(() => {
+    demo.dispose();
+    world.dispose();
+    fixture.cleanup();
+  });
+  world.initialize();
+  demo.camera.toggle();
+  demo.update(0, fixture.input);
+  const flight = world.getComponent(demo.entity, SpaceshipFlightComponent);
+  globalThis.document.pointerLockElement = fixture.input.canvas;
+  let mouseDelta = { x: 300, y: -100 };
+  const mouseInput = {
+    canvas: fixture.input.canvas,
+    activeContext: 'demo.flight',
+    activeDevice: 'keyboard/mouse',
+    getMouseDelta: () => {
+      const current = mouseDelta;
+      mouseDelta = { x: 0, y: 0 };
+      return current;
+    },
+    getAction: () => ({ value: 0, held: false, pressed: false }),
+  };
+  for (let i = 0; i < 15; i++) {
+    demo.fixedUpdate(1 / 60, mouseInput);
+    demo.flightSystem.fixedUpdate(1 / 60);
+  }
+  assert.ok(flight.steering.length() > 0.1);
+  demo.update(0.5, fixture.input);
+  assert.ok(demo.camera.sway.length() > 0.02);
+
+  flight.motionLocked = true;
+  demo.update(2, fixture.input);
+  assert.ok(demo.camera.sway.length() < 1e-5);
+  flight.motionLocked = false;
+  engine.simulationPaused = true;
+  demo.update(0.5, fixture.input);
+  assert.ok(demo.camera.sway.length() < 1e-5);
+  engine.simulationPaused = false;
+  world.addComponent(demo.entity, new SpaceshipStateComponent());
+  demo.update(0.5, fixture.input);
+  assert.ok(demo.camera.sway.length() < 1e-5);
+
+  world.getComponent(demo.entity, SpaceshipStateComponent).state =
+    SpaceshipStateComponent.IN_FLIGHT;
+  demo.update(0.5, fixture.input);
+  assert.ok(demo.camera.sway.length() > 0.02);
+
+  demo.ownership.exitVehicle(demo.player);
+  demo.fixedUpdate(1 / 60, fixture.input);
+  demo.update(1 / 60, fixture.input);
+  demo.ownership.enterVehicle(demo.player, demo.entity);
+  demo.fixedUpdate(1 / 60, fixture.input);
+  demo.update(0, fixture.input);
+  assert.equal(demo.camera.sway.length(), 0);
+});

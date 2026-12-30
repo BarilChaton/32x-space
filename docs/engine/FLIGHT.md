@@ -88,6 +88,8 @@ without changing the flight system.
 movement in the existing fixed update. `FlightCamera` follows the interpolated
 render pose, tracking translation directly while smoothing its offset and
 orientation. It never changes the ship's authoritative transform.
+In cockpit mode, optional ship-local steering adds a subtle, smoothed visual
+sway; it settles when steering stops and is absent from chase view.
 
 ## Integrated hangar demonstration
 
