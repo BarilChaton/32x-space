@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import {
   createGasGiantAppearance,
+  createIceGiantAppearance,
   createGasGiantSurfaceSampler,
   createGasGiantTextureData,
 } from '../src/game/planets/gasGiantAppearance.js';
@@ -243,5 +244,61 @@ test('game and technical lab share seeded gas textures, regenerate on revisit an
     environment.dispose();
     lab.mesh.geometry.dispose();
     lab.mesh.material.dispose();
+  }
+});
+
+test('ice giants have reproducible varied weather and remain textured until dot scale', () => {
+  const body = { ...gasGiant(912), classification: 'iceGiant' };
+  const copy = JSON.parse(JSON.stringify(body));
+  const appearance = createIceGiantAppearance(body);
+  assert.deepEqual(createIceGiantAppearance(copy), appearance);
+  assert.equal(supportsSolidTerrain(body), false);
+  assert.notDeepEqual(
+    createIceGiantAppearance({ ...body, seed: 913 }),
+    appearance,
+  );
+  const texture = createGasGiantTextureData(appearance, {
+    width: 64,
+    height: 32,
+  });
+  assert.ok(
+    new Set(
+      Array.from({ length: 64 * 32 }, (_, i) =>
+        texture.data.slice(i * 4, i * 4 + 3).join(','),
+      ),
+    ).size >= 3,
+  );
+  const environment = createEnvironment(body);
+  const lab = {
+    solarSystem: { planets: [body] },
+    addMesh(mesh) {
+      this.mesh = mesh;
+    },
+  };
+  try {
+    SolarSystemDemo.prototype.buildPlanets.call(lab);
+    const mesh = environment.meshes.get(body.id);
+    const point = environment.points.get(body.id);
+    assert.ok(mesh.material instanceof PixelPlanetMaterial);
+    assert.deepEqual(
+      mesh.material.map.image.data,
+      lab.mesh.material.map.image.data,
+    );
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1e14);
+    const focal =
+      270 / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+    for (const pixels of [100, 8, 3, 0.5]) {
+      camera.position
+        .copy(mesh.position)
+        .add(new THREE.Vector3(0, 0, (2 * 60_000_000 * focal) / pixels));
+      camera.lookAt(mesh.position);
+      environment.updateProjectedSizes(camera, 270);
+      assert.equal(mesh.visible, pixels > 1);
+      assert.equal(point.visible, pixels < 3);
+    }
+  } finally {
+    environment.dispose();
+    lab.mesh?.geometry.dispose();
+    lab.mesh?.material.dispose();
   }
 });

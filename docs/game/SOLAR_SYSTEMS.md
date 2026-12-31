@@ -145,6 +145,15 @@ only the dot remains. Mipmaps handle detail LOD without swapping appearances.
 The map is shared by normal gameplay and the exaggerated technical lab; stepped
 sunlight follows the primary star's direction in system axes.
 
+### Ice giant appearance
+
+Ice giants use the same transient textured-giant rendering and projected-size
+fade as gas giants, with their own `ice-giant-appearance` seed stream and
+limited icy palettes. Seeded bands and storms remain visible until the planet
+is approximately a screen pixel across. The normal system and technical lab
+share the appearance. This is visual only: ice giants still have no solid
+terrain, and existing generation, navigation and saves remain unchanged.
+
 ## Local targeting
 
 `LocalCelestialTargetingSystem` targets local stars, planets and moons using the

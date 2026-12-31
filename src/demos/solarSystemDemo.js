@@ -9,6 +9,7 @@ import { SeededRandom } from '../engine/procedural/index.js';
 import { PixelPlanetMaterial } from '../engine/rendering/pixelPlanetMaterial.js';
 import {
   createGasGiantAppearance,
+  createIceGiantAppearance,
   createGasGiantTextureData,
 } from '../game/planets/gasGiantAppearance.js';
 import { LocalCelestialTargetingSystem } from '../game/navigation/localCelestialTargetingSystem.js';
@@ -229,12 +230,16 @@ export class SolarSystemDemo {
     for (const planet of this.solarSystem.planets) {
       const radius =
         presentationRadius(planet.radiusKm) * TECHNICAL_METRES_PER_DISPLAY_UNIT;
-      if (planet.classification === 'gasGiant') {
+      if (['gasGiant', 'iceGiant'].includes(planet.classification)) {
         this.addMesh(
           new THREE.Mesh(
             new THREE.SphereGeometry(radius, 64, 32),
             new PixelPlanetMaterial(
-              createGasGiantTextureData(createGasGiantAppearance(planet)),
+              createGasGiantTextureData(
+                planet.classification === 'iceGiant'
+                  ? createIceGiantAppearance(planet)
+                  : createGasGiantAppearance(planet),
+              ),
             ),
           ),
           planet.id,
@@ -434,7 +439,7 @@ export class SolarSystemDemo {
         mesh.position.copy(
           this.presentationPosition(body, this.state.simulationTimeSeconds),
         );
-        if (body.classification === 'gasGiant') {
+        if (['gasGiant', 'iceGiant'].includes(body.classification)) {
           const starPosition = positions.get(this.solarSystem.stars[0]?.id);
           if (starPosition) {
             mesh.material.sunDirection

@@ -12,6 +12,13 @@ const PALETTES = [
   ['#d1dce0', '#9db9ca', '#6486ab', '#3b537b', '#a995ad', '#6c597f'],
   ['#e0bea4', '#c18e78', '#a26462', '#70414e', '#a3a99b', '#606f6b'],
 ];
+const ICE_PALETTES = [
+  ['#c5eced', '#9dd2df', '#73b5cf', '#5795b9', '#387497', '#285574'],
+  ['#e1e9ee', '#b9cedd', '#87a8c4', '#657eaa', '#4b5e8a', '#353f70'],
+  ['#d3eddf', '#acd9d1', '#79bdbd', '#4d9d9f', '#347b85', '#285e72'],
+  ['#e6e2eb', '#cbcde2', '#a8b2d2', '#8597bf', '#66799f', '#485878'],
+  ['#d6f0ed', '#aedcdb', '#81bfcc', '#609fbd', '#477f9f', '#315d80'],
+];
 const POLAR_CAP_LATITUDE = 0.9;
 
 /** Derives render-only gas bands and storms without consuming generation streams. */
@@ -19,11 +26,27 @@ export function createGasGiantAppearance(body) {
   if (body?.classification !== 'gasGiant' || body.seed === undefined) {
     throw new TypeError('Gas giant appearance requires a seeded gas giant.');
   }
+  return createGiantAppearance(body, false);
+}
+
+/** Derives cool, seeded ice-giant weather independently of gas-giant streams. */
+export function createIceGiantAppearance(body) {
+  if (body?.classification !== 'iceGiant' || body.seed === undefined) {
+    throw new TypeError('Ice giant appearance requires a seeded ice giant.');
+  }
+  return createGiantAppearance(body, true);
+}
+
+function createGiantAppearance(body, ice) {
   const atmosphereSeed =
     body.proceduralSeeds?.atmosphere ?? deriveSeed(body.seed, 'atmosphere');
-  const seed = deriveSeed(atmosphereSeed, 'gas-giant-appearance', 'v1');
+  const seed = deriveSeed(
+    atmosphereSeed,
+    ice ? 'ice-giant-appearance' : 'gas-giant-appearance',
+    'v1',
+  );
   const random = new SeededRandom(seed);
-  const palette = [...random.pick(PALETTES)];
+  const palette = [...random.pick(ice ? ICE_PALETTES : PALETTES)];
   const widths = Array.from({ length: random.integer(10, 16) }, () =>
     random.float(0.6, 1.5),
   );

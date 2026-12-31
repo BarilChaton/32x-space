@@ -6,6 +6,7 @@ import {
 import { calculateSolarSystemPositions } from '../game/universe/solarSystemPositions.js';
 import {
   createGasGiantAppearance,
+  createIceGiantAppearance,
   createGasGiantTextureData,
 } from '../game/planets/gasGiantAppearance.js';
 import { PixelPlanetMaterial } from '../engine/rendering/pixelPlanetMaterial.js';
@@ -61,20 +62,22 @@ export class InterstellarSystemEnvironment {
     }
     for (const planet of this.solarSystem.planets) {
       const radius = celestialRadiusMetres(planet);
-      if (planet.classification === 'gasGiant') {
+      if (['gasGiant', 'iceGiant'].includes(planet.classification)) {
         this.addBody(
           planet,
           new THREE.SphereGeometry(radius, 64, 32),
           new PixelPlanetMaterial(
-            createGasGiantTextureData(createGasGiantAppearance(planet)),
+            createGasGiantTextureData(
+              planet.classification === 'iceGiant'
+                ? createIceGiantAppearance(planet)
+                : createGasGiantAppearance(planet),
+            ),
           ),
         );
         continue;
       }
-      const color =
-        planet.baseColorPalette?.[0] ??
-        (planet.classification === 'iceGiant' ? '#85aeb7' : '#81715e');
-      if (planet.classification !== 'iceGiant' && planet.seed !== undefined) {
+      const color = planet.baseColorPalette?.[0] ?? '#81715e';
+      if (planet.seed !== undefined) {
         this.addSolidBody(planet, radius, 2);
         continue;
       }
@@ -190,7 +193,7 @@ export class InterstellarSystemEnvironment {
           sizeAttenuation: false,
           depthWrite: true,
           transparent:
-            body.classification === 'gasGiant' ||
+            ['gasGiant', 'iceGiant'].includes(body.classification) ||
             this.solarSystem.stars.includes(body),
         }),
       );
@@ -245,7 +248,7 @@ export class InterstellarSystemEnvironment {
           stellar.billboard.position.copy(mesh.position);
           stellar.time.value = (simulationTimeSeconds * 0.015) % (Math.PI * 2);
         }
-        if (body.classification === 'gasGiant') {
+        if (['gasGiant', 'iceGiant'].includes(body.classification)) {
           const starPosition = positions.get(this.solarSystem.stars[0]?.id);
           if (starPosition) {
             mesh.material.sunDirection
@@ -296,7 +299,9 @@ export class InterstellarSystemEnvironment {
         }
         continue;
       }
-      if (this.bodies.get(id).classification === 'gasGiant') {
+      if (
+        ['gasGiant', 'iceGiant'].includes(this.bodies.get(id).classification)
+      ) {
         const meshOpacity = THREE.MathUtils.smoothstep(
           diameterPixels,
           GAS_GIANT_DOT_DIAMETER_PIXELS,
