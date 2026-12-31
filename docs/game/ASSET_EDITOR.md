@@ -91,6 +91,6 @@ future tooling, not a promise of gameplay compatibility.
 Flyable ships still need physics, flight/cockpit integration and gameplay
 validation. Walkable stations need real interiors, docking, collision and
 doorway topology. Most procedural assets still need generator integration and gameplay-specific
-validation. The official catalogue supports flora and constrained surface rocks;
+validation. The official catalogue supports multipart flora and constrained multipart surface rocks;
 ship, cockpit and station examples remain disabled. Displays are visual placeholders.
 No general collision generation or player mod loader is included.

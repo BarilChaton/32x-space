@@ -19,6 +19,7 @@ import {
   createCatalogueFloraGeometry,
   PlanetaryFloraRenderer,
 } from '../src/game/planets/planetaryFloraRenderer.js';
+import { PlanetaryFloraStream } from '../src/game/planets/planetaryFloraStream.js';
 import { UniverseGenerator } from '../src/game/universe/universeGenerator.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
 import { initializeSettledStations } from '../src/game/stations/stationGenerator.js';
@@ -35,6 +36,7 @@ import { SaveManager } from '../src/engine/persistence/saveManager.js';
 import { createDefaultSerializationRegistry } from '../src/engine/persistence/serializationRegistry.js';
 import { createSaveStorage } from '../src/main/saveStorage.js';
 import { SuitInventory } from '../src/game/resources/suitInventory.js';
+import { createPartGeometry } from '../src/game/editor/partGeometry.js';
 
 const catalogue = loadAssetCatalogue('1');
 const flora = catalogue.find((record) => record.id === 'flora-stemleaf');
@@ -258,9 +260,24 @@ test('catalogue flora changes only form choices, not placement or other plant pr
   );
 });
 
+test('version 3 multipart flora selection is deterministic and preserves plant placement', () => {
+  const previous = floraGenerator(loadAssetCatalogue('2'))(tile);
+  const current = loadAssetCatalogue('3');
+  const plants = floraGenerator(current)(tile);
+  assert.ok(plants.some((plant) => plant.form === 'catalogue:flora-sprig@1'));
+  assert.deepEqual(plants, floraGenerator(current.toReversed())(tile));
+  assert.deepEqual(
+    plants.map(({ form: _form, ...plant }) => plant),
+    previous.map(({ form: _form, ...plant }) => plant),
+  );
+});
+
 test('catalogue version round-trips through save storage and legacy worlds stay legacy', async () => {
   const generator = new UniverseGenerator({ starSystemCount: 12 });
   const world = generator.generate('catalogue-save');
+  const versionTwo = generator.generate('catalogue-save', undefined, {
+    assetCatalogueVersion: '2',
+  });
   const navigation = new NavigationState(world);
   const inventory = new SuitInventory();
   inventory.collectRock('saved-rock', 'stone', 1);
@@ -268,6 +285,7 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
     path.join(os.tmpdir(), '32x-catalogue-save-'),
   );
   let saved;
+  let savedVersionTwo;
   try {
     const manager = new SaveManager({
       storage: createSaveStorage(directory),
@@ -282,11 +300,18 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
       },
     });
     saved = (await manager.load('catalogue-test', { restore: false })).save;
+    await manager.create('catalogue-old', {
+      manifest: versionTwo.manifest,
+      world: { entities: [] },
+      gameState: { navigation: new NavigationState(versionTwo).serialize() },
+    });
+    savedVersionTwo = (await manager.load('catalogue-old', { restore: false }))
+      .save;
     manager.dispose();
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-  assert.equal(saved.manifest.generatorVersions.assetCatalogue, '2');
+  assert.equal(saved.manifest.generatorVersions.assetCatalogue, '3');
   const restored = generator.generate(
     saved.manifest.masterSeed,
     saved.manifest.configuration,
@@ -304,7 +329,7 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
   assert.equal(restoredInventory.isRockDepleted('saved-rock'), true);
   const rockChoice = (assets) =>
     selectCatalogueAsset(assets, 'rocks', 'body-seed', 'face/7/64/64', {
-      surfaceRockVersion: '1',
+      surfaceRockVersion: '2',
     }).id;
   assert.equal(
     rockChoice(restored.assetCatalogue),
@@ -340,9 +365,35 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
     ),
     false,
   );
+  const restoredVersionTwo = generator.generate(
+    savedVersionTwo.manifest.masterSeed,
+    savedVersionTwo.manifest.configuration,
+    {
+      assetCatalogueVersion:
+        savedVersionTwo.manifest.generatorVersions.assetCatalogue,
+    },
+  );
+  assert.equal(
+    new NavigationState(restoredVersionTwo).restore(
+      savedVersionTwo.gameState.navigation,
+    ),
+    true,
+  );
+  assert.deepEqual(
+    restoredVersionTwo.assetCatalogue,
+    versionTwo.assetCatalogue,
+  );
   assert.deepEqual(
     floraGenerator(versionOne.assetCatalogue)(tile),
-    floraGenerator(world.assetCatalogue)(tile),
+    floraGenerator(versionTwo.assetCatalogue)(tile),
+  );
+  assert.deepEqual(
+    floraGenerator(versionOne.assetCatalogue)(tile).map(
+      ({ form: _form, ...plant }) => plant,
+    ),
+    floraGenerator(world.assetCatalogue)(tile).map(
+      ({ form: _form, ...plant }) => plant,
+    ),
   );
   assert.throws(
     () =>
@@ -427,6 +478,7 @@ test('catalogue flora has bounded geometry, shares instances and releases resour
   first.batches[0].mesh.geometry.addEventListener('dispose', () => {
     disposed = true;
   });
+
   renderer.disposeChunk(first);
   renderer.disposeChunk(second);
   assert.equal(parent.children.length, 0);
@@ -439,4 +491,189 @@ test('catalogue flora has bounded geometry, shares instances and releases resour
     () => createCatalogueFloraGeometry(outOfBounds),
     /visual bounds/,
   );
+});
+
+test('multipart flora stays grounded during reprojection and shares all colored parts', () => {
+  const catalogue = loadAssetCatalogue('3');
+  const asset = catalogue.find((record) => record.id === 'flora-sprig');
+  assert.equal(asset.document.parts.length, 3);
+  assert.equal(asset.document.parts[2].attachment, null);
+  const shifted = structuredClone(asset);
+  for (const part of shifted.document.parts) part.position[1] += 0.1;
+  const shiftedGeometry = createCatalogueFloraGeometry(shifted);
+  assert.ok(Math.abs(shiftedGeometry.boundingBox.min.y) < 1e-6);
+  const originalGeometry = createCatalogueFloraGeometry(asset);
+  let vertexOffset = 0;
+  for (const part of asset.document.parts) {
+    let source = createPartGeometry(part);
+    if (source.index) {
+      const nonIndexed = source.toNonIndexed();
+      source.dispose();
+      source = nonIndexed;
+    }
+    source.applyMatrix4(
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(...part.position),
+        new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(...part.rotation.map(THREE.MathUtils.degToRad)),
+        ),
+        new THREE.Vector3(...part.scale),
+      ),
+    );
+    const positions = source.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const expected = new THREE.Vector3().fromBufferAttribute(positions, i);
+      const actual = new THREE.Vector3().fromBufferAttribute(
+        originalGeometry.getAttribute('position'),
+        vertexOffset + i,
+      );
+      assert.ok(expected.distanceTo(actual) < 1e-5);
+    }
+    vertexOffset += positions.count;
+    source.dispose();
+  }
+  assert.equal(vertexOffset, originalGeometry.getAttribute('position').count);
+  assert.ok(
+    Math.abs(
+      shiftedGeometry.userData.floraCollisionParts[0].centre.y -
+        originalGeometry.userData.floraCollisionParts[0].centre.y,
+    ) < 1e-6,
+  );
+  shiftedGeometry.dispose();
+  originalGeometry.dispose();
+  const renderer = new PlanetaryFloraRenderer(catalogue);
+  const parent = new THREE.Group();
+  const plant = {
+    id: 'sprig',
+    form: 'catalogue:flora-sprig@1',
+    direction: [0, 1, 0],
+    size: 2,
+    width: 1,
+    yaw: 0,
+    tint: 1,
+  };
+  const first = renderer.createProjectedChunk(
+    parent,
+    [plant],
+    (_plant, point) => {
+      point.set(0, 0, 0);
+      return true;
+    },
+  );
+  const second = renderer.createProjectedChunk(
+    parent,
+    [{ ...plant, id: 'other' }],
+    (_plant, point) => {
+      point.set(2, 0, 0);
+      return true;
+    },
+  );
+  const mesh = first.batches[0].mesh;
+  assert.equal(mesh.geometry, second.batches[0].mesh.geometry);
+  assert.equal(mesh.geometry.userData.floraCollisionParts.length, 3);
+  const colors = mesh.geometry.getAttribute('color');
+  assert.ok(
+    new Set(
+      Array.from(
+        { length: colors.count },
+        (_, i) => `${colors.getX(i)},${colors.getY(i)},${colors.getZ(i)}`,
+      ),
+    ).size >= 3,
+  );
+  const matrix = new THREE.Matrix4();
+  mesh.getMatrixAt(0, matrix);
+  assert.ok(Math.abs(matrix.elements[13] + 0.15) < 1e-6);
+  renderer.updateProjectedChunk(first, (_plant, point) => {
+    point.set(0, 3, 0);
+    return true;
+  });
+  mesh.getMatrixAt(0, matrix);
+  assert.ok(Math.abs(matrix.elements[13] - 2.85) < 1e-6);
+  renderer.disposeChunk(first);
+  renderer.disposeChunk(second);
+  assert.equal(parent.children.length, 0);
+  renderer.dispose();
+});
+
+test('multipart flora survives terrain LOD handoff and streaming cleanup', () => {
+  const renderer = new PlanetaryFloraRenderer(loadAssetCatalogue('3'));
+  const parent = new THREE.Group();
+  const stream = new PlanetaryFloraStream({
+    radiusMetres: 1000,
+    sampleHeight: () => 0,
+    generate: () => [],
+    renderer,
+    parent,
+  });
+  const tile = (coordinates, height) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        coordinates.flatMap(([x, y]) => [x, y, height]),
+        3,
+      ),
+    );
+    geometry.setIndex([0, 1, 2, 1, 3, 2]);
+    return { mesh: new THREE.Mesh(geometry), resolution: 1 };
+  };
+  const coarse = tile(
+    [
+      [-10, -10],
+      [10, -10],
+      [-10, 10],
+      [10, 10],
+    ],
+    1000,
+  );
+  const fine = tile(
+    [
+      [0, 0],
+      [10, 0],
+      [0, 10],
+      [10, 10],
+    ],
+    1003,
+  );
+  const region = {
+    anchor: new THREE.Vector3(),
+    plants: [
+      {
+        id: 'stable',
+        form: 'catalogue:flora-sprig@1',
+        direction: [0, 0, 1],
+        size: 2,
+        width: 1,
+        yaw: 0,
+        tint: 1,
+      },
+    ],
+    group: new THREE.Group(),
+    chunk: null,
+    sources: new Map(),
+    detailed: true,
+  };
+  assert.equal(
+    stream.projectRegion(region, new Map([['positive-z/0/0/0', coarse]]), 0),
+    true,
+  );
+  parent.add(region.group);
+  stream.regions.set('region', region);
+  const mesh = region.chunk.batches[0].mesh;
+  const matrix = new THREE.Matrix4();
+  mesh.getMatrixAt(0, matrix);
+  const originalZ = matrix.elements[14];
+  assert.equal(
+    stream.projectRegion(region, new Map([['positive-z/1/1/1', fine]]), 1),
+    true,
+  );
+  assert.equal(region.chunk.batches[0].mesh, mesh);
+  assert.equal(region.chunk.batches[0].items[0].id, 'stable');
+  mesh.getMatrixAt(0, matrix);
+  assert.ok(Math.abs(matrix.elements[14] - originalZ - 3) < 1e-4);
+  stream.clear();
+  assert.equal(parent.children.length, 0);
+  renderer.dispose();
+  coarse.mesh.geometry.dispose();
+  fine.mesh.geometry.dispose();
 });

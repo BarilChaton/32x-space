@@ -37,7 +37,11 @@ function selectParts(geometry) {
   const selected = [];
   const diagonal =
     geometry.boundingBox.getSize(new THREE.Vector3()).length() || 1;
-  while (remaining.length && selected.length < MAX_SHAPES_PER_PLANT) {
+  const maxParts =
+    geometry.userData.floraCollisionMaxParts ?? MAX_SHAPES_PER_PLANT;
+  if (!Number.isInteger(maxParts) || maxParts < 1 || maxParts > 8)
+    throw new Error('Invalid flora collision part limit.');
+  while (remaining.length && selected.length < maxParts) {
     let best = 0;
     let bestScore = -Infinity;
     for (let i = 0; i < remaining.length; i++) {

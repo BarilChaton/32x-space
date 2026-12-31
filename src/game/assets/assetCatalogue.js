@@ -6,7 +6,7 @@ import {
 } from '../../engine/procedural/index.js';
 import { CATEGORIES, validateDocument } from '../editor/design.js';
 
-export const CURRENT_ASSET_CATALOGUE_VERSION = '2';
+export const CURRENT_ASSET_CATALOGUE_VERSION = '3';
 
 // Immutable release snapshots. Never edit an existing snapshot; create a new one.
 const SNAPSHOTS = {
@@ -26,6 +26,17 @@ const SNAPSHOTS = {
     'station-sample@1': 'e255c8a1',
     'cockpit-sample@1': '4010ca39',
     'rock-fieldstone@1': 'c9867c0c',
+  },
+  3: {
+    'flora-stemleaf@1': 'a7518c82',
+    'flora-part-sample@1': '83e48313',
+    'ship-sample@1': 'a94f3e00',
+    'rock-sample@1': '42ba2b5e',
+    'station-sample@1': 'e255c8a1',
+    'cockpit-sample@1': '4010ca39',
+    'rock-fieldstone@1': 'c9867c0c',
+    '62776532-4658-4979-a3c3-8cd7b0a87881@1': '80ad91d5',
+    'flora-sprig@1': 'b40b0e0c',
   },
 };
 
@@ -70,9 +81,13 @@ function validateRecord(record) {
     Array.isArray(compatibility) ||
     Object.keys(compatibility).sort().join(',') !==
       'floraAppearanceVersions,usage' ||
-    !['library-only', 'visual-flora-v1', 'surface-rock-v1'].includes(
-      compatibility.usage,
-    ) ||
+    ![
+      'library-only',
+      'visual-flora-v1',
+      'visual-flora-v2',
+      'surface-rock-v1',
+      'surface-rock-v2',
+    ].includes(compatibility.usage) ||
     !Array.isArray(compatibility.floraAppearanceVersions) ||
     compatibility.floraAppearanceVersions.some((version) => version !== '3') ||
     new Set(compatibility.floraAppearanceVersions).size !==
@@ -90,6 +105,36 @@ function validateRecord(record) {
     );
   }
   if (record.procedural) {
+    if (
+      (record.category === 'rocks' &&
+        compatibility.usage === 'surface-rock-v2' &&
+        compatibility.floraAppearanceVersions.length === 0) ||
+      (record.category === 'flora' &&
+        compatibility.usage === 'visual-flora-v2' &&
+        compatibility.floraAppearanceVersions.length > 0)
+    ) {
+      const parts = record.document.parts;
+      if (
+        record.document.kind !== 'design' ||
+        parts.length < 1 ||
+        parts.length > 8 ||
+        (record.category === 'rocks' &&
+          !parts.some((part) => part.type === 'rock')) ||
+        parts.some(
+          (part) =>
+            part.position.some((value) => Math.abs(value) > 5) ||
+            part.scale.some((value) => value > 2) ||
+            ['width', 'height', 'length'].some((key) => part.shape[key] > 5) ||
+            part.shape.taper > 2 ||
+            Math.abs(part.shape.angle) > 45,
+        )
+      ) {
+        throw new RangeError(
+          `Multipart asset ${record.id} exceeds design limits or lacks a rock base.`,
+        );
+      }
+      return;
+    }
     if (
       record.category === 'rocks' &&
       record.document.kind === 'design' &&
@@ -225,13 +270,17 @@ export function selectCatalogueAsset(
         record.category === category &&
         record.procedural &&
         ((category === 'flora' &&
-          record.compatibility.usage === 'visual-flora-v1' &&
+          ['visual-flora-v1', 'visual-flora-v2'].includes(
+            record.compatibility.usage,
+          ) &&
           record.compatibility.floraAppearanceVersions.includes(
             context.floraAppearanceVersion,
           )) ||
           (category === 'rocks' &&
-            record.compatibility.usage === 'surface-rock-v1' &&
-            context.surfaceRockVersion === '1')),
+            ((record.compatibility.usage === 'surface-rock-v1' &&
+              ['1', '2'].includes(context.surfaceRockVersion)) ||
+              (record.compatibility.usage === 'surface-rock-v2' &&
+                context.surfaceRockVersion === '2')))),
     )
     .sort((a, b) =>
       a.id < b.id

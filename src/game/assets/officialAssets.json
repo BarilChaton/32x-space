@@ -225,7 +225,10 @@
     "version": "1",
     "category": "rocks",
     "procedural": true,
-    "compatibility": { "usage": "surface-rock-v1", "floraAppearanceVersions": [] },
+    "compatibility": {
+      "usage": "surface-rock-v1",
+      "floraAppearanceVersions": []
+    },
     "document": {
       "schema": "32x-space-asset",
       "version": 1,
@@ -254,12 +257,64 @@
     }
   },
   {
+    "id": "flora-sprig",
+    "version": "1",
+    "category": "flora",
+    "procedural": true,
+    "compatibility": { "usage": "visual-flora-v2", "floraAppearanceVersions": ["3"] },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "design",
+      "id": "flora-sprig",
+      "name": "Twin sprig",
+      "category": "flora",
+      "parts": [
+        {
+          "id": "stem",
+          "type": "stem",
+          "position": [0, 0.7, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": { "width": 0.4, "height": 1.4, "length": 0.4, "taper": 1, "angle": 0 },
+          "color": "#86ad71",
+          "attachment": null
+        },
+        {
+          "id": "leaf-left",
+          "type": "leaf",
+          "position": [-0.4, 1.5, 0],
+          "rotation": [0, 0, -30],
+          "scale": [1, 1, 1],
+          "shape": { "width": 1, "height": 1.2, "length": 0.45, "taper": 1, "angle": 0 },
+          "color": "#b2d592",
+          "attachment": { "parentId": "stem", "parentPort": "left", "port": "left" }
+        },
+        {
+          "id": "leaf-right",
+          "type": "leaf",
+          "position": [0.4, 1.5, 0],
+          "rotation": [0, 0, 30],
+          "scale": [1, 1, 1],
+          "shape": { "width": 1, "height": 1.2, "length": 0.45, "taper": 1, "angle": 0 },
+          "color": "#81bb72",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
     "schema": "32x-space-asset",
     "version": 1,
     "kind": "design",
     "id": "1724fd3d-2bae-425c-a544-629b44030043",
     "name": "test flora",
     "category": "flora",
+    "procedural": true,
+    "compatibility": {
+      "usage": "visual-flora-v1",
+      "floraAppearanceVersions": []
+    },
     "parts": [
       {
         "id": "84ef1937-ea3e-4823-bc3f-9b4b7a3e8d7b",
@@ -362,5 +417,119 @@
         }
       }
     ]
+  },
+  {
+    "id": "62776532-4658-4979-a3c3-8cd7b0a87881",
+    "version": "1",
+    "category": "rocks",
+    "procedural": true,
+    "compatibility": {
+      "usage": "surface-rock-v2",
+      "floraAppearanceVersions": []
+    },
+    "document": {
+    "schema": "32x-space-asset",
+    "version": 1,
+    "kind": "design",
+    "id": "62776532-4658-4979-a3c3-8cd7b0a87881",
+    "name": "Testanite",
+    "category": "rocks",
+    "parts": [
+      {
+        "id": "0253a2f2-70e1-4e7d-b629-147cfad64a11",
+        "type": "rock",
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0],
+        "scale": [1, 1, 1],
+        "shape": {
+          "width": 2,
+          "height": 2,
+          "length": 2,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#000000",
+        "attachment": null
+      },
+      {
+        "id": "b31c6ff1-bb0e-4320-9d80-fcba78d7c214",
+        "type": "shard",
+        "position": [-0.6488782556666557, 1.090165342894614, 0],
+        "rotation": [-10.505526694437963, 0, 33.517180222559745],
+        "scale": [0.5, 0.5, 0.5],
+        "shape": {
+          "width": 1,
+          "height": 3,
+          "length": 1,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#0c0066",
+        "attachment": {
+          "parentId": "0253a2f2-70e1-4e7d-b629-147cfad64a11",
+          "parentPort": "left",
+          "port": "left"
+        }
+      },
+      {
+        "id": "96917f73-32d7-4cff-a117-abfe536ddcc8",
+        "type": "shard",
+        "position": [0.7229640615977508, 0.9549300256347613, 0],
+        "rotation": [0, 0, -47.443686550535986],
+        "scale": [0.5, 0.5, 0.5],
+        "shape": {
+          "width": 1,
+          "height": 3,
+          "length": 1,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#0c0066",
+        "attachment": {
+          "parentId": "b31c6ff1-bb0e-4320-9d80-fcba78d7c214",
+          "parentPort": "right",
+          "port": "left"
+        }
+      },
+      {
+        "id": "7a230164-20f1-4b84-8066-e2a2f4162e06",
+        "type": "shard",
+        "position": [0.439248034923609, 0.8397399980621091, 0.7916459492316708],
+        "rotation": [0, -49.74642782654015, -47.44368655053599],
+        "scale": [0.5, 0.5, 0.5],
+        "shape": {
+          "width": 1,
+          "height": 3,
+          "length": 1,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#0c0066",
+        "attachment": {
+          "parentId": "96917f73-32d7-4cff-a117-abfe536ddcc8",
+          "parentPort": "right",
+          "port": "left"
+        }
+      },
+      {
+        "id": "0eda0a04-2d00-475e-a5f2-f151f345c02e",
+        "type": "shard",
+        "position": [
+          -0.15963586719884926, 1.2455763226686083, -0.542406593888489
+        ],
+        "rotation": [-32.80300172289832, -70.33276984822496, 2.262346164627462],
+        "scale": [0.5, 0.5, 0.5],
+        "shape": {
+          "width": 1,
+          "height": 3,
+          "length": 1,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#0c0066",
+        "attachment": null
+      }
+    ]
+    }
   }
 ]

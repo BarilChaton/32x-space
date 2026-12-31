@@ -81,7 +81,11 @@ export function createCatalogueFloraGeometry(asset) {
         halfExtents: box
           .getSize(new THREE.Vector3())
           .multiply(partScale)
-          .multiply(new THREE.Vector3(0.325, 0.5, 0.325)),
+          .multiply(
+            asset.compatibility?.usage === 'visual-flora-v2'
+              ? new THREE.Vector3(0.5, 0.5, 0.5)
+              : new THREE.Vector3(0.325, 0.5, 0.325),
+          ),
       });
       if (geometry.index) {
         const nonIndexed = geometry.toNonIndexed();
@@ -102,7 +106,20 @@ export function createCatalogueFloraGeometry(asset) {
     merged = mergeGeometries(geometries);
     if (!merged) throw new Error(`Unable to merge flora asset ${asset.id}.`);
     merged.userData.floraCollisionParts = collisionParts;
+    if (asset.compatibility?.usage === 'visual-flora-v2')
+      merged.userData.floraCollisionMaxParts = 8;
     merged.computeBoundingBox();
+    if (asset.compatibility?.usage === 'visual-flora-v2') {
+      const base = merged.boundingBox.min.y;
+      if (base < -0.15 || base > 0.15) {
+        throw new RangeError(
+          `Flora asset ${asset.id} must have a base near the ground plane.`,
+        );
+      }
+      merged.translate(0, -base, 0);
+      for (const part of collisionParts) part.centre.y -= base;
+      merged.computeBoundingBox();
+    }
     const { min, max } = merged.boundingBox;
     if (
       min.x < -3 ||
@@ -197,7 +214,9 @@ export class PlanetaryFloraRenderer {
           (asset) =>
             asset.category === 'flora' &&
             asset.procedural &&
-            asset.compatibility.usage === 'visual-flora-v1',
+            ['visual-flora-v1', 'visual-flora-v2'].includes(
+              asset.compatibility.usage,
+            ),
         )
         .map((asset) => [`catalogue:${asset.id}@${asset.version}`, asset]),
     );

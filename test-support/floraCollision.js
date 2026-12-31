@@ -97,12 +97,28 @@ window.floraCollisionProbe = (async () => {
       }
       return null;
     };
+    const findMultipartFlora = () => {
+      for (const region of game.terrain.floraStream?.regions.values() ?? []) {
+        if (!region.group.visible || !region.chunk) continue;
+        const batch = region.chunk.batches.find(({ items }) =>
+          items.some((item) => item.form === 'catalogue:flora-sprig@1'),
+        );
+        if (batch?.mesh.visible) return batch.mesh;
+      }
+      return null;
+    };
+    const findMultipartRock = () =>
+      [...(game.terrain.rockStream?.regions.values() ?? [])].find(
+        (mesh) => mesh.visible && mesh.geometry.hasAttribute('color'),
+      );
     const deadline = performance.now() + 45000;
     while (performance.now() < deadline) {
       const tree = findPlant(treeId);
       if (
         tree &&
         findPlant(groundId) &&
+        findMultipartFlora() &&
+        findMultipartRock() &&
         game.floraColliders?.active.has(tree.key)
       )
         break;
@@ -122,6 +138,10 @@ window.floraCollisionProbe = (async () => {
     const treeEntry = tree && game.floraColliders?.active.get(tree.key);
     if (!treeEntry || !ground)
       throw new Error('Seeded flora did not stream with collision');
+    const multipartFlora = findMultipartFlora();
+    const multipartRock = findMultipartRock();
+    if (!multipartFlora || !multipartRock)
+      throw new Error('Multipart catalogue flora and rocks did not stream');
     const treeVisible =
       tree.region.group.visible &&
       tree.mesh.visible &&
@@ -330,6 +350,11 @@ window.floraCollisionProbe = (async () => {
       activeBeforeBoarding,
       boarded,
       clearedOnBoarding,
+      multipartFloraParts:
+        multipartFlora.geometry.userData.floraCollisionParts.length,
+      multipartRockVertices:
+        multipartRock.geometry.getAttribute('position').count,
+      multipartRockVertexColors: multipartRock.material.vertexColors,
     };
   } finally {
     game?.dispose();

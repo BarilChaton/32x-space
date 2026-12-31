@@ -51,6 +51,9 @@ test('real game flora collision', { timeout: 150_000 }, async () => {
       .find((item) => item.startsWith('FLORA_COLLISION_RESULT='));
     assert.ok(line, `Missing Electron result: ${output}`);
     const result = JSON.parse(line.slice('FLORA_COLLISION_RESULT='.length));
+    assert.equal(result.multipartFloraParts, 3);
+    assert.equal(result.multipartRockVertices, 336);
+    assert.equal(result.multipartRockVertexColors, true);
     assert.equal(result.body, 'Velaorum V Boreal');
     assert.equal(result.treeForm, 'tree');
     assert.equal(result.treeVisible, true);

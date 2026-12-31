@@ -449,6 +449,55 @@ test('a scaled enabled catalogue plant blocks the character at its visible stem'
   }
 });
 
+test('multipart catalogue flora keeps small plants passable and creates a shape for every larger part', async () => {
+  const asset = loadAssetCatalogue('3').find(
+    (item) => item.id === 'flora-sprig',
+  );
+  for (let i = 0; i < 3; i++) {
+    const leaf = structuredClone(asset.document.parts[2]);
+    leaf.id = `extra-leaf-${i}`;
+    leaf.position = [-0.5 + i * 0.5, 1 + i * 0.2, 0.25];
+    asset.document.parts.push(leaf);
+  }
+  validateDocument(asset.document);
+  const f = await fixture(
+    [
+      plant('small', -10, {
+        form: 'catalogue:flora-sprig@1',
+        size: 0.4,
+        width: 1,
+      }),
+      plant('large', 0, {
+        form: 'catalogue:flora-sprig@1',
+        size: 2,
+        width: 1.2,
+      }),
+    ],
+    null,
+    [asset],
+  );
+  try {
+    for (let i = 0; i < 4; i++) f.update();
+    const large = [...f.manager.active.values()].filter(
+      (entry) => entry.plantKey === 'region/large',
+    );
+    assert.equal(large.length, 6);
+    assert.equal(new Set(large.map((entry) => entry.partIndex)).size, 6);
+    assert.equal(
+      [...f.manager.active.values()].some(
+        (entry) => entry.plantKey === 'region/small',
+      ),
+      false,
+    );
+    assert.equal(f.physics.colliders.size, 6);
+    f.group.visible = false;
+    f.update();
+    assert.equal(f.physics.colliders.size, 0);
+  } finally {
+    f.close();
+  }
+});
+
 test('editor catalogue parts retain their pose under nonuniform generated scale', async () => {
   const asset = loadAssetCatalogue('1').find(
     (item) => item.id === 'flora-stemleaf',

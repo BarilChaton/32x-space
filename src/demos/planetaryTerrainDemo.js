@@ -2507,7 +2507,11 @@ export class PlanetaryTerrainDemo {
           'rocks',
           this.descriptor.seed,
           `${face}/${level}/${x}/${y}`,
-          { surfaceRockVersion: '1' },
+          {
+            surfaceRockVersion: catalogue.some(
+              (item) => item.procedural && item.compatibility.usage === 'surface-rock-v2',
+            ) ? '2' : '1',
+          },
         )
       : null;
     const geometryKey = asset ? `catalogue:${asset.id}@${asset.version}` : shape;
@@ -2517,9 +2521,15 @@ export class PlanetaryTerrainDemo {
         asset ? createCatalogueRockGeometry(asset) : createRockGeometry(shape),
       );
     }
+    if (asset?.compatibility.usage === 'surface-rock-v2' && !stream.multipartMaterial) {
+      stream.multipartMaterial = stream.material.clone();
+      stream.multipartMaterial.vertexColors = true;
+    }
     const rocks = new THREE.InstancedMesh(
       asset || expanded ? stream.geometries.get(geometryKey) : stream.geometry,
-      stream.material,
+      asset?.compatibility.usage === 'surface-rock-v2'
+        ? stream.multipartMaterial
+        : stream.material,
       rockCount,
     );
 
@@ -2631,6 +2641,7 @@ export class PlanetaryTerrainDemo {
 
     this.rockStream.geometry.dispose();
     for (const geometry of this.rockStream.geometries.values()) geometry.dispose();
+    this.rockStream.multipartMaterial?.dispose();
     this.rockStream.material.dispose();
     this.rockStream = null;
   }
