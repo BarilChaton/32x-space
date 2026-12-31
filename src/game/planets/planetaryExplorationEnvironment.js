@@ -84,6 +84,7 @@ import {
   FLORA_APPEARANCE_VERSION,
   savedFloraAppearanceVersion,
 } from './planetaryFlora.js';
+import { validateCatalogueFloraAssets } from './planetaryFloraRenderer.js';
 
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
@@ -167,7 +168,9 @@ export class PlanetaryExplorationEnvironment {
     const universe = generator.generate(seed, undefined, {
       planetaryTerrainVersion: this.options.planetaryTerrainVersion,
       stationGeneratorVersion: this.options.stationGeneratorVersion,
+      assetCatalogueVersion: this.options.assetCatalogueVersion,
     });
+    validateCatalogueFloraAssets(universe.assetCatalogue);
     const startingLocation = initializeSettledStations(universe, generator, {
       includeStarter: this.stationStartMode === 'legacy',
       startingSystemVersion: this.startingSystemVersion,

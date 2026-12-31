@@ -125,7 +125,11 @@ Nearby plants retain full density; more distant regions use a stable one-in-eigh
 subset to limit rendering and generation work. Regions load progressively and
 are retained briefly beyond the view distance. Their instanced meshes follow
 the published terrain triangles, including stitched boundaries, and are
-reprojected as terrain LOD changes. The standalone terrain inspection view
+reprojected as terrain LOD changes. Reprojection uses a soft time budget, so
+an individual region can exceed it; regions
+without current terrain coverage remain hidden, but do not prevent covered
+regions or new flora from streaming. A large terrain transition may briefly
+hide regions awaiting reprojection. The standalone terrain inspection view
 still shows flora only on detailed chunks. Forms share geometry and a material,
 with one instance batch per form present in a region. Additional geometries
 are created on first use and retained until the body renderer is disposed. Plants have no colliders,
@@ -149,6 +153,10 @@ patch, inspect plants on foot and in low flight, then cross terrain LOD
 boundaries and return. Use the debug flora finder to compare other worlds;
 only a planet's selected subset appears there. Check saved games from before
 this update and verify their plants retain their prior appearances.
+
+To inspect all 50 procedural surface-rock shapes, use the same Vite command and
+open `http://127.0.0.1:5173/test-support/rock-gallery.html`. The gallery shows
+the five families at a fixed scale; rock sizes and resource colours vary in game.
 
 To inspect multiple biomes, open **Planetary Terrain**, enter seed
 `biome-demo-245`, and select **Tavenen Aster** in the initial system. Orbit with

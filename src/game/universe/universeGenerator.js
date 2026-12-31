@@ -15,6 +15,10 @@ import {
   validatePlanetaryTerrainVersion,
 } from '../planets/planetaryTerrain.js';
 import { STATION_GENERATOR_VERSION } from '../stations/stationGenerator.js';
+import {
+  CURRENT_ASSET_CATALOGUE_VERSION,
+  loadAssetCatalogue,
+} from '../assets/assetCatalogue.js';
 
 export class UniverseGenerator {
   constructor(config = {}) {
@@ -28,10 +32,12 @@ export class UniverseGenerator {
     {
       planetaryTerrainVersion = PLANETARY_TERRAIN_GENERATOR_VERSION,
       stationGeneratorVersion = STATION_GENERATOR_VERSION,
+      assetCatalogueVersion = CURRENT_ASSET_CATALOGUE_VERSION,
     } = {},
   ) {
     if (seed === undefined) throw new TypeError('Universe seed is required.');
     validatePlanetaryTerrainVersion(planetaryTerrainVersion);
+    const assetCatalogue = loadAssetCatalogue(assetCatalogueVersion);
     if (stationGeneratorVersion !== STATION_GENERATOR_VERSION) {
       throw new RangeError('Unsupported station generator version.');
     }
@@ -53,6 +59,9 @@ export class UniverseGenerator {
         solarSystems: SOLAR_SYSTEM_GENERATOR_VERSION,
         planetaryTerrain: planetaryTerrainVersion,
         stations: stationGeneratorVersion,
+        ...(assetCatalogueVersion === '0'
+          ? {}
+          : { assetCatalogue: assetCatalogueVersion }),
       },
       configuration: config.toJSON(),
     });
@@ -62,6 +71,7 @@ export class UniverseGenerator {
       masterSeed: seed,
       generatorVersion: UNIVERSE_GENERATOR_VERSION,
       generatorVersions: manifest.generatorVersions,
+      assetCatalogue,
       config,
       configuration: config.toJSON(),
       manifest,

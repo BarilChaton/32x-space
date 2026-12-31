@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createAlienFloraGeometry } from './planetaryAlienFloraGeometry.js';
 import { EXPANDED_FLORA_FORMS } from './planetaryFloraForms.js';
+import { createPartGeometry } from '../editor/partGeometry.js';
 
 function colored(geometry, color) {
   const rgb = new THREE.Color(color);
@@ -35,6 +36,65 @@ function stem(from, to, bottomRadius, topRadius) {
   );
   geometry.translate(...start.add(end).multiplyScalar(0.5).toArray());
   return colored(geometry, 0xb9b9b9);
+}
+
+/** Builds one shared, bounded visual-only mesh from a validated editor design. */
+export function createCatalogueFloraGeometry(asset) {
+  const geometries = [];
+  let merged;
+  try {
+    for (const part of asset.document.parts) {
+      let geometry = createPartGeometry(part);
+      if (geometry.index) {
+        const nonIndexed = geometry.toNonIndexed();
+        geometry.dispose();
+        geometry = nonIndexed;
+      }
+      geometries.push(geometry);
+      const matrix = new THREE.Matrix4().compose(
+        new THREE.Vector3(...part.position),
+        new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(...part.rotation.map(THREE.MathUtils.degToRad)),
+        ),
+        new THREE.Vector3(...part.scale),
+      );
+      geometry.applyMatrix4(matrix);
+      colored(geometry, part.color);
+    }
+    merged = mergeGeometries(geometries);
+    if (!merged) throw new Error(`Unable to merge flora asset ${asset.id}.`);
+    merged.computeBoundingBox();
+    const { min, max } = merged.boundingBox;
+    if (
+      min.x < -3 ||
+      min.z < -3 ||
+      max.x > 3 ||
+      max.z > 3 ||
+      min.y < -0.15 ||
+      max.y > 4
+    ) {
+      throw new RangeError(
+        `Flora asset ${asset.id} exceeds the supported ground-relative visual bounds.`,
+      );
+    }
+    merged.computeBoundingSphere();
+    return merged;
+  } catch (error) {
+    merged?.dispose();
+    throw error;
+  } finally {
+    for (const geometry of geometries) geometry.dispose();
+  }
+}
+
+/** Reject unrenderable official flora before creating or replacing a world. */
+export function validateCatalogueFloraAssets(catalogue) {
+  for (const asset of catalogue) {
+    if (asset.procedural && asset.category === 'flora') {
+      const geometry = createCatalogueFloraGeometry(asset);
+      geometry.dispose();
+    }
+  }
 }
 
 /** Projects tile-local coordinates onto the current, possibly stitched mesh. */
@@ -91,7 +151,17 @@ export function projectFloraOnTerrain(
 
 /** Owns shared flora assets and per-terrain-chunk instance buffers. */
 export class PlanetaryFloraRenderer {
-  constructor() {
+  constructor(assetCatalogue = []) {
+    this.catalogueForms = new Map(
+      assetCatalogue
+        .filter(
+          (asset) =>
+            asset.category === 'flora' &&
+            asset.procedural &&
+            asset.compatibility.usage === 'visual-flora-v1',
+        )
+        .map((asset) => [`catalogue:${asset.id}@${asset.version}`, asset]),
+    );
     const ground = [
       [0, 0, 0.32, 0.7],
       [-0.38, 0.15, 0.25, 0.5],
@@ -174,7 +244,8 @@ export class PlanetaryFloraRenderer {
       for (const plant of plants) {
         if (
           !Object.hasOwn(this.geometries, plant.form) &&
-          !EXPANDED_FLORA_FORMS.includes(plant.form)
+          !EXPANDED_FLORA_FORMS.includes(plant.form) &&
+          !this.catalogueForms.has(plant.form)
         ) {
           throw new Error(`Unknown flora form: ${plant.form}`);
         }
@@ -183,7 +254,9 @@ export class PlanetaryFloraRenderer {
       }
       for (const [form, items] of groups) {
         if (!Object.hasOwn(this.geometries, form)) {
-          this.geometries[form] = createAlienFloraGeometry(form);
+          this.geometries[form] = this.catalogueForms.has(form)
+            ? createCatalogueFloraGeometry(this.catalogueForms.get(form))
+            : createAlienFloraGeometry(form);
         }
         const mesh = new THREE.InstancedMesh(
           this.geometries[form],

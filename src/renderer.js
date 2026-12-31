@@ -23,6 +23,13 @@ import { isUiControl } from './engine/input/inputManager.js';
 import { MainMenuBackground } from './game/mainMenuBackground.js';
 import { GamePauseMenu } from './game/ui/gamePauseMenu.js';
 import { AssetEditor } from './game/editor/assetEditor.js';
+import {
+  loadAssetCatalogue,
+  savedAssetCatalogueVersion,
+} from './game/assets/assetCatalogue.js';
+import {
+  validateCatalogueFloraAssets,
+} from './game/planets/planetaryFloraRenderer.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
@@ -1251,6 +1258,11 @@ const handlePlanetaryLoad = () =>
     }
     const terrainVersion = save.manifest.generatorVersions.planetaryTerrain;
     const floraAppearanceVersion = savedFloraAppearanceVersion(save.gameState);
+    const assetCatalogueVersion = savedAssetCatalogueVersion(
+      save.manifest.generatorVersions,
+      save.gameState.navigation.generatorVersions,
+    );
+    validateCatalogueFloraAssets(loadAssetCatalogue(assetCatalogueVersion));
     if (
       typeof terrainVersion !== 'string' ||
       save.gameState.navigation.generatorVersions?.planetaryTerrain !==
@@ -1278,6 +1290,7 @@ const handlePlanetaryLoad = () =>
           planetaryTerrainVersion: terrainVersion,
           floraAppearanceVersion,
           stationGeneratorVersion: save.manifest.generatorVersions.stations,
+          assetCatalogueVersion,
           stationLayoutVersion: save.gameState?.stationLayoutVersion ?? 1,
           stationStartMode: save.gameState?.stationStartMode ?? 'legacy',
           startingSystemVersion: savedStartingSystemVersion(save.gameState),

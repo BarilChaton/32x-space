@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>32X Space rock inspection</title>
+    <style>
+      body {
+        background: #10191c;
+        color: #d7ecdf;
+        font: 14px monospace;
+        margin: 20px;
+      }
+      #gallery-scroll {
+        overflow-x: auto;
+      }
+      #gallery {
+        width: 1200px;
+        position: relative;
+      }
+      canvas {
+        display: block;
+      }
+      #labels {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        grid-template-columns: repeat(10, 120px);
+        grid-auto-rows: 160px;
+        pointer-events: none;
+      }
+      #labels div {
+        align-self: end;
+        text-align: center;
+        padding-bottom: 5px;
+        background: #10191c;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Rock shape inspection</h1>
+    <p>
+      Technical view: all 50 procedural surface-rock shapes, arranged in five
+      families of ten and shown at a fixed scale. In-game size and colour vary.
+    </p>
+    <div id="gallery-scroll">
+      <div id="gallery"><div id="labels"></div></div>
+    </div>
+    <script type="module" src="./rock-gallery.js"></script>
+  </body>
+</html>

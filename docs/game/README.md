@@ -13,3 +13,6 @@ limitations are documented in [GAME.md](./GAME.md).
 
 The visual asset editor and its versioned JSON format are documented in
 [ASSET_EDITOR.md](./ASSET_EDITOR.md).
+
+Official asset registration, versioning and gameplay support are documented in
+[ASSET_CATALOGUE.md](./ASSET_CATALOGUE.md).

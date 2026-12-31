@@ -12,6 +12,7 @@ const RETENTION_METRES = 320;
 const REGION_CELL_DIFFERENCE = 5;
 const FULL_DETAIL_DISTANCE_METRES = 250;
 const PLAN_MOVEMENT_METRES = 16;
+const STREAM_BUDGET_MS = 4;
 const distantCell = (id) => hashSeed(id) % 8 === 0;
 
 /** Finds bounded flora regions around an observer, including cube-face edges. */
@@ -101,6 +102,9 @@ export class PlanetaryFloraStream {
     this.pending = null;
     this.lastPlanPosition = null;
     this.elapsed = 0.25;
+    this.reprojectionCursor = 0;
+    this.blockedRegions = new Set();
+    this.blockedCover = null;
   }
 
   update(observer, delta, leaves, meshes) {
@@ -123,6 +127,14 @@ export class PlanetaryFloraStream {
       cover.set(`${leaf.face}/${leaf.level}/${leaf.x}/${leaf.y}`, value);
       maxLevel = Math.max(maxLevel, leaf.level);
     }
+    if (
+      this.blockedCover &&
+      (this.blockedCover.size !== cover.size ||
+        [...this.blockedCover].some((key) => !cover.has(key)))
+    ) {
+      this.blockedRegions.clear();
+      this.blockedCover = null;
+    }
     this.elapsed += Math.max(0, delta);
     if (
       this.elapsed >= 0.25 &&
@@ -133,6 +145,8 @@ export class PlanetaryFloraStream {
       this.elapsed = 0;
       this.lastPlanPosition = observer.clone();
       this.desired = planFloraRegions(observer, this.radius, this.level);
+      this.blockedRegions.clear();
+      this.blockedCover = null;
       const detailLimit =
         FULL_DETAIL_DISTANCE_METRES +
         (Math.SQRT2 * this.radius) / 2 ** this.level;
@@ -155,8 +169,9 @@ export class PlanetaryFloraStream {
         this.regions.delete(key);
       }
     }
-    // Hide stale projections until they can be rebuilt against the new cover.
-    let stale = null;
+    const started = performance.now();
+    const stale = [];
+    let reprojected = false;
     for (const region of this.regions.values()) {
       if (!region.chunk) continue;
       if (
@@ -168,15 +183,29 @@ export class PlanetaryFloraStream {
               source.value.mesh.geometry.getAttribute('position').version,
         )
       ) {
-        region.group.visible = false;
-        stale ??= region;
+        stale.push(region);
       }
     }
-    if (stale) {
-      if (this.projectRegion(stale, cover, maxLevel))
-        stale.group.visible = true;
-      return;
+    if (stale.length) {
+      // Rotate the retry order so uncovered regions cannot monopolize the budget.
+      const start = this.reprojectionCursor % stale.length;
+      let attempted = 0;
+      let processed = 0;
+      for (; processed < stale.length; processed += 1) {
+        const region = stale[(start + processed) % stale.length];
+        if (processed === 0 || performance.now() - started < STREAM_BUDGET_MS) {
+          attempted += 1;
+          region.group.visible = this.projectRegion(region, cover, maxLevel);
+          reprojected ||= region.group.visible;
+        } else {
+          region.group.visible = false;
+        }
+      }
+      this.reprojectionCursor = (start + attempted) % stale.length;
+    } else {
+      this.reprojectionCursor = 0;
     }
+    if (reprojected) return;
     if (
       this.pending &&
       !this.desired.some(
@@ -189,7 +218,9 @@ export class PlanetaryFloraStream {
     if (!this.pending) {
       const next = this.desired.find(
         ({ key, detailed }) =>
-          !this.regions.has(key) || this.regions.get(key).detailed !== detailed,
+          !this.blockedRegions.has(key) &&
+          (!this.regions.has(key) ||
+            this.regions.get(key).detailed !== detailed),
       );
       if (!next) return;
       const childLevel = Math.min(floraCellLevel(this.radius), next.level + 1);
@@ -202,11 +233,11 @@ export class PlanetaryFloraStream {
       };
     }
     const { next, childLevel, factor, plants } = this.pending;
-    const started = performance.now();
     const first = this.pending.index;
     while (
       this.pending.index < factor * factor &&
-      (this.pending.index === first || performance.now() - started < 4)
+      (this.pending.index === first ||
+        performance.now() - started < STREAM_BUDGET_MS)
     ) {
       const index = this.pending.index++;
       plants.push(
@@ -235,7 +266,12 @@ export class PlanetaryFloraStream {
       detailed: next.detailed,
     };
     region.group.position.copy(anchor);
-    if (!this.projectRegion(region, cover, maxLevel)) return;
+    if (!this.projectRegion(region, cover, maxLevel)) {
+      this.blockedRegions.add(next.key);
+      this.blockedCover ??= new Set(cover.keys());
+      this.pending = null;
+      return;
+    }
     const previous = this.regions.get(next.key);
     if (previous) this.disposeRegion(previous);
     if (region.chunk) this.parent.add(region.group);
@@ -314,5 +350,8 @@ export class PlanetaryFloraStream {
     this.pending = null;
     this.lastPlanPosition = null;
     this.elapsed = 0.25;
+    this.reprojectionCursor = 0;
+    this.blockedRegions.clear();
+    this.blockedCover = null;
   }
 }

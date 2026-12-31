@@ -1,0 +1,333 @@
+[
+  {
+    "id": "flora-stemleaf",
+    "version": "1",
+    "category": "flora",
+    "procedural": true,
+    "compatibility": {
+      "usage": "visual-flora-v1",
+      "floraAppearanceVersions": ["3"]
+    },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "design",
+      "id": "flora-stemleaf",
+      "name": "Stemleaf",
+      "category": "flora",
+      "parts": [
+        {
+          "id": "stem",
+          "type": "stem",
+          "position": [0, 0.7, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 0.4,
+            "height": 1.4,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#86ad71",
+          "attachment": null
+        },
+        {
+          "id": "leaf",
+          "type": "leaf",
+          "position": [0, 1.55, 0],
+          "rotation": [0, 0, 25],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 1.2,
+            "length": 0.45,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#b2d592",
+          "attachment": {
+            "parentId": "stem",
+            "parentPort": "right",
+            "port": "left"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "flora-part-sample",
+    "version": "1",
+    "category": "flora",
+    "procedural": false,
+    "compatibility": { "usage": "library-only", "floraAppearanceVersions": [] },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "part",
+      "id": "flora-part-sample",
+      "name": "Leaf part",
+      "category": "flora",
+      "parts": [
+        {
+          "id": "leaf",
+          "type": "leaf",
+          "position": [0, 0.5, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 1,
+            "length": 0.3,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#a0c68d",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
+    "id": "ship-sample",
+    "version": "1",
+    "category": "ships",
+    "procedural": false,
+    "compatibility": { "usage": "library-only", "floraAppearanceVersions": [] },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "design",
+      "id": "ship-sample",
+      "name": "Ship concept",
+      "category": "ships",
+      "parts": [
+        {
+          "id": "hull",
+          "type": "hull",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 6,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#819ba4",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
+    "id": "rock-sample",
+    "version": "1",
+    "category": "rocks",
+    "procedural": false,
+    "compatibility": { "usage": "library-only", "floraAppearanceVersions": [] },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "design",
+      "id": "rock-sample",
+      "name": "Rock concept",
+      "category": "rocks",
+      "parts": [
+        {
+          "id": "rock",
+          "type": "rock",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 2,
+            "height": 2,
+            "length": 2,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#857f73",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
+    "id": "station-sample",
+    "version": "1",
+    "category": "stations",
+    "procedural": false,
+    "compatibility": { "usage": "library-only", "floraAppearanceVersions": [] },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "design",
+      "id": "station-sample",
+      "name": "Station concept",
+      "category": "stations",
+      "parts": [
+        {
+          "id": "room",
+          "type": "room",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 4,
+            "height": 3,
+            "length": 4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#899eaa",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
+    "id": "cockpit-sample",
+    "version": "1",
+    "category": "cockpits",
+    "procedural": false,
+    "compatibility": { "usage": "library-only", "floraAppearanceVersions": [] },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "design",
+      "id": "cockpit-sample",
+      "name": "Cockpit concept",
+      "category": "cockpits",
+      "parts": [
+        {
+          "id": "panel",
+          "type": "panel",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#485f68",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
+    "schema": "32x-space-asset",
+    "version": 1,
+    "kind": "design",
+    "id": "1724fd3d-2bae-425c-a544-629b44030043",
+    "name": "test flora",
+    "category": "flora",
+    "parts": [
+      {
+        "id": "84ef1937-ea3e-4823-bc3f-9b4b7a3e8d7b",
+        "type": "stem",
+        "position": [0, 1.1945397803547133, 0],
+        "rotation": [0, 0, 0],
+        "scale": [1, 1, 1],
+        "shape": {
+          "width": 0.5,
+          "height": 3,
+          "length": 0.5,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#567b51",
+        "attachment": null
+      },
+      {
+        "id": "73470d5d-b782-4d3a-9b4b-6fd8e20ab493",
+        "type": "leaf",
+        "position": [
+          1.0348859277778546, 2.0227484153239366, 0.23498759703586747
+        ],
+        "rotation": [74.58652838407764, 16.555633499489243, -73.5812715550369],
+        "scale": [1, 1, 1],
+        "shape": {
+          "width": 1.5,
+          "height": 2,
+          "length": 0.3,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#5e9b65",
+        "attachment": {
+          "parentId": "84ef1937-ea3e-4823-bc3f-9b4b7a3e8d7b",
+          "parentPort": "left",
+          "port": "left"
+        }
+      },
+      {
+        "id": "53686b74-0a81-4939-9735-ede5c8fe4bc1",
+        "type": "leaf",
+        "position": [
+          -1.0348859277778546, 2.0227484153239366, 0.23498759703586747
+        ],
+        "rotation": [74.58652838407764, -16.555633499489243, 73.5812715550369],
+        "scale": [1, 1, 1],
+        "shape": {
+          "width": 1.5,
+          "height": 2,
+          "length": 0.3,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#5e9b65",
+        "attachment": null
+      },
+      {
+        "id": "2cd72aff-86c7-4020-b78e-1e3cb8333797",
+        "type": "bulb",
+        "position": [
+          -0.01186626827160664, 2.1979191809620486, -0.8159520539558567
+        ],
+        "rotation": [0, 0, 0],
+        "scale": [1, 1, 1],
+        "shape": {
+          "width": 2,
+          "height": 2,
+          "length": 2,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#a97b9d",
+        "attachment": {
+          "parentId": "53686b74-0a81-4939-9735-ede5c8fe4bc1",
+          "parentPort": "left",
+          "port": "left"
+        }
+      },
+      {
+        "id": "54ea5acd-7baa-4098-a7d5-784815ac7e4a",
+        "type": "branch",
+        "position": [
+          0.02589572128855533, 3.3540863785116253, 0.6022343445226672
+        ],
+        "rotation": [41.69056559081876, 0, 0],
+        "scale": [1, 1, 1],
+        "shape": {
+          "width": 0.4,
+          "height": 2,
+          "length": 0.4,
+          "taper": 1,
+          "angle": 0
+        },
+        "color": "#678650",
+        "attachment": {
+          "parentId": "2cd72aff-86c7-4020-b78e-1e3cb8333797",
+          "parentPort": "right",
+          "port": "left"
+        }
+      }
+    ]
+  }
+]

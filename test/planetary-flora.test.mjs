@@ -277,6 +277,178 @@ test('flora streams to one kilometre, follows terrain changes and releases its i
   for (const { mesh } of meshes.values()) mesh.geometry.dispose();
 });
 
+test('missing terrain for one flora region does not block other regions or streaming', () => {
+  const renderer = new PlanetaryFloraRenderer();
+  const parent = new THREE.Group();
+  const meshes = new Map();
+  const leaves = [];
+  for (const face of ['positive-x', 'positive-z']) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        [
+          [-1, -1],
+          [1, -1],
+          [-1, 1],
+          [1, 1],
+        ].flatMap(([u, v]) =>
+          cubeSphereDirection(face, u, v).map((axis) => axis * radiusMetres),
+        ),
+        3,
+      ),
+    );
+    geometry.setIndex([0, 1, 2, 1, 3, 2]);
+    meshes.set(face, { mesh: new THREE.Mesh(geometry), resolution: 1 });
+    leaves.push({ id: face, face, level: 0, x: 0, y: 0 });
+  }
+  const stream = new PlanetaryFloraStream({
+    radiusMetres,
+    sampleHeight: () => 0,
+    generate: () => [],
+    renderer,
+    parent,
+  });
+  const cover = new Map(
+    leaves.map((leaf) => [`${leaf.face}/0/0/0`, meshes.get(leaf.id)]),
+  );
+  const makeRegion = (face) => ({
+    anchor: new THREE.Vector3(),
+    plants: [
+      {
+        direction: cubeSphereDirection(face, 0, 0),
+        form: 'ground',
+        size: 1,
+        width: 1,
+        yaw: 0,
+        tint: 1,
+      },
+    ],
+    group: new THREE.Group(),
+    chunk: null,
+    sources: new Map(),
+    detailed: true,
+  });
+  const missing = makeRegion('positive-x');
+  const available = makeRegion('positive-z');
+  for (const [key, region] of [
+    ['missing', missing],
+    ['available', available],
+  ]) {
+    assert.equal(stream.projectRegion(region, cover, 0), true);
+    parent.add(region.group);
+    stream.regions.set(key, region);
+  }
+  const observer = new THREE.Vector3(0, 0, radiusMetres);
+  stream.lastPlanPosition = observer.clone();
+  stream.desired = [
+    {
+      key: 'new',
+      face: 'positive-z',
+      level: stream.level,
+      x: 0,
+      y: 0,
+      centre: new THREE.Vector3(0, 0, 1),
+      detailed: true,
+    },
+  ];
+  const position = meshes
+    .get('positive-z')
+    .mesh.geometry.getAttribute('position');
+  position.needsUpdate = true;
+  for (let i = 0; i < 10 && !stream.regions.has('new'); i += 1) {
+    stream.update(observer, 0, [leaves[1]], meshes);
+  }
+  assert.equal(missing.group.visible, false);
+  assert.equal(available.group.visible, true);
+  assert.equal(
+    available.sources.get('positive-z/0/0/0').version,
+    position.version,
+  );
+  assert.ok(stream.regions.has('new'));
+  stream.generate = ({ face }) => makeRegion(face).plants;
+  stream.desired = ['positive-x', 'positive-z'].map((face) => ({
+    key: `new-${face}`,
+    face,
+    level: stream.level,
+    x: 0,
+    y: 0,
+    centre: new THREE.Vector3(...cubeSphereDirection(face, 0, 0)),
+    detailed: true,
+  }));
+  for (let i = 0; i < 20 && !stream.regions.has('new-positive-z'); i += 1) {
+    stream.update(observer, 0, [leaves[1]], meshes);
+  }
+  assert.equal(stream.regions.has('new-positive-x'), false);
+  assert.ok(stream.regions.has('new-positive-z'));
+  for (let i = 0; i < 20 && !stream.regions.has('new-positive-x'); i += 1) {
+    stream.update(observer, 0, leaves, meshes);
+  }
+  assert.ok(stream.regions.has('new-positive-x'));
+  stream.clear();
+  renderer.dispose();
+  for (const { mesh } of meshes.values()) mesh.geometry.dispose();
+});
+
+test('time-limited reprojection retries uncovered regions fairly', (t) => {
+  let time = 0;
+  t.mock.method(performance, 'now', () => {
+    time += 10;
+    return time;
+  });
+  const stream = new PlanetaryFloraStream({
+    radiusMetres,
+    sampleHeight: () => 0,
+    generate: () => [],
+    renderer: {},
+    parent: new THREE.Group(),
+  });
+  const observer = new THREE.Vector3(0, 0, radiusMetres);
+  stream.lastPlanPosition = observer.clone();
+  for (const key of ['a', 'b', 'c']) {
+    stream.regions.set(key, {
+      key,
+      chunk: {},
+      group: new THREE.Group(),
+      sources: new Map(),
+    });
+    stream.regions.get(key).group.visible = false;
+  }
+  const attempts = [];
+  stream.projectRegion = (region) => {
+    attempts.push(region.key);
+    return false;
+  };
+  const leaves = [{ id: 'tile', face: 'positive-z', level: 0, x: 0, y: 0 }];
+  const meshes = new Map([['tile', {}]]);
+  for (let i = 0; i < 3; i += 1) stream.update(observer, 0, leaves, meshes);
+  assert.deepEqual(attempts, ['a', 'b', 'c']);
+});
+
+test('multiple covered flora regions are restored in one update when budget permits', (t) => {
+  t.mock.method(performance, 'now', () => 0);
+  const stream = new PlanetaryFloraStream({
+    radiusMetres,
+    sampleHeight: () => 0,
+    generate: () => [],
+    renderer: {},
+    parent: new THREE.Group(),
+  });
+  const observer = new THREE.Vector3(0, 0, radiusMetres);
+  stream.lastPlanPosition = observer.clone();
+  for (const key of ['a', 'b']) {
+    const group = new THREE.Group();
+    group.visible = false;
+    stream.regions.set(key, { chunk: {}, group, sources: new Map() });
+  }
+  stream.projectRegion = () => true;
+  const leaves = [{ id: 'tile', face: 'positive-z', level: 0, x: 0, y: 0 }];
+  stream.update(observer, 0, leaves, new Map([['tile', {}]]));
+  assert.ok(
+    [...stream.regions.values()].every((region) => region.group.visible),
+  );
+});
+
 test('visual profiles vary by planet and biome without changing the placement stream', () => {
   const baseline = generator()(tile);
   const placement = baseline.map(({ id, u, v, direction }) => ({

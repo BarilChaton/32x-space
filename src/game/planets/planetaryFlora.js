@@ -7,6 +7,7 @@ import {
   EXPANDED_FLORA_FORMS,
   LEGACY_ALIEN_FORMS,
 } from './planetaryFloraForms.js';
+import { selectCatalogueAsset } from '../assets/assetCatalogue.js';
 
 const CELL_METRES = 12;
 export const FLORA_APPEARANCE_VERSION = '3';
@@ -99,6 +100,7 @@ export function createPlanetaryFloraGenerator({
   sampleClimate,
   sampleHeight,
   appearanceVersion = '1',
+  assetCatalogue = [],
 }) {
   savedFloraAppearanceVersion({ floraAppearanceVersion: appearanceVersion });
   const enabled = isFloraEligible(climate);
@@ -177,7 +179,23 @@ export function createPlanetaryFloraGenerator({
         const choice = random.float();
         const forms =
           localClimate.biome === 'temperate' ? temperateForms : otherForms;
-        const form = forms[Math.floor(choice * forms.length)];
+        let form = forms[Math.floor(choice * forms.length)];
+        if (
+          assetCatalogue.length &&
+          appearanceVersion === '3' &&
+          deriveSeed(seed, 'official-flora-placement-v1', id) % 5 === 0
+        ) {
+          const asset = selectCatalogueAsset(
+            assetCatalogue,
+            'flora',
+            seed,
+            id,
+            {
+              floraAppearanceVersion: appearanceVersion,
+            },
+          );
+          form = `catalogue:${asset.id}@${asset.version}`;
+        }
         const size = random.float(0.7, 1.4);
         const width = random.float(0.8, 1.25);
         const yaw = random.float(0, Math.PI * 2);

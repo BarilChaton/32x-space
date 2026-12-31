@@ -1011,9 +1011,12 @@ export class PlanetaryTerrainDemo {
       sampleClimate: this.climateSampler,
       sampleHeight: this.heightSampler,
       appearanceVersion: this.floraAppearanceVersion,
+      assetCatalogue: this.universe.assetCatalogue ?? [],
     });
     if (isFloraEligible(climate)) {
-      this.floraRenderer = new PlanetaryFloraRenderer();
+      this.floraRenderer = new PlanetaryFloraRenderer(
+        this.universe.assetCatalogue ?? [],
+      );
       if (this.exploration) {
         this.floraStream = new PlanetaryFloraStream({
           radiusMetres: this.descriptor.radiusMetres,
