@@ -104,12 +104,12 @@ overlay is on by default and toggled with **Cockpit validation overlay** below
 the viewport. It is never saved, exported or rendered in gameplay. All volumes
 are centred on the eyes and turn with the pilot viewpoint.
 
-| Drawing | Rule |
-| --- | --- |
-| Blue pyramid | Protected forward view: a rectangular pyramid (not a round cone) with its apex at the eyes, ±20° horizontally, ±12° vertically, 6 m along the pilot's forward axis. At 6 m it is about 4.37 m by 2.55 m. |
-| Gold sphere | 0.35 m eye/sway clearance |
-| Grey cube | Parts must stay within ±6 m on each eye axis |
-| Green / red boxes | Bounds of a passing / conflicting part; the selected part is brighter |
+| Drawing           | Rule                                                                                                                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Blue pyramid      | Protected forward view: a rectangular pyramid (not a round cone) with its apex at the eyes, ±20° horizontally, ±12° vertically, 6 m along the pilot's forward axis. At 6 m it is about 4.37 m by 2.55 m. |
+| Gold sphere       | 0.35 m eye/sway clearance                                                                                                                                                                                |
+| Grey cube         | Parts must stay within ±6 m on each eye axis                                                                                                                                                             |
+| Green / red boxes | Bounds of a passing / conflicting part; the selected part is brighter                                                                                                                                    |
 
 **PILOT PREVIEW** shows only the pyramid outline and the conflicting or
 selected boxes. **VALIDATION** lists every conflict, including several for one
@@ -162,6 +162,7 @@ peripheral visibility or instrument readability.
    as geometry. Version-1 cockpit documents still import unchanged; choose
    **SELECT / ADD PILOT VIEWPOINT** to explicitly upgrade one. Other categories
    and reusable part exports remain version 1.
+
 5. Register the reviewed design using the
    [cockpit catalogue steps](./ASSET_CATALOGUE.md#registering-and-testing-a-cockpit).
    Editor exports are not mods and are not auto-loaded. Basic editor warnings
@@ -171,11 +172,11 @@ peripheral visibility or instrument readability.
 
 Select a `display` part and set **Display shows** in the inspector:
 
-| Choice | In-game content | When data is missing |
-| --- | --- | --- |
-| Nothing (decorative) | Plain colored part | — |
-| Flight | Speed, throttle, altitude above the current body's radius | `--` |
-| Navigation | Target name (cut at 17 characters) and distance | `--` |
+| Choice               | In-game content                                           | When data is missing |
+| -------------------- | --------------------------------------------------------- | -------------------- |
+| Nothing (decorative) | Plain colored part                                        | —                    |
+| Flight               | Speed, throttle, altitude above the current body's radius | `--`                 |
+| Navigation           | Target name (cut at 17 characters) and distance           | `--`                 |
 
 The screen is drawn on the part's local **+Z face** (the face toward the pilot
 in a new, unrotated part) and follows its position, rotation, scale, taper and
@@ -196,3 +197,14 @@ Its four meshes form an open frame and console without display parts. With
 authored cockpits the full navigation HUD also remains visible. The built-in
 cockpit keeps its own live screens. Editor-created exterior ships and stations
 remain disabled.
+
+## Forward direction and group transforms
+
+The cyan arrow at the design origin points toward game forward (-Z). This
+editor-only helper is hidden in pilot preview and is not part of exported
+designs. Hold Shift and drag a rectangle with the left mouse button to select
+parts whose projected centers fall inside it, or use **SELECT ALL PARTS**.
+Use MOVE or ROTATE on the shared handle to transform the selection around its
+center while preserving relative positions and orientations. Each drag is one
+undo step. Group scaling is disabled; scale individual parts instead. The pilot
+viewpoint is not selected by the rectangle or Select All.

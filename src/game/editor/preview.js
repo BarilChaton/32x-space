@@ -90,6 +90,16 @@ export class AssetPreview {
     this.scene.add(light);
     this.grid = new THREE.GridHelper(40, 40, 0x457785, 0x253d49);
     this.scene.add(this.grid);
+    // The game flies along -Z. This helper is editor-only and never exported.
+    this.forward = new THREE.ArrowHelper(
+      new THREE.Vector3(0, 0, -1),
+      new THREE.Vector3(),
+      4,
+      0x49e6d3,
+      0.6,
+      0.3,
+    );
+    this.scene.add(this.forward);
     this.root = new THREE.Group();
     this.scene.add(this.root);
     // Separate from root so overlay lines are never picked or exported.
@@ -114,9 +124,79 @@ export class AssetPreview {
     this.down = null;
     this.handleDown = (event) => {
       if (this.pilotPreview) return;
+      if (event.button === 0 && event.shiftKey) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.boxStart = [event.clientX, event.clientY];
+        this.orbit.enabled = false;
+        this.selectionBox = document.createElement('div');
+        Object.assign(this.selectionBox.style, {
+          position: 'fixed',
+          pointerEvents: 'none',
+          border: '1px solid #49e6d3',
+          background: 'rgba(73,230,211,0.12)',
+          zIndex: '9999',
+        });
+        document.body.append(this.selectionBox);
+        return;
+      }
       this.down = [event.clientX, event.clientY];
     };
+    this.handleMove = (event) => {
+      if (!this.boxStart) return;
+      const [x, y] = this.boxStart;
+      Object.assign(this.selectionBox.style, {
+        left: `${Math.min(x, event.clientX)}px`,
+        top: `${Math.min(y, event.clientY)}px`,
+        width: `${Math.abs(event.clientX - x)}px`,
+        height: `${Math.abs(event.clientY - y)}px`,
+      });
+    };
     this.handleUp = (event) => {
+      if (this.boxStart) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const rect = canvas.getBoundingClientRect();
+        const [x, y] = this.boxStart;
+        const box = {
+          left: Math.min(x, event.clientX),
+          right: Math.max(x, event.clientX),
+          top: Math.min(y, event.clientY),
+          bottom: Math.max(y, event.clientY),
+        };
+        this.scene.updateMatrixWorld(true);
+        this.camera.updateMatrixWorld(true);
+        const selected = [];
+        this.root.traverse((mesh) => {
+          if (
+            !mesh.isMesh ||
+            !this.design.parts.some((p) => p.id === mesh.userData.partId)
+          )
+            return;
+          const bounds = new THREE.Box3().setFromObject(mesh);
+          const center = bounds
+            .getCenter(new THREE.Vector3())
+            .project(this.camera);
+          const px = rect.left + ((center.x + 1) * rect.width) / 2;
+          const py = rect.top + ((1 - center.y) * rect.height) / 2;
+          if (
+            center.z >= -1 &&
+            center.z <= 1 &&
+            px >= box.left &&
+            px <= box.right &&
+            py >= box.top &&
+            py <= box.bottom &&
+            !selected.includes(mesh.userData.partId)
+          )
+            selected.push(mesh.userData.partId);
+        });
+        this.boxStart = null;
+        this.selectionBox.remove();
+        this.selectionBox = null;
+        this.orbit.enabled = true;
+        this.onSelect(selected);
+        return;
+      }
       if (this.pilotPreview) return;
       if (
         !this.down ||
@@ -136,8 +216,9 @@ export class AssetPreview {
       if (hit && !this.transform.axis)
         this.onSelect(hit.object.userData.partId);
     };
-    canvas.addEventListener('pointerdown', this.handleDown);
-    canvas.addEventListener('pointerup', this.handleUp);
+    canvas.addEventListener('pointerdown', this.handleDown, true);
+    window.addEventListener('pointermove', this.handleMove, true);
+    window.addEventListener('pointerup', this.handleUp, true);
     this.resize = new ResizeObserver(() => this.resizeCanvas());
     this.resize.observe(canvas);
     this.render = this.render.bind(this);
@@ -152,13 +233,23 @@ export class AssetPreview {
     this.renderer.setSize(width, height, false);
   }
 
-  show(design, selectedId) {
+  show(design, selectedId, selectedIds = []) {
     if (this.pilotPreview && !design.pilotViewpoint)
       this.setPilotPreview(false);
     this.design = design;
     this.selectedId = selectedId;
     this.transform.detach();
     disposePartMeshes(this.root);
+    const group = selectedIds.length > 1 ? new THREE.Group() : null;
+    const groupCenter = new THREE.Vector3();
+    if (group) {
+      for (const part of design.parts.filter((p) => selectedIds.includes(p.id)))
+        groupCenter.add(new THREE.Vector3().fromArray(part.position));
+      groupCenter.multiplyScalar(1 / selectedIds.length);
+      group.position.copy(groupCenter);
+      group.userData.multiSelection = true;
+      this.root.add(group);
+    }
     for (const part of design.parts) {
       const mesh = new THREE.Mesh(
         createPartGeometry(part),
@@ -166,7 +257,10 @@ export class AssetPreview {
           color: part.color,
           flatShading: true,
           roughness: 1,
-          emissive: part.id === selectedId ? 0x183a40 : 0x000000,
+          emissive:
+            part.id === selectedId || selectedIds.includes(part.id)
+              ? 0x183a40
+              : 0x000000,
         }),
       );
       mesh.position.fromArray(part.position);
@@ -179,8 +273,15 @@ export class AssetPreview {
         screen.mesh.userData.partId = part.id;
         mesh.add(screen.mesh);
       }
-      this.root.add(mesh);
-      if (part.id === selectedId) this.transform.attach(mesh);
+      if (group && selectedIds.includes(part.id)) {
+        mesh.position.sub(groupCenter);
+        group.add(mesh);
+      } else this.root.add(mesh);
+      if (!group && part.id === selectedId) this.transform.attach(mesh);
+    }
+    if (group) {
+      if (this.transform.mode === 'scale') this.transform.setMode('translate');
+      this.transform.attach(group);
     }
     if (design.pilotViewpoint) {
       this.marker = createPilotMarker(design.pilotViewpoint);
@@ -218,6 +319,8 @@ export class AssetPreview {
 
   setMode(mode) {
     if (this.pilotPreview) return;
+    if (this.transform.object?.userData.multiSelection && mode === 'scale')
+      mode = 'translate';
     if (
       this.transform.object?.userData.partId === PILOT_VIEWPOINT_ID &&
       mode === 'scale'
@@ -243,6 +346,7 @@ export class AssetPreview {
     this.transform.enabled = !enabled;
     this.helper.visible = !enabled;
     this.grid.visible = !enabled;
+    if (this.forward) this.forward.visible = !enabled;
     if (this.marker) this.marker.visible = !enabled;
     if (enabled) {
       this.camera.fov = 70;
@@ -274,13 +378,20 @@ export class AssetPreview {
   dispose() {
     cancelAnimationFrame(this.frame);
     this.resize.disconnect();
-    this.canvas.removeEventListener('pointerdown', this.handleDown);
-    this.canvas.removeEventListener('pointerup', this.handleUp);
+    this.canvas.removeEventListener('pointerdown', this.handleDown, true);
+    globalThis.window?.removeEventListener(
+      'pointermove',
+      this.handleMove,
+      true,
+    );
+    globalThis.window?.removeEventListener('pointerup', this.handleUp, true);
+    this.selectionBox?.remove();
     this.transform.detach();
     this.transform.dispose();
     this.orbit.dispose();
     disposePartMeshes(this.root);
     disposePartMeshes(this.overlayRoot);
+    if (this.forward) disposePartMeshes(this.forward);
     this.grid.geometry.dispose();
     this.grid.material.dispose();
     this.renderer.dispose();

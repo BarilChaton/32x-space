@@ -21,7 +21,10 @@ import {
   createPilotMarker,
   disposePartMeshes,
 } from '../src/game/editor/preview.js';
-import { AssetEditor } from '../src/game/editor/assetEditor.js';
+import {
+  AssetEditor,
+  applyMeshTransform,
+} from '../src/game/editor/assetEditor.js';
 import { createAssetFiles } from '../src/main/assetFiles.js';
 
 function connected(category = 'stations') {
@@ -167,6 +170,8 @@ test('preview part cleanup disposes each owned geometry and material', () => {
 test('closing a preview stops rendering and releases controls and GPU resources', () => {
   const calls = [];
   const previousCancel = globalThis.cancelAnimationFrame;
+  const previousWindow = globalThis.window;
+  globalThis.window = { removeEventListener: (name) => calls.push(name) };
   globalThis.cancelAnimationFrame = (frame) => calls.push(`frame:${frame}`);
   const preview = Object.create(AssetPreview.prototype);
   const disposable = (name) => ({ dispose: () => calls.push(name) });
@@ -196,6 +201,7 @@ test('closing a preview stops rendering and releases controls and GPU resources'
       'frame:7',
       'observer',
       'pointerdown',
+      'pointermove',
       'pointerup',
       'detach',
       'transform',
@@ -206,6 +212,8 @@ test('closing a preview stops rendering and releases controls and GPU resources'
       'renderer',
     ]);
   } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
     if (previousCancel === undefined) delete globalThis.cancelAnimationFrame;
     else globalThis.cancelAnimationFrame = previousCancel;
   }
@@ -339,4 +347,42 @@ test('pilot preview places and rotates the camera, hides editor helpers, and res
   const root = new THREE.Group();
   root.add(preview.marker);
   disposePartMeshes(root);
+});
+
+test('group move and rotation preserve part offsets and orientations as one undoable edit', () => {
+  const design = connected('ships');
+  const [a, b] = design.parts;
+  a.position = [1, 0, 0];
+  b.position = [-1, 0, 0];
+  b.rotation = [0, 30, 0];
+  const history = new DesignHistory(design);
+  const group = new THREE.Group();
+  group.userData.multiSelection = true;
+  for (const part of design.parts) {
+    const child = new THREE.Object3D();
+    child.userData.partId = part.id;
+    child.position.fromArray(part.position);
+    child.rotation.set(...part.rotation.map(THREE.MathUtils.degToRad));
+    group.add(child);
+  }
+  group.position.set(3, 0, 0);
+  group.rotation.y = Math.PI / 2;
+  const updated = structuredClone(history.current);
+  applyMeshTransform(updated, group);
+  history.commit(updated);
+  assert.ok(Math.abs(updated.parts[0].position[0] - 3) < 1e-8);
+  assert.ok(Math.abs(updated.parts[0].position[2] + 1) < 1e-8);
+  assert.ok(Math.abs(updated.parts[1].position[2] - 1) < 1e-8);
+  const before = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(...design.parts[1].rotation.map(THREE.MathUtils.degToRad)),
+  );
+  const after = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(...updated.parts[1].rotation.map(THREE.MathUtils.degToRad)),
+  );
+  const expected = new THREE.Quaternion()
+    .setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2)
+    .multiply(before);
+  assert.ok(after.angleTo(expected) < 1e-7);
+  history.undo();
+  assert.deepEqual(history.current.parts, design.parts);
 });

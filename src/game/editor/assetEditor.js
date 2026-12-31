@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import {
   CATEGORIES,
   DesignHistory,
@@ -12,17 +13,36 @@ import {
   PILOT_VIEWPOINT_ID,
 } from './design.js';
 import { AssetPreview } from './preview.js';
-import {
-  DISPLAY_PURPOSES,
-  screenFacesAway,
-} from '../ships/cockpitDisplays.js';
+import { DISPLAY_PURPOSES, screenFacesAway } from '../ships/cockpitDisplays.js';
 import {
   COCKPIT_LIMITS,
   inspectCockpitDesign,
 } from '../ships/cockpitDesign.js';
 
 /** Writes a preview mesh's transform back onto its part or the viewpoint. */
-function applyMeshTransform(design, mesh) {
+export function applyMeshTransform(design, mesh) {
+  if (mesh.userData.multiSelection) {
+    mesh.updateMatrix();
+    for (const child of mesh.children) {
+      child.updateMatrix();
+      const position = new THREE.Vector3();
+      const rotation = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      new THREE.Matrix4()
+        .multiplyMatrices(mesh.matrix, child.matrix)
+        .decompose(position, rotation, scale);
+      const part = design.parts.find((p) => p.id === child.userData.partId);
+      if (!part) throw new Error('Selected part no longer exists.');
+      part.position = position.toArray();
+      part.rotation = new THREE.Euler()
+        .setFromQuaternion(rotation)
+        .toArray()
+        .slice(0, 3)
+        .map(THREE.MathUtils.radToDeg);
+      part.scale = scale.toArray();
+    }
+    return;
+  }
   const isPilot = mesh.userData.partId === PILOT_VIEWPOINT_ID;
   const target = isPilot
     ? design.pilotViewpoint
@@ -79,6 +99,7 @@ export class AssetEditor {
     this.abort = new AbortController();
     this.history = new DesignHistory(newDesign());
     this.selectedId = null;
+    this.selectedIds = [];
     container.innerHTML = `
       <header><h1>ASSET EDITOR / FOUNDATION</h1><button data-action="close">RETURN TO MENU</button></header>
       <p>Exports require reviewed catalogue registration for gameplay. Attachments are logical links, not verified fits.</p>
@@ -95,7 +116,7 @@ export class AssetEditor {
           <label>Part type <select data-field="type"></select></label>
           <button data-action="add">ADD PART</button><button data-action="duplicate">DUPLICATE</button>
           <label><input type="checkbox" data-field="mirror"> Mirror duplicate across X</label>
-          <button data-action="delete">DELETE PART</button>
+          <button data-action="delete">DELETE PART</button><button data-action="select-all">SELECT ALL PARTS</button>
           <label>Parts <select data-field="parts" size="8" aria-label="Parts"></select></label>
           <div data-field="pilot-tools">
             <button data-action="pilot">SELECT / ADD PILOT VIEWPOINT</button>
@@ -121,7 +142,7 @@ export class AssetEditor {
           <canvas data-field="canvas" tabindex="0" aria-label="3D asset preview"></canvas>
           <div class="asset-modes"><button data-mode="translate">MOVE</button><button data-mode="rotate">ROTATE</button><button data-mode="scale">SCALE</button>
             <label data-field="overlay-toggle"><input type="checkbox" data-field="overlay" checked> Cockpit validation overlay</label></div>
-          <p>Left drag: orbit / handles. Right drag: pan. Wheel: zoom. Click a part to select.</p>
+          <p>Left drag: orbit / handles. Shift + left drag: box-select part centers. Right drag: pan. Cyan arrow: forward (-Z). Group move/rotate preserves relative placement.</p>
         </div>
         <aside data-field="inspector">
           <h2>SELECTED PART</h2>
@@ -173,7 +194,12 @@ export class AssetEditor {
     this.preview = new AssetPreview(
       this.field('canvas'),
       (id) => {
-        this.selectedId = id;
+        this.selectedIds = Array.isArray(id) ? id : [];
+        this.selectedId = Array.isArray(id)
+          ? id.length === 1
+            ? id[0]
+            : null
+          : id;
         this.refresh();
       },
       (mesh) => this.applyTransform(mesh),
@@ -269,6 +295,9 @@ export class AssetEditor {
   }
   refresh() {
     const design = this.design;
+    this.selectedIds = this.selectedIds.filter((id) =>
+      design.parts.some((p) => p.id === id),
+    );
     this.field('current-category').textContent =
       `CATEGORY: ${design.category.toUpperCase()}`;
     const pilot =
@@ -307,8 +336,7 @@ export class AssetEditor {
       this.value(`scale.${i}`).closest('label').hidden = Boolean(pilot);
     const isDisplay = !pilot && selected?.type === 'display';
     this.value('instrument').closest('label').hidden = !isDisplay;
-    if (isDisplay)
-      this.value('instrument').value = selected.instrument ?? '';
+    if (isDisplay) this.value('instrument').value = selected.instrument ?? '';
     if (selected) {
       if (!pilot) this.value('color').value = selected.color;
       for (const group of ['position', 'rotation', 'scale']) {
@@ -350,7 +378,7 @@ export class AssetEditor {
           ? ' Screens show sample values here and live data in game.'
           : ''
       }`;
-    this.preview.show(design, this.selectedId);
+    this.preview.show(design, this.selectedId, this.selectedIds);
     this.showValidation(design);
   }
   change(event) {
@@ -361,6 +389,7 @@ export class AssetEditor {
         return;
       }
       if (target === this.field('parts')) {
+        this.selectedIds = [];
         this.selectedId = target.value || null;
         this.refresh();
         return;
@@ -421,6 +450,7 @@ export class AssetEditor {
     const button = event.target.closest('button');
     if (!button) return;
     if (button.dataset.conflictPart) {
+      this.selectedIds = [];
       this.selectedId = button.dataset.conflictPart;
       this.refresh();
       this.field('parts').focus();
@@ -432,10 +462,19 @@ export class AssetEditor {
     }
     const action = button.dataset.action;
     try {
-      if (action === 'close') {
+      if (action === 'select-all') {
+        this.selectedIds = this.design.parts.map((part) => part.id);
+        this.selectedId =
+          this.selectedIds.length === 1 ? this.selectedIds[0] : null;
+        this.refresh();
+        this.status(
+          `${this.selectedIds.length} parts selected. Use MOVE or ROTATE.`,
+        );
+      } else if (action === 'close') {
         if (confirm('Return to menu? Unsaved editor changes will be lost.'))
           this.onClose();
       } else if (action === 'pilot') {
+        this.selectedIds = [];
         if (this.design.category !== 'cockpits')
           throw new Error('Select a cockpit design first.');
         if (!this.design.pilotViewpoint)
@@ -463,11 +502,13 @@ export class AssetEditor {
           newDesign(this.field('category').value),
         );
         this.selectedId = null;
+        this.selectedIds = [];
         this.refresh();
       } else if (action === 'undo' || action === 'redo') {
         this.history[action]();
         this.refresh();
       } else if (action === 'add' || action === 'duplicate') {
+        this.selectedIds = [];
         if (action === 'duplicate' && this.selectedId === PILOT_VIEWPOINT_ID)
           throw new Error(
             'A cockpit has exactly one pilot viewpoint; select a part to duplicate.',
@@ -517,6 +558,7 @@ export class AssetEditor {
             : '',
         );
       } else if (action === 'delete') {
+        this.selectedIds = [];
         if (this.selectedId === PILOT_VIEWPOINT_ID)
           throw new Error(
             'The pilot viewpoint is required; select a part to delete.',
