@@ -26,6 +26,10 @@ import {
 } from '../game/ships/shipGenerator.js';
 import { CharacterComponent } from '../engine/controllers/characterSystem.js';
 import {
+  pilotViewpointPose,
+  validateCockpitDesign,
+} from '../game/ships/cockpitDesign.js';
+import {
   PROPULSION_STATES,
   PropulsionStateComponent,
   isJumpControlLocked,
@@ -449,6 +453,15 @@ export class FlightDemo {
     controls.boost = action('boost').held;
   }
 
+  /** Presentation pose only: boarding, ownership and saved pilot seats stay unchanged. */
+  setCockpitDesign(document) {
+    validateCockpitDesign(document);
+    const seat = this.world.getComponent(this.entity, PilotSeatComponent);
+    this.cockpitAnchor = seat.position.clone();
+    this.cockpitPose = pilotViewpointPose(document, this.cockpitAnchor);
+    this.camera.initialized = false;
+  }
+
   update(delta, input, alpha = 1) {
     const controller = this.world.getComponent(
       this.player,
@@ -467,7 +480,9 @@ export class FlightDemo {
       this.camera.update(
         delta,
         transform,
-        this.world.getComponent(controller.seat, PilotSeatComponent),
+        target === this.entity && this.cockpitPose
+          ? this.cockpitPose
+          : this.world.getComponent(controller.seat, PilotSeatComponent),
         flight.motionLocked ||
           this.engine.simulationPaused ||
           this.world.getComponent(target, SpaceshipStateComponent)?.state ===

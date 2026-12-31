@@ -5,8 +5,10 @@ import {
   SeededRandom,
 } from '../../engine/procedural/index.js';
 import { CATEGORIES, validateDocument } from '../editor/design.js';
+import { SHIP_FAMILIES } from '../ships/shipGenerator.js';
+import { validateCockpitDesign } from '../ships/cockpitDesign.js';
 
-export const CURRENT_ASSET_CATALOGUE_VERSION = '3';
+export const CURRENT_ASSET_CATALOGUE_VERSION = '7';
 
 // Immutable release snapshots. Never edit an existing snapshot; create a new one.
 const SNAPSHOTS = {
@@ -38,6 +40,56 @@ const SNAPSHOTS = {
     '62776532-4658-4979-a3c3-8cd7b0a87881@1': '80ad91d5',
     'flora-sprig@1': 'b40b0e0c',
   },
+  4: {
+    'flora-stemleaf@1': 'a7518c82',
+    'flora-part-sample@1': '83e48313',
+    'ship-sample@1': 'a94f3e00',
+    'rock-sample@1': '42ba2b5e',
+    'station-sample@1': 'e255c8a1',
+    'cockpit-sample@1': '4010ca39',
+    'rock-fieldstone@1': 'c9867c0c',
+    '62776532-4658-4979-a3c3-8cd7b0a87881@1': '80ad91d5',
+    'flora-sprig@1': 'b40b0e0c',
+    'cockpit-striker@1': '7a99293d',
+  },
+  5: {
+    'flora-stemleaf@1': 'a7518c82',
+    'flora-part-sample@1': '83e48313',
+    'ship-sample@1': 'a94f3e00',
+    'rock-sample@1': '42ba2b5e',
+    'station-sample@1': 'e255c8a1',
+    'cockpit-sample@1': '4010ca39',
+    'rock-fieldstone@1': 'c9867c0c',
+    '62776532-4658-4979-a3c3-8cd7b0a87881@1': '80ad91d5',
+    'flora-sprig@1': 'b40b0e0c',
+    'cockpit-striker@1': '7a99293d',
+    '0296a58e-c31a-4cfc-b1e3-abec6216bcf5@1': 'e8fbbf5b',
+  },
+  6: {
+    'flora-stemleaf@1': 'a7518c82',
+    'flora-part-sample@1': '83e48313',
+    'ship-sample@1': 'a94f3e00',
+    'rock-sample@1': '42ba2b5e',
+    'station-sample@1': 'e255c8a1',
+    'cockpit-sample@1': '4010ca39',
+    'rock-fieldstone@1': 'c9867c0c',
+    '62776532-4658-4979-a3c3-8cd7b0a87881@1': '80ad91d5',
+    'flora-sprig@1': 'b40b0e0c',
+    'cockpit-striker@1': '7a99293d',
+    '0296a58e-c31a-4cfc-b1e3-abec6216bcf5@2': 'c7541237',
+  },
+  7: {
+    'flora-stemleaf@1': 'a7518c82',
+    'flora-part-sample@1': '83e48313',
+    'ship-sample@1': 'a94f3e00',
+    'rock-sample@1': '42ba2b5e',
+    'station-sample@1': 'e255c8a1',
+    'cockpit-sample@1': '4010ca39',
+    'rock-fieldstone@1': 'c9867c0c',
+    '62776532-4658-4979-a3c3-8cd7b0a87881@1': '80ad91d5',
+    'flora-sprig@1': 'b40b0e0c',
+    '0296a58e-c31a-4cfc-b1e3-abec6216bcf5@3': '1cc13621',
+  },
 };
 
 function sorted(value) {
@@ -58,13 +110,13 @@ export function assetFingerprint(record) {
     .padStart(8, '0');
 }
 
-function validateRecord(record) {
+export function validateAssetRecord(record) {
   if (
     !record ||
     typeof record !== 'object' ||
     Array.isArray(record) ||
     Object.keys(record).sort().join(',') !==
-      'category,compatibility,document,id,procedural,version' ||
+    'category,compatibility,document,id,procedural,version' ||
     typeof record.id !== 'string' ||
     !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(record.id) ||
     typeof record.version !== 'string' ||
@@ -75,23 +127,27 @@ function validateRecord(record) {
     throw new TypeError('Invalid official asset record.');
   }
   const compatibility = record.compatibility;
+  const cockpitUsage = compatibility?.usage === 'ship-cockpit-v1';
   if (
     !compatibility ||
     typeof compatibility !== 'object' ||
     Array.isArray(compatibility) ||
     Object.keys(compatibility).sort().join(',') !==
-      'floraAppearanceVersions,usage' ||
+    (cockpitUsage
+      ? 'floraAppearanceVersions,shipFamilies,usage'
+      : 'floraAppearanceVersions,usage') ||
     ![
       'library-only',
       'visual-flora-v1',
       'visual-flora-v2',
       'surface-rock-v1',
       'surface-rock-v2',
+      'ship-cockpit-v1',
     ].includes(compatibility.usage) ||
     !Array.isArray(compatibility.floraAppearanceVersions) ||
     compatibility.floraAppearanceVersions.some((version) => version !== '3') ||
     new Set(compatibility.floraAppearanceVersions).size !==
-      compatibility.floraAppearanceVersions.length
+    compatibility.floraAppearanceVersions.length
   ) {
     throw new TypeError(`Invalid compatibility rules for ${record.id}.`);
   }
@@ -105,6 +161,24 @@ function validateRecord(record) {
     );
   }
   if (record.procedural) {
+    if (cockpitUsage) {
+      if (
+        record.category !== 'cockpits' ||
+        compatibility.floraAppearanceVersions.length ||
+        !Array.isArray(compatibility.shipFamilies) ||
+        !compatibility.shipFamilies.length ||
+        new Set(compatibility.shipFamilies).size !==
+        compatibility.shipFamilies.length ||
+        compatibility.shipFamilies.some(
+          (family) => !SHIP_FAMILIES.includes(family),
+        )
+      )
+        throw new TypeError(
+          `Invalid explicitly validated cockpit ship families for ${record.id}.`,
+        );
+      validateCockpitDesign(record.document);
+      return record;
+    }
     if (
       (record.category === 'rocks' &&
         compatibility.usage === 'surface-rock-v2' &&
@@ -219,7 +293,7 @@ export function loadAssetCatalogue(version, source = records) {
         throw new Error(
           `Missing official asset ${key} required by catalogue ${version}.`,
         );
-      validateRecord(record);
+      validateAssetRecord(record);
       if (assetFingerprint(record) !== snapshot[key]) {
         throw new Error(
           `Official asset ${key} has changed or is incompatible with catalogue ${version}.`,
@@ -280,7 +354,10 @@ export function selectCatalogueAsset(
             ((record.compatibility.usage === 'surface-rock-v1' &&
               ['1', '2'].includes(context.surfaceRockVersion)) ||
               (record.compatibility.usage === 'surface-rock-v2' &&
-                context.surfaceRockVersion === '2')))),
+                context.surfaceRockVersion === '2'))) ||
+          (category === 'cockpits' &&
+            record.compatibility.usage === 'ship-cockpit-v1' &&
+            record.compatibility.shipFamilies.includes(context.shipFamily))),
     )
     .sort((a, b) =>
       a.id < b.id
@@ -300,4 +377,32 @@ export function selectCatalogueAsset(
   return new SeededRandom(
     deriveSeed(seed, 'official-asset-selection-v1', stableId),
   ).pick(candidates);
+}
+
+/** No match intentionally retains the built-in cockpit, including catalogues 0–3. */
+export function selectShipCockpit(catalogue, shipDesign) {
+  if (!SHIP_FAMILIES.includes(shipDesign?.family) || shipDesign.version !== 1)
+    throw new TypeError(
+      'Cockpit selection requires a supported version-1 generated ship family.',
+    );
+  const compatible = catalogue.filter(
+    (record) =>
+      record.category === 'cockpits' &&
+      record.procedural &&
+      record.compatibility.usage === 'ship-cockpit-v1',
+  );
+  compatible.forEach(validateAssetRecord);
+  if (
+    !compatible.some((record) =>
+      record.compatibility.shipFamilies.includes(shipDesign.family),
+    )
+  )
+    return null;
+  return selectCatalogueAsset(
+    compatible,
+    'cockpits',
+    shipDesign.seed,
+    `ship:${shipDesign.family}:${String(shipDesign.seed)}`,
+    { shipFamily: shipDesign.family },
+  );
 }

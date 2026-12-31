@@ -14,8 +14,14 @@ import {
   partDocument,
   serializeDocument,
   validateDocument,
+  PILOT_VIEWPOINT_ID,
 } from '../src/game/editor/design.js';
-import { AssetPreview, disposePartMeshes } from '../src/game/editor/preview.js';
+import {
+  AssetPreview,
+  createPilotMarker,
+  disposePartMeshes,
+} from '../src/game/editor/preview.js';
+import { AssetEditor } from '../src/game/editor/assetEditor.js';
 import { createAssetFiles } from '../src/main/assetFiles.js';
 
 function connected(category = 'stations') {
@@ -173,6 +179,12 @@ test('closing a preview stops rendering and releases controls and GPU resources'
   };
   preview.orbit = disposable('orbit');
   preview.root = new THREE.Group();
+  const overlayGeometry = new THREE.BoxGeometry();
+  overlayGeometry.addEventListener('dispose', () => calls.push('overlay'));
+  preview.overlayRoot = new THREE.Group();
+  preview.overlayRoot.add(
+    new THREE.Mesh(overlayGeometry, new THREE.MeshBasicMaterial()),
+  );
   preview.grid = {
     geometry: disposable('grid geometry'),
     material: disposable('grid material'),
@@ -188,6 +200,7 @@ test('closing a preview stops rendering and releases controls and GPU resources'
       'detach',
       'transform',
       'orbit',
+      'overlay',
       'grid geometry',
       'grid material',
       'renderer',
@@ -196,4 +209,134 @@ test('closing a preview stops rendering and releases controls and GPU resources'
     if (previousCancel === undefined) delete globalThis.cancelAnimationFrame;
     else globalThis.cancelAnimationFrame = previousCancel;
   }
+});
+
+test('pilot viewpoint round trips, preserves legacy designs and rejects invalid poses', () => {
+  const design = connected('cockpits');
+  design.pilotViewpoint = {
+    position: [0.1, 0.2, -0.3],
+    rotation: [10, -20, 30],
+  };
+  assert.deepEqual(parseDocument(serializeDocument(design)), design);
+  const legacy = structuredClone(design);
+  legacy.version = 1;
+  delete legacy.pilotViewpoint;
+  assert.deepEqual(parseDocument(serializeDocument(legacy)), legacy);
+  assert.equal(partDocument(design, design.parts[0]).version, 1);
+  for (const change of [
+    (d) => delete d.pilotViewpoint,
+    (d) => {
+      d.pilotViewpoint = null;
+    },
+    (d) => {
+      d.pilotViewpoint.position = [0, NaN, 0];
+    },
+    (d) => {
+      d.pilotViewpoint.rotation = [0, Infinity, 0];
+    },
+    (d) => {
+      d.pilotViewpoint.rotation = [0, 181, 0];
+    },
+    (d) => {
+      d.pilotViewpoint.position = [0, 0];
+    },
+    (d) => {
+      d.pilotViewpoint.scale = [1, 1, 1];
+    },
+  ]) {
+    const invalid = structuredClone(design);
+    change(invalid);
+    assert.throws(() => validateDocument(invalid), /pilot viewpoint/i);
+  }
+});
+
+test('pilot marker transform edits use history without creating a runtime part', () => {
+  const editor = Object.create(AssetEditor.prototype);
+  editor.history = new DesignHistory(newDesign('cockpits'));
+  editor.refresh = () => {};
+  const marker = createPilotMarker(editor.design.pilotViewpoint);
+  assert.equal(marker.userData.partId, PILOT_VIEWPOINT_ID);
+  marker.position.set(1, 0.5, -1);
+  marker.rotation.set(0.1, 0.2, 0.3);
+  editor.applyTransform(marker);
+  assert.deepEqual(editor.design.pilotViewpoint.position, [1, 0.5, -1]);
+  assert.ok(
+    Math.abs(editor.design.pilotViewpoint.rotation[1] - (0.2 * 180) / Math.PI) <
+      1e-10,
+  );
+  assert.equal(editor.design.parts.length, 0);
+  editor.history.undo();
+  assert.deepEqual(editor.design.pilotViewpoint.position, [0, 0, 0]);
+  editor.history.redo();
+  assert.deepEqual(editor.design.pilotViewpoint.position, [1, 0.5, -1]);
+  const disposals = [];
+  marker.traverse((mesh) => {
+    mesh.geometry?.addEventListener('dispose', () =>
+      disposals.push('geometry'),
+    );
+    mesh.material?.addEventListener('dispose', () =>
+      disposals.push('material'),
+    );
+  });
+  const root = new THREE.Group();
+  root.add(marker);
+  disposePartMeshes(root);
+  assert.equal(disposals.length, 8);
+});
+
+test('dragging revalidates a copy without committing history or the overlay into the design', () => {
+  const editor = Object.create(AssetEditor.prototype);
+  const part = newPart('panel');
+  const design = newDesign('cockpits');
+  design.parts.push(part);
+  editor.history = new DesignHistory(design);
+  let shown;
+  editor.showValidation = (next) => (shown = next);
+  const mesh = new THREE.Mesh();
+  mesh.userData.partId = part.id;
+  mesh.position.set(0, -1, -2);
+  editor.previewTransform(mesh);
+  assert.deepEqual(shown.parts[0].position, [0, -1, -2]);
+  assert.deepEqual(editor.design, design);
+  assert.equal(serializeDocument(editor.design).includes('overlay'), false);
+});
+
+test('pilot preview places and rotates the camera, hides editor helpers, and restores editing view', () => {
+  const preview = Object.create(AssetPreview.prototype);
+  preview.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
+  preview.camera.position.set(8, 7, 12);
+  preview.camera.rotation.set(0.1, 0.2, 0);
+  const before = preview.camera.quaternion.clone();
+  preview.orbit = { enabled: true, target: new THREE.Vector3(1, 2, 3) };
+  preview.transform = { enabled: true };
+  preview.helper = { visible: true };
+  preview.grid = { visible: true };
+  preview.overlayRoot = new THREE.Group();
+  preview.design = newDesign('cockpits');
+  preview.design.pilotViewpoint = {
+    position: [1, 2, 3],
+    rotation: [10, 20, 30],
+  };
+  preview.marker = createPilotMarker(preview.design.pilotViewpoint);
+  preview.setPilotPreview(true);
+  assert.deepEqual(preview.camera.position.toArray(), [1, 2, 3]);
+  assert.ok(
+    preview.camera.quaternion.angleTo(preview.marker.quaternion) < 1e-7,
+  );
+  assert.equal(preview.camera.fov, 70);
+  assert.equal(preview.camera.near, 0.1);
+  assert.equal(preview.orbit.enabled, false);
+  assert.equal(preview.marker.visible, false);
+  assert.equal(preview.helper.visible, false);
+  assert.equal(preview.grid.visible, false);
+  preview.setPilotPreview(false);
+  assert.deepEqual(preview.camera.position.toArray(), [8, 7, 12]);
+  assert.ok(preview.camera.quaternion.angleTo(before) < 1e-7);
+  assert.equal(preview.camera.fov, 45);
+  assert.equal(preview.camera.near, 0.01);
+  assert.equal(preview.orbit.enabled, true);
+  assert.equal(preview.marker.visible, true);
+  const root = new THREE.Group();
+  root.add(preview.marker);
+  disposePartMeshes(root);
 });

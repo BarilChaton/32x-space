@@ -5,8 +5,102 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="32X Space engine rendering foundation" />
     <title>32X Space</title>
+    <!-- Inline so it paints before, and survives without, the game bundle. -->
+    <style>
+      html,
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: #05070d;
+      }
+
+      #boot-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        padding: 24px;
+        background: #05070d;
+        color: #d3faff;
+        font-family: Consolas, 'Courier New', monospace;
+        text-align: center;
+      }
+
+      #boot-screen p {
+        max-width: 640px;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+
+      #boot-screen button {
+        padding: 8px 24px;
+        border: 1px solid #5bd6e8;
+        background: #101c2c;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      #boot-screen [hidden] {
+        display: none;
+      }
+    </style>
   </head>
   <body>
+    <div id="boot-screen">
+      <h1>32X SPACE</h1>
+      <p id="boot-status" role="status">LOADING...</p>
+      <div id="boot-actions" hidden>
+        <button id="boot-retry" type="button">RETRY</button>
+        <button id="boot-exit" type="button">EXIT</button>
+      </div>
+    </div>
+    <script>
+      (() => {
+        const screen = document.getElementById('boot-screen');
+        const status = document.getElementById('boot-status');
+        const actions = document.getElementById('boot-actions');
+        let failed = false;
+
+        const showProblem = (message) => {
+          status.textContent = message;
+          status.setAttribute('role', 'alert');
+          actions.hidden = false;
+        };
+        const onError = (event) => {
+          const script = event.target instanceof HTMLScriptElement;
+          if (!script && !(event instanceof ErrorEvent)) return;
+          failed = true;
+          clearTimeout(watchdog);
+          showProblem(
+            `STARTUP FAILED: ${event.message || 'Unable to load the game.'}`,
+          );
+        };
+        // Not final: a slow start can still complete after this appears.
+        const watchdog = setTimeout(
+          () => showProblem('STARTUP IS TAKING LONGER THAN EXPECTED.'),
+          30000,
+        );
+
+        window.addEventListener('error', onError, true);
+        document.getElementById('boot-retry').onclick = () =>
+          window.location.reload();
+        document.getElementById('boot-exit').onclick = () =>
+          window.appControls ? window.appControls.quit() : window.close();
+        window.bootScreen = {
+          complete() {
+            if (failed) return;
+            clearTimeout(watchdog);
+            window.removeEventListener('error', onError, true);
+            screen.remove();
+          },
+        };
+      })();
+    </script>
     <main id="game" aria-label="32X Space">
       <section id="main-menu" class="main-menu" aria-label="Main menu" hidden>
         <canvas id="main-menu-canvas" aria-label="Procedural planet"></canvas>

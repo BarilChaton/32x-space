@@ -26,6 +26,10 @@ export class FlightCamera {
     this.cockpitSwaySmoothing = cockpitSwaySmoothing;
     this.smoothedOffset = new THREE.Vector3();
     this.smoothedRotation = new THREE.Quaternion();
+    this.smoothedLook = new THREE.Quaternion();
+    /** Camera position before sway, and its orientation without free look. */
+    this.eyePosition = new THREE.Vector3();
+    this.bodyRotation = new THREE.Quaternion();
     this.sway = new THREE.Vector2();
     this.swayOffset = new THREE.Vector3();
     this.swayEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -61,6 +65,7 @@ export class FlightCamera {
     if (!this.initialized) {
       this.smoothedOffset.copy(targetOffset);
       this.smoothedRotation.copy(targetRotation);
+      this.smoothedLook.copy(look);
       this.sway.set(0, 0);
       this.initialized = true;
     } else {
@@ -72,9 +77,18 @@ export class FlightCamera {
         targetRotation,
         1 - Math.exp(-this.rotationSmoothing * delta),
       );
+      this.smoothedLook.slerp(
+        look,
+        1 - Math.exp(-this.rotationSmoothing * delta),
+      );
     }
     this.camera.position.copy(transform.position).add(this.smoothedOffset);
     this.camera.quaternion.copy(this.smoothedRotation);
+    this.eyePosition.copy(this.camera.position);
+    this.bodyRotation
+      .copy(this.smoothedLook)
+      .invert()
+      .premultiply(this.smoothedRotation);
     if (this.mode === 'cockpit') {
       const pitch = THREE.MathUtils.clamp(steering?.x ?? 0, -1, 1);
       const yaw = THREE.MathUtils.clamp(steering?.y ?? 0, -1, 1);

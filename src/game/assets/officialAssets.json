@@ -1,5 +1,91 @@
 [
   {
+    "id": "cockpit-striker",
+    "version": "1",
+    "category": "cockpits",
+    "procedural": true,
+    "compatibility": {
+      "usage": "ship-cockpit-v1",
+      "floraAppearanceVersions": [],
+      "shipFamilies": ["articulated-striker"]
+    },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 2,
+      "kind": "design",
+      "id": "cockpit-striker",
+      "name": "Striker open cockpit / live HUD",
+      "category": "cockpits",
+      "pilotViewpoint": { "position": [0, 0.05, 0], "rotation": [0, 0, 0] },
+      "parts": [
+        {
+          "id": "left-frame",
+          "type": "frame",
+          "position": [-1.8, 0, -2],
+          "rotation": [0, 0, -12],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 0.12,
+            "height": 2.6,
+            "length": 0.16,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#6d7f87",
+          "attachment": null
+        },
+        {
+          "id": "right-frame",
+          "type": "frame",
+          "position": [1.8, 0, -2],
+          "rotation": [0, 0, 12],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 0.12,
+            "height": 2.6,
+            "length": 0.16,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#6d7f87",
+          "attachment": null
+        },
+        {
+          "id": "top-frame",
+          "type": "frame",
+          "position": [0, 1.4, -2],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 3.2,
+            "height": 0.12,
+            "length": 0.16,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#819ba4",
+          "attachment": null
+        },
+        {
+          "id": "console",
+          "type": "panel",
+          "position": [0, -1.3, -2],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 3.6,
+            "height": 0.35,
+            "length": 0.25,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#485f68",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
     "id": "flora-stemleaf",
     "version": "1",
     "category": "flora",
@@ -261,7 +347,10 @@
     "version": "1",
     "category": "flora",
     "procedural": true,
-    "compatibility": { "usage": "visual-flora-v2", "floraAppearanceVersions": ["3"] },
+    "compatibility": {
+      "usage": "visual-flora-v2",
+      "floraAppearanceVersions": ["3"]
+    },
     "document": {
       "schema": "32x-space-asset",
       "version": 1,
@@ -276,7 +365,13 @@
           "position": [0, 0.7, 0],
           "rotation": [0, 0, 0],
           "scale": [1, 1, 1],
-          "shape": { "width": 0.4, "height": 1.4, "length": 0.4, "taper": 1, "angle": 0 },
+          "shape": {
+            "width": 0.4,
+            "height": 1.4,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
           "color": "#86ad71",
           "attachment": null
         },
@@ -286,9 +381,19 @@
           "position": [-0.4, 1.5, 0],
           "rotation": [0, 0, -30],
           "scale": [1, 1, 1],
-          "shape": { "width": 1, "height": 1.2, "length": 0.45, "taper": 1, "angle": 0 },
+          "shape": {
+            "width": 1,
+            "height": 1.2,
+            "length": 0.45,
+            "taper": 1,
+            "angle": 0
+          },
           "color": "#b2d592",
-          "attachment": { "parentId": "stem", "parentPort": "left", "port": "left" }
+          "attachment": {
+            "parentId": "stem",
+            "parentPort": "left",
+            "port": "left"
+          }
         },
         {
           "id": "leaf-right",
@@ -296,7 +401,13 @@
           "position": [0.4, 1.5, 0],
           "rotation": [0, 0, 30],
           "scale": [1, 1, 1],
-          "shape": { "width": 1, "height": 1.2, "length": 0.45, "taper": 1, "angle": 0 },
+          "shape": {
+            "width": 1,
+            "height": 1.2,
+            "length": 0.45,
+            "taper": 1,
+            "angle": 0
+          },
           "color": "#81bb72",
           "attachment": null
         }
@@ -428,108 +539,619 @@
       "floraAppearanceVersions": []
     },
     "document": {
-    "schema": "32x-space-asset",
-    "version": 1,
-    "kind": "design",
-    "id": "62776532-4658-4979-a3c3-8cd7b0a87881",
-    "name": "Testanite",
-    "category": "rocks",
-    "parts": [
-      {
-        "id": "0253a2f2-70e1-4e7d-b629-147cfad64a11",
-        "type": "rock",
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "design",
+      "id": "62776532-4658-4979-a3c3-8cd7b0a87881",
+      "name": "Testanite",
+      "category": "rocks",
+      "parts": [
+        {
+          "id": "0253a2f2-70e1-4e7d-b629-147cfad64a11",
+          "type": "rock",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 2,
+            "height": 2,
+            "length": 2,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": null
+        },
+        {
+          "id": "b31c6ff1-bb0e-4320-9d80-fcba78d7c214",
+          "type": "shard",
+          "position": [-0.6488782556666557, 1.090165342894614, 0],
+          "rotation": [-10.505526694437963, 0, 33.517180222559745],
+          "scale": [0.5, 0.5, 0.5],
+          "shape": {
+            "width": 1,
+            "height": 3,
+            "length": 1,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#0c0066",
+          "attachment": {
+            "parentId": "0253a2f2-70e1-4e7d-b629-147cfad64a11",
+            "parentPort": "left",
+            "port": "left"
+          }
+        },
+        {
+          "id": "96917f73-32d7-4cff-a117-abfe536ddcc8",
+          "type": "shard",
+          "position": [0.7229640615977508, 0.9549300256347613, 0],
+          "rotation": [0, 0, -47.443686550535986],
+          "scale": [0.5, 0.5, 0.5],
+          "shape": {
+            "width": 1,
+            "height": 3,
+            "length": 1,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#0c0066",
+          "attachment": {
+            "parentId": "b31c6ff1-bb0e-4320-9d80-fcba78d7c214",
+            "parentPort": "right",
+            "port": "left"
+          }
+        },
+        {
+          "id": "7a230164-20f1-4b84-8066-e2a2f4162e06",
+          "type": "shard",
+          "position": [
+            0.439248034923609, 0.8397399980621091, 0.7916459492316708
+          ],
+          "rotation": [0, -49.74642782654015, -47.44368655053599],
+          "scale": [0.5, 0.5, 0.5],
+          "shape": {
+            "width": 1,
+            "height": 3,
+            "length": 1,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#0c0066",
+          "attachment": {
+            "parentId": "96917f73-32d7-4cff-a117-abfe536ddcc8",
+            "parentPort": "right",
+            "port": "left"
+          }
+        },
+        {
+          "id": "0eda0a04-2d00-475e-a5f2-f151f345c02e",
+          "type": "shard",
+          "position": [
+            -0.15963586719884926, 1.2455763226686083, -0.542406593888489
+          ],
+          "rotation": [
+            -32.80300172289832, -70.33276984822496, 2.262346164627462
+          ],
+          "scale": [0.5, 0.5, 0.5],
+          "shape": {
+            "width": 1,
+            "height": 3,
+            "length": 1,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#0c0066",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
+    "id": "0296a58e-c31a-4cfc-b1e3-abec6216bcf5",
+    "version": "1",
+    "category": "cockpits",
+    "procedural": true,
+    "compatibility": {
+      "usage": "ship-cockpit-v1",
+      "floraAppearanceVersions": [],
+      "shipFamilies": ["articulated-striker"]
+    },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 2,
+      "kind": "design",
+      "id": "0296a58e-c31a-4cfc-b1e3-abec6216bcf5",
+      "name": "cockpit-1-test",
+      "category": "cockpits",
+      "parts": [
+        {
+          "id": "2c08c2f1-542d-4184-8581-93e51092e15b",
+          "type": "panel",
+          "position": [0, -1.124819407759769, -2.2710687364621385],
+          "rotation": [-35.511126748805154, 0, 0],
+          "scale": [0.9379380700701057, 1, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#38474d",
+          "attachment": null
+        },
+        {
+          "id": "3b129ec7-0012-4708-82b1-6c9240bc5bee",
+          "type": "display",
+          "position": [
+            0.6081115611603343, -1.0293553838314535, -2.099133153764356
+          ],
+          "rotation": [-35.5111, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 0.7,
+            "length": 0.15,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#47b2bd",
+          "attachment": {
+            "parentId": "2c08c2f1-542d-4184-8581-93e51092e15b",
+            "parentPort": "left",
+            "port": "left"
+          }
+        },
+        {
+          "id": "279c5ec1-ac74-4e3e-a691-bb58464bced3",
+          "type": "display",
+          "position": [-0.6081, -1.0294, -2.0991],
+          "rotation": [-35.5111, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 0.7,
+            "length": 0.15,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#47b2bd",
+          "attachment": {
+            "parentId": "2c08c2f1-542d-4184-8581-93e51092e15b",
+            "parentPort": "right",
+            "port": "left"
+          }
+        },
+        {
+          "id": "eb6915c7-1260-43c2-a00a-4910676dee98",
+          "type": "frame",
+          "position": [
+            1.5666054110941272, 0.3542116741233401, -1.249985216253619
+          ],
+          "rotation": [
+            -3.4492220080498425e-14, -79.3725894840596, 39.99999999999997
+          ],
+          "scale": [1, 0.5, 0.5],
+          "shape": {
+            "width": 4,
+            "height": 0.4,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": null
+        },
+        {
+          "id": "927db8db-7fee-49aa-a3fc-176bd28bd08d",
+          "type": "frame",
+          "position": [-1.5666054110941272, 0.3542, -1.249985216253619],
+          "rotation": [
+            -3.4492220080498425e-14, 79.3725894840596, -39.99999999999997
+          ],
+          "scale": [1, 0.5, 0.5],
+          "shape": {
+            "width": 4,
+            "height": 0.4,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": null
+        },
+        {
+          "id": "d95be63a-b04c-459f-8d9f-a06b3cef36ea",
+          "type": "panel",
+          "position": [
+            1.3909218754061385, -1.1009098071571544, -0.8470330708367619
+          ],
+          "rotation": [
+            -89.99999999999999, -73.48504705100007, -89.99999999999999
+          ],
+          "scale": [1, 0.6987255616385389, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": {
+            "parentId": "927db8db-7fee-49aa-a3fc-176bd28bd08d",
+            "parentPort": "left",
+            "port": "left"
+          }
+        },
+        {
+          "id": "cbd29c7d-06cd-4412-a4b1-4f97c4004d22",
+          "type": "panel",
+          "position": [-1.3909, -1.1009098071571544, -0.8470330708367619],
+          "rotation": [-90, 73.485, 90],
+          "scale": [1, 0.6987255616385389, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": {
+            "parentId": "d95be63a-b04c-459f-8d9f-a06b3cef36ea",
+            "parentPort": "right",
+            "port": "left"
+          }
+        }
+      ],
+      "pilotViewpoint": {
         "position": [0, 0, 0],
-        "rotation": [0, 0, 0],
-        "scale": [1, 1, 1],
-        "shape": {
-          "width": 2,
-          "height": 2,
-          "length": 2,
-          "taper": 1,
-          "angle": 0
-        },
-        "color": "#000000",
-        "attachment": null
-      },
-      {
-        "id": "b31c6ff1-bb0e-4320-9d80-fcba78d7c214",
-        "type": "shard",
-        "position": [-0.6488782556666557, 1.090165342894614, 0],
-        "rotation": [-10.505526694437963, 0, 33.517180222559745],
-        "scale": [0.5, 0.5, 0.5],
-        "shape": {
-          "width": 1,
-          "height": 3,
-          "length": 1,
-          "taper": 1,
-          "angle": 0
-        },
-        "color": "#0c0066",
-        "attachment": {
-          "parentId": "0253a2f2-70e1-4e7d-b629-147cfad64a11",
-          "parentPort": "left",
-          "port": "left"
-        }
-      },
-      {
-        "id": "96917f73-32d7-4cff-a117-abfe536ddcc8",
-        "type": "shard",
-        "position": [0.7229640615977508, 0.9549300256347613, 0],
-        "rotation": [0, 0, -47.443686550535986],
-        "scale": [0.5, 0.5, 0.5],
-        "shape": {
-          "width": 1,
-          "height": 3,
-          "length": 1,
-          "taper": 1,
-          "angle": 0
-        },
-        "color": "#0c0066",
-        "attachment": {
-          "parentId": "b31c6ff1-bb0e-4320-9d80-fcba78d7c214",
-          "parentPort": "right",
-          "port": "left"
-        }
-      },
-      {
-        "id": "7a230164-20f1-4b84-8066-e2a2f4162e06",
-        "type": "shard",
-        "position": [0.439248034923609, 0.8397399980621091, 0.7916459492316708],
-        "rotation": [0, -49.74642782654015, -47.44368655053599],
-        "scale": [0.5, 0.5, 0.5],
-        "shape": {
-          "width": 1,
-          "height": 3,
-          "length": 1,
-          "taper": 1,
-          "angle": 0
-        },
-        "color": "#0c0066",
-        "attachment": {
-          "parentId": "96917f73-32d7-4cff-a117-abfe536ddcc8",
-          "parentPort": "right",
-          "port": "left"
-        }
-      },
-      {
-        "id": "0eda0a04-2d00-475e-a5f2-f151f345c02e",
-        "type": "shard",
-        "position": [
-          -0.15963586719884926, 1.2455763226686083, -0.542406593888489
-        ],
-        "rotation": [-32.80300172289832, -70.33276984822496, 2.262346164627462],
-        "scale": [0.5, 0.5, 0.5],
-        "shape": {
-          "width": 1,
-          "height": 3,
-          "length": 1,
-          "taper": 1,
-          "angle": 0
-        },
-        "color": "#0c0066",
-        "attachment": null
+        "rotation": [0, 0, 0]
       }
-    ]
+    }
+  },
+  {
+    "id": "0296a58e-c31a-4cfc-b1e3-abec6216bcf5",
+    "version": "2",
+    "category": "cockpits",
+    "procedural": true,
+    "compatibility": {
+      "usage": "ship-cockpit-v1",
+      "floraAppearanceVersions": [],
+      "shipFamilies": ["articulated-striker"]
+    },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 3,
+      "kind": "design",
+      "id": "0296a58e-c31a-4cfc-b1e3-abec6216bcf5",
+      "name": "cockpit-1-test",
+      "category": "cockpits",
+      "parts": [
+        {
+          "id": "2c08c2f1-542d-4184-8581-93e51092e15b",
+          "type": "panel",
+          "position": [0, -1.124819407759769, -2.2710687364621385],
+          "rotation": [-35.511126748805154, 0, 0],
+          "scale": [0.9379380700701057, 1, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#38474d",
+          "attachment": null
+        },
+        {
+          "id": "3b129ec7-0012-4708-82b1-6c9240bc5bee",
+          "type": "display",
+          "position": [
+            0.6081115611603343, -1.0293553838314535, -2.099133153764356
+          ],
+          "rotation": [-35.5111, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 0.7,
+            "length": 0.15,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#47b2bd",
+          "attachment": {
+            "parentId": "2c08c2f1-542d-4184-8581-93e51092e15b",
+            "parentPort": "left",
+            "port": "left"
+          },
+          "instrument": "navigation"
+        },
+        {
+          "id": "279c5ec1-ac74-4e3e-a691-bb58464bced3",
+          "type": "display",
+          "position": [-0.6081, -1.0294, -2.0991],
+          "rotation": [-35.5111, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 0.7,
+            "length": 0.15,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#47b2bd",
+          "attachment": {
+            "parentId": "2c08c2f1-542d-4184-8581-93e51092e15b",
+            "parentPort": "right",
+            "port": "left"
+          },
+          "instrument": "flight"
+        },
+        {
+          "id": "eb6915c7-1260-43c2-a00a-4910676dee98",
+          "type": "frame",
+          "position": [
+            1.5666054110941272, 0.3542116741233401, -1.249985216253619
+          ],
+          "rotation": [
+            -3.4492220080498425e-14, -79.3725894840596, 39.99999999999997
+          ],
+          "scale": [1, 0.5, 0.5],
+          "shape": {
+            "width": 4,
+            "height": 0.4,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": null
+        },
+        {
+          "id": "927db8db-7fee-49aa-a3fc-176bd28bd08d",
+          "type": "frame",
+          "position": [-1.5666054110941272, 0.3542, -1.249985216253619],
+          "rotation": [
+            -3.4492220080498425e-14, 79.3725894840596, -39.99999999999997
+          ],
+          "scale": [1, 0.5, 0.5],
+          "shape": {
+            "width": 4,
+            "height": 0.4,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": null
+        },
+        {
+          "id": "d95be63a-b04c-459f-8d9f-a06b3cef36ea",
+          "type": "panel",
+          "position": [
+            1.3909218754061385, -1.1009098071571544, -0.8470330708367619
+          ],
+          "rotation": [
+            -89.99999999999999, -73.48504705100007, -89.99999999999999
+          ],
+          "scale": [1, 0.6987255616385389, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": {
+            "parentId": "927db8db-7fee-49aa-a3fc-176bd28bd08d",
+            "parentPort": "left",
+            "port": "left"
+          }
+        },
+        {
+          "id": "cbd29c7d-06cd-4412-a4b1-4f97c4004d22",
+          "type": "panel",
+          "position": [-1.3909, -1.1009098071571544, -0.8470330708367619],
+          "rotation": [-90, 73.485, 90],
+          "scale": [1, 0.6987255616385389, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#000000",
+          "attachment": {
+            "parentId": "d95be63a-b04c-459f-8d9f-a06b3cef36ea",
+            "parentPort": "right",
+            "port": "left"
+          }
+        }
+      ],
+      "pilotViewpoint": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0]
+      }
+    }
+  },
+  {
+    "id": "0296a58e-c31a-4cfc-b1e3-abec6216bcf5",
+    "version": "3",
+    "category": "cockpits",
+    "procedural": true,
+    "compatibility": {
+      "usage": "ship-cockpit-v1",
+      "floraAppearanceVersions": [],
+      "shipFamilies": [
+        "interceptor",
+        "delta",
+        "twin-hull",
+        "hauler",
+        "swept-fighter",
+        "forked-interceptor",
+        "articulated-striker"
+      ]
+    },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 3,
+      "kind": "design",
+      "id": "0296a58e-c31a-4cfc-b1e3-abec6216bcf5",
+      "name": "cockpit-1-test",
+      "category": "cockpits",
+      "parts": [
+        {
+          "id": "2c08c2f1-542d-4184-8581-93e51092e15b",
+          "type": "panel",
+          "position": [0, -1.124819407759769, -2.2710687364621385],
+          "rotation": [-35.511126748805154, 0, 0],
+          "scale": [0.9379380700701057, 1, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#38474d",
+          "attachment": null
+        },
+        {
+          "id": "3b129ec7-0012-4708-82b1-6c9240bc5bee",
+          "type": "display",
+          "position": [
+            0.6081115611603343, -1.0293553838314535, -2.099133153764356
+          ],
+          "rotation": [-35.5111, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 0.7,
+            "length": 0.15,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#47b2bd",
+          "attachment": {
+            "parentId": "2c08c2f1-542d-4184-8581-93e51092e15b",
+            "parentPort": "left",
+            "port": "left"
+          },
+          "instrument": "navigation"
+        },
+        {
+          "id": "279c5ec1-ac74-4e3e-a691-bb58464bced3",
+          "type": "display",
+          "position": [-0.6081, -1.0294, -2.0991],
+          "rotation": [-35.5111, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 0.7,
+            "length": 0.15,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#47b2bd",
+          "attachment": {
+            "parentId": "2c08c2f1-542d-4184-8581-93e51092e15b",
+            "parentPort": "right",
+            "port": "left"
+          },
+          "instrument": "flight"
+        },
+        {
+          "id": "eb6915c7-1260-43c2-a00a-4910676dee98",
+          "type": "frame",
+          "position": [
+            1.5666054110941272, 0.3542116741233401, -1.249985216253619
+          ],
+          "rotation": [
+            -3.4492220080498425e-14, -79.3725894840596, 39.99999999999997
+          ],
+          "scale": [1, 0.5, 0.5],
+          "shape": {
+            "width": 4,
+            "height": 0.4,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#313f45",
+          "attachment": null
+        },
+        {
+          "id": "927db8db-7fee-49aa-a3fc-176bd28bd08d",
+          "type": "frame",
+          "position": [-1.5666054110941272, 0.3542, -1.249985216253619],
+          "rotation": [
+            -3.4492220080498425e-14, 79.3725894840596, -39.99999999999997
+          ],
+          "scale": [1, 0.5, 0.5],
+          "shape": {
+            "width": 4,
+            "height": 0.4,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#313f45",
+          "attachment": null
+        },
+        {
+          "id": "d95be63a-b04c-459f-8d9f-a06b3cef36ea",
+          "type": "panel",
+          "position": [
+            1.3909218754061385, -1.1009098071571544, -0.8470330708367619
+          ],
+          "rotation": [
+            -89.99999999999999, -73.48504705100007, -89.99999999999999
+          ],
+          "scale": [1, 0.6987255616385389, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#313f45",
+          "attachment": {
+            "parentId": "927db8db-7fee-49aa-a3fc-176bd28bd08d",
+            "parentPort": "left",
+            "port": "left"
+          }
+        },
+        {
+          "id": "cbd29c7d-06cd-4412-a4b1-4f97c4004d22",
+          "type": "panel",
+          "position": [-1.3909, -1.1009098071571544, -0.8470330708367619],
+          "rotation": [-90, 73.485, 90],
+          "scale": [1, 0.6987255616385389, 1],
+          "shape": {
+            "width": 3,
+            "height": 1,
+            "length": 0.4,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#313f45",
+          "attachment": {
+            "parentId": "d95be63a-b04c-459f-8d9f-a06b3cef36ea",
+            "parentPort": "right",
+            "port": "left"
+          }
+        }
+      ],
+      "pilotViewpoint": {
+        "position": [0, 0, 0],
+        "rotation": [0, 0, 0]
+      }
     }
   }
 ]

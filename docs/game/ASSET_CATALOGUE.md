@@ -8,7 +8,7 @@ changing plant IDs, positions, eligibility, scale, climate, streaming or game
 state. Its editor colors are multiplied by the existing planet/instance tint.
 It does not add harvesting. Existing saves without a catalogue version
 continue using the original flora; version `1` retains its existing appearance.
-New worlds record catalogue version `3`.
+New worlds record catalogue version `4`.
 
 Version `2` adds the editor-format `rock-fieldstone@1` surface-rock design.
 One seeded compatible shape is shared by all rocks in a region. Positions,
@@ -44,10 +44,27 @@ overlap, update-rate and 96-active-collider limits. Some boxes may therefore
 be deferred or absent in dense scenes. Version `1` flora retains its existing
 four-box selection and collision dimensions.
 
-Ships are disabled: editor parts lack validated flight collision envelopes,
+Version `4` preserves all version-3 records and adds `cockpit-striker@1`.
+It is a cockpit interior, **not an editor-created ship**, and is enabled only
+for generated version-1 `articulated-striker` ships. The other six existing
+families retain the built-in cockpit. Catalogue versions `0`–`3` always retain
+their built-in cockpit, including old saves loaded after this update.
+
+Version `5` adds the reviewed cockpit `0296a58e-c31a-4cfc-b1e3-abec6216bcf5@1`
+for `articulated-striker`. Version `6` replaces it with `@2`: the same geometry
+as a version-3 document, with its left display showing flight data and its
+right display showing navigation data. Worlds saved on catalogue 5 keep the
+decorative `@1`.
+
+Version `7` makes that cockpit the only one generation can select: `@3` (the
+same document with lighter side frames and panels) is approved for all seven
+ship families, and `cockpit-striker@1` is left out. New worlds therefore never
+use the built-in cockpit. Worlds saved on earlier catalogues are unchanged.
+
+Exterior ships are disabled: editor parts lack validated flight collision envelopes,
 seat and boarding locations, and compatibility with player and AI ship
-behavior. Cockpits are disabled: their parts do not define ship compatibility,
-camera/visibility placement or bindings for the live instruments. Stations
+behavior. The old `cockpit-sample@1` remains disabled; only reviewed version-2
+or version-3 cockpit designs with explicit compatibility can be enabled. Stations
 are disabled: abstract editor ports do not define physical doorways, stable
 bays, reservations, traversable routes, safe exits, services or colliders.
 Their sample records are concepts, not usable gameplay assets. Library parts
@@ -92,7 +109,8 @@ are not selected by generation; composition from catalogue parts is future work.
    For multipart rocks use `surface-rock-v2` with an empty array, as above.
    For multipart flora use `category: "flora"` and
    `{"usage":"visual-flora-v2","floraAppearanceVersions":["3"]}`.
-   The loader rejects attempts to enable ships, cockpits, stations or parts.
+   The loader rejects attempts to enable exterior ships, stations or parts.
+   Cockpits require the separate rules below.
    Future compatibility rules require code and tests, not just metadata.
 4. An enabled flora design must be connected by its editor attachment graph,
    have 1–8 parts, positions within ±3, scales at most 1.5, dimensions at
@@ -141,7 +159,7 @@ are not selected by generation; composition from catalogue parts is future work.
    adding a version. Only a **new world** using the new snapshot selects the
    new record; existing saves continue using their recorded catalogue.
 
-6. Run `node --test test/asset-catalogue.test.mjs test/asset-catalogue-rocks.test.mjs test/planetary-flora.test.mjs`
+6. Run `node --test test/asset-catalogue.test.mjs test/asset-catalogue-rocks.test.mjs test/asset-catalogue-cockpits.test.mjs test/planetary-flora.test.mjs`
    and `npx vite build --config vite.renderer.config.mjs`, plus tests for any
    other affected systems. Add tests for the new version and asset. Run
    `npm start`, start a **new game**, reach a flora-eligible planet, and use the
@@ -162,3 +180,114 @@ are not selected by generation; composition from catalogue parts is future work.
 The deterministic `alpha` starting-patch case is covered by the catalogue
 test. Automated tests also exercise a save-storage round trip and check that
 the selection, placement and instance resource ownership remain stable.
+
+## Registering and testing a cockpit
+
+These steps require only the editor, a text editor and a terminal, not Copilot.
+
+1. Create, preview, save and re-import a cockpit following the
+   [editor guide](./ASSET_EDITOR.md#cockpit-authoring-and-pilot-preview-version-2).
+   To inspect the bundled example in the editor, extract its document from
+   the repository root, then **IMPORT** `striker-cockpit.json`:
+
+   ```sh
+   node --input-type=module -e "import a from './src/game/assets/officialAssets.json' with {type:'json'}; import {writeFileSync} from 'node:fs'; writeFileSync('striker-cockpit.json', JSON.stringify(a.find(r=>r.id==='cockpit-striker').document,null,2));"
+   ```
+
+2. Add the exported document as a new record in
+   `src/game/assets/officialAssets.json`, retaining stable IDs:
+
+   ```json
+   {
+     "id": "same-id-as-document",
+     "version": "1",
+     "category": "cockpits",
+     "procedural": true,
+     "compatibility": {
+       "usage": "ship-cockpit-v1",
+       "floraAppearanceVersions": [],
+       "shipFamilies": ["articulated-striker"]
+     },
+     "document": { "...": "complete version-2 or version-3 exported cockpit design" }
+   }
+   ```
+
+   The record version is a positive integer **string**; the document version
+   is numeric `2`, or `3` when a display has a
+   [purpose](./ASSET_EDITOR.md#live-cockpit-displays-version-3).
+   No wildcard or implicit compatibility is supported.
+   Existing families are `interceptor`, `delta`, `twin-hull`, `hauler`,
+   `swept-fighter`, `forked-interceptor`, and `articulated-striker`. List only
+   families you have tested. A cockpit can be shared across families only
+   after each has been explicitly reviewed; a different family is never
+   silently substituted. Unknown/duplicate/empty family lists are errors.
+   Exterior ships and stations are still separate disabled categories.
+
+3. Validate before registration:
+
+   ```sh
+   node --input-type=module -e "import a from './src/game/assets/officialAssets.json' with {type:'json'}; import {validateAssetRecord,assetFingerprint} from './src/game/assets/assetCatalogue.js'; const r=a.find(r=>r.id==='YOUR_ID' && r.version==='1'); validateAssetRecord(r); console.log(assetFingerprint(r));"
+   ```
+
+   Automatic checks require a version-2 or version-3 cockpit design with 1–32 valid parts,
+   a finite viewpoint, and forward orientation within 30 degrees of ship -Z.
+   Transformed part bounds must fit within ±6 metres on every eye-local axis.
+   Conservative eye-local bounding boxes must clear a 0.35-metre eye volume
+   (covering the default near plane and steering sway) and the central forward
+   cone (±20 degrees horizontally, ±12 vertically, up to 6 metres). Bounds
+   touching this cone are rejected even if the exact mesh might leave a gap.
+   Parts crossing the eye plane are checked against the same forward cone.
+   These checks allocate temporary geometry and release it on both success
+   and failure. They do **not** validate all free-look angles or screen sizes.
+   They also do not check display readability.
+
+4. Add a **new snapshot** (the next after the current version) and update the
+   current version constant, as described above. Never edit a released
+   snapshot or its records/fingerprints. Changing an enabled cockpit
+   requires a new record version and a new snapshot; in the new snapshot,
+   replace the old `id@version` entry instead of listing both.
+   Selection uses the saved generated ship's seed/family, a separate seeded
+   stream and sorted compatible records. It does not depend on entity IDs,
+   visits, load order or the generator's random stream. The current player
+   ship is presented with the selected interior; AI/exterior ship meshes are
+   unchanged. No cockpit mesh, GPU object or transient marker is saved.
+   The saved catalogue snapshot and generated ship design reproduce selection.
+   No match intentionally uses the built-in cockpit; malformed enabled
+   records produce errors, not a silent fallback.
+
+5. Run the focused checks and renderer build:
+
+   ```sh
+   node --test test/asset-editor.test.mjs test/asset-catalogue-cockpits.test.mjs test/asset-catalogue.test.mjs test/asset-catalogue-rocks.test.mjs test/cockpit.test.mjs test/cockpit-hud.test.mjs test/flight.test.mjs test/persistence.test.mjs test/station-docked-save.test.mjs
+   npx vite build --config vite.renderer.config.mjs
+   ```
+
+6. The normal **NEW GAME** action generates a fresh seed and has no seed
+   entry field. For a repeatable local development check, temporarily add
+   `seed: 'cockpit-12'` to the existing **game** options passed to
+   `Environment.create` in [renderer composition](../../src/renderer.js),
+   retaining `stationStartMode: 'generated'` and `spawnAtHomeStation: true`.
+   This seed generates the sample's `articulated-striker` player ship. Remove
+   the temporary option after testing; it is not part of this feature.
+   Run `npm start` and choose **NEW GAME**. Enter cockpit view
+   with **V**. Confirm the gold/cyan marker is absent and the existing live
+   navigation HUD remains available: speed/throttle/altitude, target/distance,
+   cruise/jump feedback, warnings and boarding prompts. The built-in cockpit
+   still uses its live screens for unmatched families and older snapshots.
+   Save/reload, leave/revisit a system and compare the same interior.
+
+**Manual acceptance is still required:** inspect forward and peripheral
+visibility, free look, extreme steering sway, configurable FOV/aspect ratios,
+HUD readability at the retro internal resolution, space/atmosphere/surface
+transitions, chase view, keyboard/mouse and gamepad controls, boarding/exiting,
+docking/undocking, cruise/jump and floating-origin rebases. Load a catalogue-3
+or legacy save and confirm its original cockpit. The example passes automatic
+checks; this does not claim those in-game manual checks have been completed.
+There is no cockpit collision/interior walking implementation. Runtime meshes
+are owned by the cockpit presentation (one draw per part plus one per live
+screen, with a canvas texture redrawn only when its text changes), built once,
+hidden when not piloting in cockpit mode, and disposed with the environment.
+The interior is held around the pilot's head, so ship turning does not slide
+it across the view; free look looks around it, and the steering sway moves the
+eyes by at most 8.5 cm with about 1.2° of roll. Check actual
+frame rate on target hardware; no GPU performance threshold has been measured.

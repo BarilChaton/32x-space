@@ -1110,7 +1110,7 @@ button:focus-visible {
   display: none;
 }
 
-.asset-editor[hidden] { display: none; }
+.asset-editor[hidden], .asset-editor [hidden] { display: none; }
 .asset-editor {
   position: absolute;
   inset: 0;
@@ -1159,6 +1159,9 @@ button:focus-visible {
   border: 1px solid #294958;
 }
 .asset-workspace label { display: flex; flex-direction: column; gap: 3px; }
+.asset-workspace .asset-modes label:not([hidden]) { flex-direction: row; align-items: center; }
+.asset-conflicts { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; }
+.asset-editor .asset-conflicts button { border-color: #ff5d5d; text-align: left; }
 .asset-workspace input[type="checkbox"] { align-self: flex-start; }
 .asset-workspace select[size] { width: 100%; }
 .asset-viewport { display: flex; flex-direction: column; min-height: 0; gap: 6px; }

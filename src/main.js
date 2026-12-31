@@ -3,6 +3,13 @@ import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { createSaveStorage } from './main/saveStorage.js';
 import { createAssetFiles } from './main/assetFiles.js';
+import { revealWhenReady } from './main/startupWindow.js';
+
+const failStartup = (message) => {
+  console.error(message);
+  dialog.showErrorBox('32X Space could not start', message);
+  app.quit();
+};
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -17,6 +24,8 @@ const createWindow = () => {
     width: 1280,
     height: 720,
     fullscreen: !isDebug,
+    show: false,
+    backgroundColor: '#05070d',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -32,14 +41,16 @@ const createWindow = () => {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   }
 
+  revealWhenReady(mainWindow, { onFailure: failStartup });
+
   // and load the index.html of the app.
-  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
-    mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL);
-  } else {
-    mainWindow.loadFile(
+  const loading = MAIN_WINDOW_VITE_DEV_SERVER_URL
+    ? mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL)
+    : mainWindow.loadFile(
       path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
     );
-  }
+  // Load failures are reported through did-fail-load.
+  loading.catch(() => {});
 };
 
 let assetWindow = null;
@@ -86,7 +97,7 @@ app.whenReady().then(() => {
       createWindow();
     }
   });
-});
+}).catch((error) => failStartup(error.message));
 
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits

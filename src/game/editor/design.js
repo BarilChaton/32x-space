@@ -8,6 +8,13 @@ export const CATEGORIES = {
 
 export const FORMAT = '32x-space-asset';
 export const VERSION = 1;
+export const COCKPIT_DESIGN_VERSION = 2;
+/** Version 2 plus an optional `instrument` purpose on display parts. */
+export const COCKPIT_DISPLAY_VERSION = 3;
+export const COCKPIT_DISPLAY_PURPOSES = ['flight', 'navigation'];
+export const hasPilotViewpoint = (version) =>
+  [COCKPIT_DESIGN_VERSION, COCKPIT_DISPLAY_VERSION].includes(version);
+export const PILOT_VIEWPOINT_ID = '@pilot-viewpoint';
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const PORTS = ['left', 'right'];
 const MAX_PARTS = 256;
@@ -21,12 +28,15 @@ export function newDesign(category = 'ships') {
     throw new TypeError('Unknown category.');
   return {
     schema: FORMAT,
-    version: VERSION,
+    version: category === 'cockpits' ? COCKPIT_DESIGN_VERSION : VERSION,
     kind: 'design',
     id: newId(),
     name: 'Untitled',
     category,
     parts: [],
+    ...(category === 'cockpits'
+      ? { pilotViewpoint: { position: [0, 0, 0], rotation: [0, 0, 0] } }
+      : {}),
   };
 }
 
@@ -76,7 +86,11 @@ function vector(value, label, min, max) {
   }
 }
 
-function checkPart(part, category) {
+function checkPart(part, category, version) {
+  const instrument =
+    version === COCKPIT_DISPLAY_VERSION &&
+    part?.type === 'display' &&
+    Object.hasOwn(part, 'instrument');
   keys(
     part,
     [
@@ -88,9 +102,14 @@ function checkPart(part, category) {
       'shape',
       'color',
       'attachment',
+      ...(instrument ? ['instrument'] : []),
     ],
     'Part',
   );
+  if (instrument && !COCKPIT_DISPLAY_PURPOSES.includes(part.instrument))
+    throw new TypeError(
+      `Invalid display purpose; expected ${COCKPIT_DISPLAY_PURPOSES.join(' or ')}.`,
+    );
   identifier(part.id, 'part ID');
   if (!CATEGORIES[category].includes(part.type))
     throw new TypeError(`Invalid part type for ${category}: ${part.type}.`);
@@ -129,17 +148,48 @@ function checkPart(part, category) {
 
 /** Reject unsupported versions and all data outside the documented format. */
 export function validateDocument(document) {
+  const hasViewpoint = hasPilotViewpoint(document?.version);
+  if (hasViewpoint && !Object.hasOwn(document, 'pilotViewpoint'))
+    throw new TypeError(
+      `Version-${document.version} cockpit design is missing its pilot viewpoint.`,
+    );
   keys(
     document,
-    ['schema', 'version', 'kind', 'id', 'name', 'category', 'parts'],
+    [
+      'schema',
+      'version',
+      'kind',
+      'id',
+      'name',
+      'category',
+      'parts',
+      ...(hasViewpoint ? ['pilotViewpoint'] : []),
+    ],
     'Document',
   );
   if (
     document.schema !== FORMAT ||
-    document.version !== VERSION ||
+    !(document.version === VERSION || hasViewpoint) ||
+    (hasViewpoint &&
+      (document.category !== 'cockpits' || document.kind !== 'design')) ||
     !['design', 'part'].includes(document.kind)
   )
     throw new TypeError('Unsupported asset format, version or kind.');
+  if (hasViewpoint) {
+    keys(document.pilotViewpoint, ['position', 'rotation'], 'Pilot viewpoint');
+    vector(
+      document.pilotViewpoint.position,
+      'pilot viewpoint position (metres)',
+      -6,
+      6,
+    );
+    vector(
+      document.pilotViewpoint.rotation,
+      'pilot viewpoint XYZ rotation (degrees)',
+      -180,
+      180,
+    );
+  }
   identifier(document.id, 'document ID');
   if (
     typeof document.name !== 'string' ||
@@ -157,7 +207,7 @@ export function validateDocument(document) {
     throw new TypeError('Invalid part count (maximum 256).');
   const ids = new Set();
   for (const part of document.parts) {
-    checkPart(part, document.category);
+    checkPart(part, document.category, document.version);
     if (ids.has(part.id)) throw new TypeError(`Duplicate part ID: ${part.id}.`);
     ids.add(part.id);
   }
@@ -205,8 +255,12 @@ export function serializeDocument(document) {
 export function partDocument(design, part) {
   const copy = structuredClone(part);
   copy.attachment = null;
+  delete copy.instrument;
+  const base = newDesign(design.category);
+  delete base.pilotViewpoint;
   return validateDocument({
-    ...newDesign(design.category),
+    ...base,
+    version: VERSION,
     kind: 'part',
     name: `${design.name.slice(0, 95)} part`,
     parts: [copy],

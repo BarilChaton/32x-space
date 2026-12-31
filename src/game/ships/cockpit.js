@@ -1,6 +1,110 @@
 import * as THREE from 'three';
 import { hashSeed } from '../../engine/procedural/index.js';
 import { PlayerControllerComponent } from '../../engine/controllers/controllerOwnership.js';
+import {
+  createCockpitDesignMeshes,
+  disposeCockpitDesignMeshes,
+  validateCockpitDesign,
+} from './cockpitDesign.js';
+import { createDisplayScreen } from './cockpitDisplays.js';
+
+function cockpitVisible(world, flight) {
+  const controller = world.getComponent(
+    flight.player,
+    PlayerControllerComponent,
+  );
+  return Boolean(
+    controller?.seat === flight.entity &&
+    controller.target === flight.entity &&
+    flight.camera.mode === 'cockpit',
+  );
+}
+
+/**
+ * Authored interior fixed around the pilot's smoothed head frame: ship turning
+ * never slides it across the view, while free look and the camera's bounded
+ * sway move the camera relative to it.
+ */
+export class AuthoredCockpit {
+  constructor({
+    renderer,
+    world,
+    flight,
+    document,
+    getStatus = () => null,
+    getAltitude = () => null,
+    setVisible = () => {},
+    createCanvas,
+  }) {
+    if (renderer.cockpitScene)
+      throw new Error('A cockpit scene is already active.');
+    validateCockpitDesign(document);
+    if (!flight.cockpitAnchor || !flight.cockpitPose)
+      throw new Error(
+        'The authored cockpit camera pose must be configured first.',
+      );
+    this.renderer = renderer;
+    this.world = world;
+    this.flight = flight;
+    this.setVisible = setVisible;
+    this.getStatus = getStatus;
+    this.getAltitude = getAltitude;
+    this.inverseViewpoint = new THREE.Quaternion();
+    this.scene = new THREE.Scene();
+    this.root = createCockpitDesignMeshes(document);
+    this.root.visible = false;
+    this.screens = [];
+    try {
+      for (const part of document.parts) {
+        if (!part.instrument) continue;
+        const screen = createDisplayScreen(part, createCanvas);
+        this.screens.push(screen);
+        this.root.getObjectByName(part.id).add(screen.mesh);
+      }
+    } catch (error) {
+      this.disposeMeshes();
+      throw error;
+    }
+    this.scene.add(this.root);
+    renderer.cockpitScene = this.scene;
+  }
+
+  disposeMeshes() {
+    this.screens.forEach((screen) => screen.dispose());
+    this.screens = [];
+    disposeCockpitDesignMeshes(this.root);
+  }
+
+  update() {
+    const visible = cockpitVisible(this.world, this.flight);
+    if (this.root.visible !== visible) {
+      this.root.visible = visible;
+      this.setVisible(visible);
+    }
+    if (!visible) return;
+    const { eyePosition, bodyRotation } = this.flight.camera;
+    const { cockpitAnchor, cockpitPose } = this.flight;
+    this.root.quaternion
+      .copy(bodyRotation)
+      .multiply(this.inverseViewpoint.copy(cockpitPose.rotation).invert());
+    this.root.position
+      .copy(cockpitAnchor)
+      .sub(cockpitPose.position)
+      .applyQuaternion(this.root.quaternion)
+      .add(eyePosition);
+    if (!this.screens.length) return;
+    const readouts = cockpitReadouts(this.getStatus(), this.getAltitude());
+    this.screens.forEach((screen) => screen.draw(readouts));
+  }
+
+  dispose() {
+    if (this.root.visible) this.setVisible(false);
+    if (this.renderer.cockpitScene === this.scene)
+      this.renderer.cockpitScene = null;
+    this.disposeMeshes();
+    this.scene.clear();
+  }
+}
 
 const PALETTES = [
   { body: 0x39435e, trim: 0x824c42, edge: 0x68728a },
@@ -196,15 +300,7 @@ export class Cockpit {
   }
 
   update() {
-    const controller = this.world.getComponent(
-      this.flight.player,
-      PlayerControllerComponent,
-    );
-    const visible = Boolean(
-      controller?.seat === this.flight.entity &&
-      controller.target === this.flight.entity &&
-      this.flight.camera.mode === 'cockpit',
-    );
+    const visible = cockpitVisible(this.world, this.flight);
     if (this.root.visible !== visible) {
       this.root.visible = visible;
       this.setVisible(visible);

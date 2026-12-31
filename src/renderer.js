@@ -1124,7 +1124,12 @@ const togglePlanetaryExploration = async (options = {}) => {
       engine,
       planetaryTerrainElements(),
       game
-        ? { stationStartMode: 'generated', spawnAtHomeStation: true }
+        // ? { stationStartMode: 'generated', spawnAtHomeStation: true }
+        ? {
+          seed: 'cockpit-check-98',
+          stationStartMode: 'generated',
+          spawnAtHomeStation: true,
+        }
         : {},
     );
     isGameMode = game;
@@ -1786,3 +1791,8 @@ if (!new URLSearchParams(window.location.search).has('demos')) {
 } else {
   configureGameUi(false);
 }
+
+// Two frames let the first image paint beneath the loading screen.
+requestAnimationFrame(() =>
+  requestAnimationFrame(() => window.bootScreen?.complete()),
+);

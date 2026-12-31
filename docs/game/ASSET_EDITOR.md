@@ -3,7 +3,7 @@
 From the main menu choose **ASSET EDITOR**. It is an offline visual authoring
 tool, separate from game saves. Editor exports are not automatically loaded
 into gameplay, even if basic warnings are clear. Reviewed official flora and
-rock samples are bundled through the [asset catalogue](./ASSET_CATALOGUE.md).
+rock and cockpit samples are bundled through the [asset catalogue](./ASSET_CATALOGUE.md).
 
 ## Try it
 
@@ -92,5 +92,107 @@ Flyable ships still need physics, flight/cockpit integration and gameplay
 validation. Walkable stations need real interiors, docking, collision and
 doorway topology. Most procedural assets still need generator integration and gameplay-specific
 validation. The official catalogue supports multipart flora and constrained multipart surface rocks;
-ship, cockpit and station examples remain disabled. Displays are visual placeholders.
+exterior ship and station examples remain disabled. Catalogue 4 enables explicitly
+compatible cockpits as described below. Cockpit displays can show live data.
 No general collision generation or player mod loader is included.
+
+## Cockpit validation overlay
+
+Cockpit designs show the automatic clearance rules used by catalogue
+registration; the editor and the game call the same inspection code. The
+overlay is on by default and toggled with **Cockpit validation overlay** below
+the viewport. It is never saved, exported or rendered in gameplay. All volumes
+are centred on the eyes and turn with the pilot viewpoint.
+
+| Drawing | Rule |
+| --- | --- |
+| Blue pyramid | Protected forward view: a rectangular pyramid (not a round cone) with its apex at the eyes, ±20° horizontally, ±12° vertically, 6 m along the pilot's forward axis. At 6 m it is about 4.37 m by 2.55 m. |
+| Gold sphere | 0.35 m eye/sway clearance |
+| Grey cube | Parts must stay within ±6 m on each eye axis |
+| Green / red boxes | Bounds of a passing / conflicting part; the selected part is brighter |
+
+**PILOT PREVIEW** shows only the pyramid outline and the conflicting or
+selected boxes. **VALIDATION** lists every conflict, including several for one
+part; click one to select its part. Results update while a handle is dragged
+and after inspector edits. The pilot must also face within 30° of -Z, and a
+design needs 1–32 parts. A version-1 design needs a pilot viewpoint first.
+
+The check is **conservative**. Each part is tested as a box aligned to the
+pilot's eye axes that encloses the transformed mesh, not as the mesh itself.
+A rotated, tapered or angled part can conflict because of empty space in its
+box, even though the mesh is clear; turning the viewpoint also changes box
+sizes. Move the part until its box is green. Passing does not certify
+peripheral visibility or instrument readability.
+
+## Cockpit authoring and pilot preview (version 2)
+
+1. Choose category **cockpits**, then **NEW DESIGN**. The gold point marks the
+   player's eyes, the cyan arrow points forward, and the gold tick points up.
+   Choose **SELECT / ADD PILOT VIEWPOINT** or select **PILOT VIEWPOINT / EYES**
+   in the parts list. Use **MOVE** and **ROTATE** handles or the numeric
+   position/rotation inspector. Scaling, duplicating, deleting or exporting
+   the marker as a part is intentionally unavailable. UNDO/REDO includes its pose.
+2. Coordinates are cockpit-local **metres**, with +X right, +Y up and **-Z
+   forward**. All part and viewpoint rotations use XYZ Euler degrees, not
+   quaternion components. Attachments do not change these coordinates.
+   The design origin attaches to the generated ship's existing canopy eye
+   anchor; the authored viewpoint is an offset from that anchor. This does
+   not move the boarding seat, exit points, ship model or flight collider.
+3. Build frames and panels around the marker, leaving the eyes and forward
+   view clear. **PILOT PREVIEW** puts the camera exactly at the marker with
+   its orientation (70-degree vertical FOV, 0.1-metre near plane). The grid,
+   marker and transform handles disappear; orbit/pan/zoom are disabled.
+   **EDITING VIEW** restores the previous orbit camera and controls.
+   The viewport aspect ratio still depends on the available editor space.
+   Preview is an interior inspection, not a flight or live-instrument simulation.
+4. **SAVE DESIGN**, then **IMPORT** the saved file and check the marker,
+   rotation and preview again. New cockpit designs use numeric document
+   `"version": 2` and require:
+
+   ```json
+   "pilotViewpoint": {
+     "position": [0, 0.05, 0],
+     "rotation": [0, 0, 0]
+   }
+   ```
+
+   Position components must be finite and within ±6 metres; rotations must
+   be finite and within ±180 degrees. Missing fields, incorrect array lengths,
+   NaN/infinity and unknown fields are errors. The marker is never exported
+   as geometry. Version-1 cockpit documents still import unchanged; choose
+   **SELECT / ADD PILOT VIEWPOINT** to explicitly upgrade one. Other categories
+   and reusable part exports remain version 1.
+5. Register the reviewed design using the
+   [cockpit catalogue steps](./ASSET_CATALOGUE.md#registering-and-testing-a-cockpit).
+   Editor exports are not mods and are not auto-loaded. Basic editor warnings
+   are not gameplay certification.
+
+### Live cockpit displays (version 3)
+
+Select a `display` part and set **Display shows** in the inspector:
+
+| Choice | In-game content | When data is missing |
+| --- | --- | --- |
+| Nothing (decorative) | Plain colored part | — |
+| Flight | Speed, throttle, altitude above the current body's radius | `--` |
+| Navigation | Target name (cut at 17 characters) and distance | `--` |
+
+The screen is drawn on the part's local **+Z face** (the face toward the pilot
+in a new, unrotated part) and follows its position, rotation, scale, taper and
+angle. The editor shows sample values; the game shows the same live data and
+colors as the built-in cockpit screens. The editor warns if a screen faces away
+from the pilot viewpoint. The game renders at a low internal resolution, so
+keep a screen about 1 m wide or more at 2 m from the eyes and check readability
+in game.
+
+Assigning a purpose changes the document to numeric `"version": 3`, which is
+version 2 plus an optional `"instrument": "flight"` or `"navigation"` on
+`display` parts. Version-2 files stay valid and unchanged, with decorative
+displays. **SAVE PART** drops the purpose; assign it again after placing the part.
+
+The bundled `cockpit-striker@1` is a version-2 example that passes automatic
+clearance validation, approved only for `articulated-striker` in catalogue 4.
+Its four meshes form an open frame and console without display parts. With
+authored cockpits the full navigation HUD also remains visible. The built-in
+cockpit keeps its own live screens. Editor-created exterior ships and stations
+remain disabled.

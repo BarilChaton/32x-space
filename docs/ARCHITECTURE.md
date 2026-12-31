@@ -113,6 +113,11 @@ content rather than engine samples.
 - `src/main.js` and `src/preload.js` remain the Electron entry points referenced
   by Forge. `src/renderer.js` remains the renderer entry point and imports
   engine modules and available demonstrations.
+- Startup: the window stays hidden until first paint
+  (`src/main/startupWindow.js`), which also reports load, preload and renderer
+  process failures. `index.html` carries an inline-styled loading screen that
+  shows script errors and is removed by `renderer.js` through
+  `window.bootScreen.complete()`. Keep that call after all startup work.
 
 See the subsystem guides in [docs/engine](./engine/) for detailed contracts and
 examples. Game-specific documentation belongs in [docs/game](./game/).

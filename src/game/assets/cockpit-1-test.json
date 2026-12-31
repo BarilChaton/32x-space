@@ -1,0 +1,236 @@
+{
+  "schema": "32x-space-asset",
+  "version": 3,
+  "kind": "design",
+  "id": "0296a58e-c31a-4cfc-b1e3-abec6216bcf5",
+  "name": "cockpit-1-test",
+  "category": "cockpits",
+  "parts": [
+    {
+      "id": "2c08c2f1-542d-4184-8581-93e51092e15b",
+      "type": "panel",
+      "position": [
+        0,
+        -1.124819407759769,
+        -2.2710687364621385
+      ],
+      "rotation": [
+        -35.511126748805154,
+        0,
+        0
+      ],
+      "scale": [
+        0.9379380700701057,
+        1,
+        1
+      ],
+      "shape": {
+        "width": 3,
+        "height": 1,
+        "length": 0.4,
+        "taper": 1,
+        "angle": 0
+      },
+      "color": "#38474d",
+      "attachment": null
+    },
+    {
+      "id": "3b129ec7-0012-4708-82b1-6c9240bc5bee",
+      "type": "display",
+      "position": [
+        0.6081115611603343,
+        -1.0293553838314535,
+        -2.099133153764356
+      ],
+      "rotation": [
+        -35.5111,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "shape": {
+        "width": 1,
+        "height": 0.7,
+        "length": 0.15,
+        "taper": 1,
+        "angle": 0
+      },
+      "color": "#47b2bd",
+      "attachment": {
+        "parentId": "2c08c2f1-542d-4184-8581-93e51092e15b",
+        "parentPort": "left",
+        "port": "left"
+      },
+      "instrument": "navigation"
+    },
+    {
+      "id": "279c5ec1-ac74-4e3e-a691-bb58464bced3",
+      "type": "display",
+      "position": [
+        -0.6081,
+        -1.0294,
+        -2.0991
+      ],
+      "rotation": [
+        -35.5111,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "shape": {
+        "width": 1,
+        "height": 0.7,
+        "length": 0.15,
+        "taper": 1,
+        "angle": 0
+      },
+      "color": "#47b2bd",
+      "attachment": {
+        "parentId": "2c08c2f1-542d-4184-8581-93e51092e15b",
+        "parentPort": "right",
+        "port": "left"
+      },
+      "instrument": "flight"
+    },
+    {
+      "id": "eb6915c7-1260-43c2-a00a-4910676dee98",
+      "type": "frame",
+      "position": [
+        1.5666054110941272,
+        0.3542116741233401,
+        -1.249985216253619
+      ],
+      "rotation": [
+        -3.4492220080498425e-14,
+        -79.3725894840596,
+        39.99999999999997
+      ],
+      "scale": [
+        1,
+        0.5,
+        0.5
+      ],
+      "shape": {
+        "width": 4,
+        "height": 0.4,
+        "length": 0.4,
+        "taper": 1,
+        "angle": 0
+      },
+      "color": "#313f45",
+      "attachment": null
+    },
+    {
+      "id": "927db8db-7fee-49aa-a3fc-176bd28bd08d",
+      "type": "frame",
+      "position": [
+        -1.5666054110941272,
+        0.3542,
+        -1.249985216253619
+      ],
+      "rotation": [
+        -3.4492220080498425e-14,
+        79.3725894840596,
+        -39.99999999999997
+      ],
+      "scale": [
+        1,
+        0.5,
+        0.5
+      ],
+      "shape": {
+        "width": 4,
+        "height": 0.4,
+        "length": 0.4,
+        "taper": 1,
+        "angle": 0
+      },
+      "color": "#313f45",
+      "attachment": null
+    },
+    {
+      "id": "d95be63a-b04c-459f-8d9f-a06b3cef36ea",
+      "type": "panel",
+      "position": [
+        1.3909218754061385,
+        -1.1009098071571544,
+        -0.8470330708367619
+      ],
+      "rotation": [
+        -89.99999999999999,
+        -73.48504705100007,
+        -89.99999999999999
+      ],
+      "scale": [
+        1,
+        0.6987255616385389,
+        1
+      ],
+      "shape": {
+        "width": 3,
+        "height": 1,
+        "length": 0.4,
+        "taper": 1,
+        "angle": 0
+      },
+      "color": "#313f45",
+      "attachment": {
+        "parentId": "927db8db-7fee-49aa-a3fc-176bd28bd08d",
+        "parentPort": "left",
+        "port": "left"
+      }
+    },
+    {
+      "id": "cbd29c7d-06cd-4412-a4b1-4f97c4004d22",
+      "type": "panel",
+      "position": [
+        -1.3909,
+        -1.1009098071571544,
+        -0.8470330708367619
+      ],
+      "rotation": [
+        -90,
+        73.485,
+        90
+      ],
+      "scale": [
+        1,
+        0.6987255616385389,
+        1
+      ],
+      "shape": {
+        "width": 3,
+        "height": 1,
+        "length": 0.4,
+        "taper": 1,
+        "angle": 0
+      },
+      "color": "#313f45",
+      "attachment": {
+        "parentId": "d95be63a-b04c-459f-8d9f-a06b3cef36ea",
+        "parentPort": "right",
+        "port": "left"
+      }
+    }
+  ],
+  "pilotViewpoint": {
+    "position": [
+      0,
+      0,
+      0
+    ],
+    "rotation": [
+      0,
+      0,
+      0
+    ]
+  }
+}

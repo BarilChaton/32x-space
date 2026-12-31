@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SeededRandom } from '../../engine/procedural/index.js';
 
-const SHIP_FAMILIES = [
+export const SHIP_FAMILIES = Object.freeze([
   'interceptor',
   'delta',
   'twin-hull',
@@ -9,7 +9,7 @@ const SHIP_FAMILIES = [
   'swept-fighter',
   'forked-interceptor',
   'articulated-striker',
-];
+]);
 
 const HULL_COLORS = [
   0xb9c7c9,

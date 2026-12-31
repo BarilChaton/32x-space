@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import official from '../src/game/assets/officialAssets.json' with { type: 'json' };
 import {
   assetFingerprint,
+  CURRENT_ASSET_CATALOGUE_VERSION,
   loadAssetCatalogue,
   savedAssetCatalogueVersion,
   selectCatalogueAsset,
@@ -311,7 +312,10 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-  assert.equal(saved.manifest.generatorVersions.assetCatalogue, '3');
+  assert.equal(
+    saved.manifest.generatorVersions.assetCatalogue,
+    CURRENT_ASSET_CATALOGUE_VERSION,
+  );
   const restored = generator.generate(
     saved.manifest.masterSeed,
     saved.manifest.configuration,

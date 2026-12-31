@@ -7,7 +7,8 @@ import { PlayerControllerComponent } from '../engine/controllers/controllerOwner
 import { SpaceshipFlightComponent } from '../engine/controllers/flightSystem.js';
 import { MOUSE_STEERING_DEADZONE } from '../demos/flightDemo.js';
 import { TransformComponent } from '../engine/ecs/components.js';
-import { Cockpit } from './ships/cockpit.js';
+import { AuthoredCockpit, Cockpit } from './ships/cockpit.js';
+import { selectShipCockpit } from './assets/assetCatalogue.js';
 
 /**
  * Main playable composition. Reuses the connected exploration runtime directly,
@@ -97,15 +98,27 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
     this.travel.hud.root
       .querySelector('.navigation-hud__rail')
       .prepend(this.cockpitWarning);
+    this.initializeCockpit();
+  }
+
+  initializeCockpit() {
     const flight = this.travel.flight;
+    const cockpitAsset = selectShipCockpit(
+      this.travel.universe.assetCatalogue,
+      flight.shipDesign,
+    );
+    if (cockpitAsset) flight.setCockpitDesign(cockpitAsset.document);
+    const CockpitPresentation = cockpitAsset ? AuthoredCockpit : Cockpit;
     this.cockpit = this.engine.world.addSystem(
-      new Cockpit({
+      new CockpitPresentation({
         renderer: this.engine.renderer,
         camera: this.engine.camera,
         world: this.engine.world,
         flight,
+        document: cockpitAsset?.document,
         getStatus: () => this.travel.hud.getTravelStatus(),
-        setVisible: (visible) => this.setCockpitHudVisible(visible),
+        setVisible: (visible) =>
+          this.setCockpitHudVisible(visible && !cockpitAsset),
         getAltitude: () => {
           const body = this.getDynamicsBody();
           const transform = this.engine.world.getComponent(

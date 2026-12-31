@@ -90,6 +90,10 @@ render pose, tracking translation directly while smoothing its offset and
 orientation. It never changes the ship's authoritative transform.
 In cockpit mode, optional ship-local steering adds a subtle, smoothed visual
 sway; it settles when steering stops and is absent from chase view.
+It also publishes `eyePosition` (before sway) and `bodyRotation` (without free
+look), both following the smoothed camera. Position cockpit geometry from
+these, not from the ship transform; otherwise the camera's lag behind a turning
+ship shows as large cockpit movement.
 
 ## Integrated hangar demonstration
 
