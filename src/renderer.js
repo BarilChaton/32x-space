@@ -22,6 +22,7 @@ import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 import { isUiControl } from './engine/input/inputManager.js';
 import { MainMenuBackground } from './game/mainMenuBackground.js';
 import { GamePauseMenu } from './game/ui/gamePauseMenu.js';
+import { AssetEditor } from './game/editor/assetEditor.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
@@ -1558,6 +1559,8 @@ const mainMenuSlot = document.querySelector('#main-menu-slot');
 const mainMenuNew = document.querySelector('#main-menu-new');
 const mainMenuLoad = document.querySelector('#main-menu-load');
 const mainMenuDemos = document.querySelector('#main-menu-demos');
+const mainMenuEditor = document.querySelector('#main-menu-editor');
+const assetEditorElement = document.querySelector('#asset-editor');
 const mainMenuExit = document.querySelector('#main-menu-exit');
 
 const returnToMainMenu = document.querySelector('#return-to-main-menu');
@@ -1568,6 +1571,7 @@ const menuSeed = globalThis.crypto?.randomUUID?.() ??
 
 let mainMenuBackground = null;
 let menuBusy = false;
+let assetEditor = null;
 
 function setMainMenuBusy(busy) {
   menuBusy = busy;
@@ -1575,6 +1579,7 @@ function setMainMenuBusy(busy) {
   mainMenuNew.disabled = busy;
   mainMenuLoad.disabled = busy;
   mainMenuDemos.disabled = busy;
+  mainMenuEditor.disabled = busy;
   mainMenuSlot.disabled = busy;
 }
 
@@ -1705,6 +1710,38 @@ mainMenuDemos.addEventListener('click', async () => {
   }
 });
 
+mainMenuEditor.addEventListener('click', () => {
+  if (menuBusy) return;
+  const wasPaused = engine.simulationPaused;
+  const siblings = [...assetEditorElement.parentElement.children]
+    .filter((element) => element !== assetEditorElement)
+    .map((element) => ({ element, inert: element.inert }));
+  const restoreInput = () => {
+    for (const { element, inert } of siblings) element.inert = inert;
+  };
+  try {
+    engine.pauseSimulation();
+    hideMainMenu();
+    for (const { element } of siblings) element.inert = true;
+    assetEditorElement.hidden = false;
+    assetEditor = new AssetEditor(assetEditorElement, () => {
+      assetEditor.dispose();
+      assetEditor = null;
+      assetEditorElement.hidden = true;
+      restoreInput();
+      if (!wasPaused) engine.resumeSimulation();
+      showMainMenu();
+    });
+  } catch (error) {
+    assetEditorElement.hidden = true;
+    restoreInput();
+    if (!wasPaused) engine.resumeSimulation();
+    showMainMenu();
+    mainMenuStatus.textContent = `EDITOR FAILED: ${error.message}`;
+    console.error('Unable to open asset editor:', error);
+  }
+});
+
 mainMenuExit.addEventListener('click', () => {
   if (window.appControls?.quit) {
     window.appControls.quit();
@@ -1724,7 +1761,7 @@ returnToMainMenu.addEventListener('click', async () => {
 
 window.addEventListener(
   'pagehide',
-  () => mainMenuBackground?.dispose(),
+  () => { mainMenuBackground?.dispose(); assetEditor?.dispose(); },
   { once: true },
 );
 

@@ -1,7 +1,8 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { createSaveStorage } from './main/saveStorage.js';
+import { createAssetFiles } from './main/assetFiles.js';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -25,6 +26,8 @@ const createWindow = () => {
     },
   });
 
+  assetWindow = mainWindow;
+
   if (!app.isPackaged && process.env.SPACE_DEBUG === '1') {
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   }
@@ -38,6 +41,8 @@ const createWindow = () => {
     );
   }
 };
+
+let assetWindow = null;
 
 const registerSaveHandlers = () => {
   const saves = createSaveStorage(app.getPath('userData'));
@@ -56,6 +61,21 @@ const registerSaveHandlers = () => {
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
   registerSaveHandlers();
+  const assetFiles = createAssetFiles(dialog, () => assetWindow);
+  const requireAssetWindow = (event) => {
+    if (!assetWindow || event.sender !== assetWindow.webContents ||
+        event.senderFrame !== assetWindow.webContents.mainFrame) {
+      throw new Error('Asset file access denied.');
+    }
+  };
+  ipcMain.handle('assets:open', (event) => {
+    requireAssetWindow(event);
+    return assetFiles.open();
+  });
+  ipcMain.handle('assets:save', (event, document) => {
+    requireAssetWindow(event);
+    return assetFiles.save(document);
+  });
   ipcMain.on('app:quit', () => app.quit());
   createWindow();
 

@@ -12,3 +12,8 @@ contextBridge.exposeInMainWorld('saveSlots', {
 contextBridge.exposeInMainWorld('appControls', {
   quit: () => ipcRenderer.send('app:quit'),
 });
+
+contextBridge.exposeInMainWorld('assetFiles', {
+  open: () => ipcRenderer.invoke('assets:open'),
+  save: (document) => ipcRenderer.invoke('assets:save', document),
+});
