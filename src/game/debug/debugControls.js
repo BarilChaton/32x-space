@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 
-import {
-  TransformComponent,
-} from '../../engine/ecs/components.js';
+import { TransformComponent } from '../../engine/ecs/components.js';
 
 import {
   SpaceshipFlightComponent,
@@ -15,9 +13,7 @@ import {
   PropulsionStateComponent,
 } from '../travel/propulsionState.js';
 
-import {
-  isKnownGood,
-} from '../resources/goodsCatalogue.js';
+import { isKnownGood } from '../resources/goodsCatalogue.js';
 
 import {
   supportsSolidTerrain,
@@ -98,6 +94,31 @@ export function findFloraWorlds(demo) {
   );
 }
 
+/** Reports the closest active flora shape relative to the on-foot player's facing. */
+export function nearestActiveFloraCollider(demo) {
+  if (!demo.surface?.onFoot || !demo.floraColliders) return null;
+  const world = demo.engine.world;
+  const player = world.getComponent(
+    demo.travel.flight.player,
+    TransformComponent,
+  );
+  let nearest = null;
+  for (const entry of demo.floraColliders.active.values()) {
+    const transform = world.getComponent(entry.entity, TransformComponent);
+    const offset = transform.position.clone().sub(player.position);
+    const distance = offset.length();
+    if (nearest && distance >= nearest.distance) continue;
+    offset.applyQuaternion(player.rotation.clone().invert());
+    nearest = {
+      form: entry.form,
+      distance,
+      right: offset.x,
+      forward: -offset.z,
+    };
+  }
+  return nearest;
+}
+
 // Close to the ground, within landing-assist range and above flight clearance.
 const PATCH_ARRIVAL_ALTITUDE_METRES = 35;
 
@@ -133,9 +154,7 @@ function surfaceArrival(demo, generatedBody, body, time, target) {
     version: demo.travel.universe?.generatorVersions?.planetaryTerrain,
   });
   const landing = new THREE.Vector3().fromArray(target.landingDirection);
-  const offset = new THREE.Vector3()
-    .fromArray(target.direction)
-    .sub(landing);
+  const offset = new THREE.Vector3().fromArray(target.direction).sub(landing);
   const patchDistance = offset.length() * descriptor.radiusMetres;
   offset.projectOnPlane(landing);
   if (offset.lengthSq() === 0) {
@@ -173,30 +192,15 @@ export function debugTeleport(demo, target) {
   const world = demo.engine.world;
   const ship = travel.flight.entity;
 
-  const transform = world.getComponent(
-    ship,
-    TransformComponent,
-  );
+  const transform = world.getComponent(ship, TransformComponent);
 
-  const flight = world.getComponent(
-    ship,
-    SpaceshipFlightComponent,
-  );
+  const flight = world.getComponent(ship, SpaceshipFlightComponent);
 
-  const state = world.getComponent(
-    ship,
-    SpaceshipStateComponent,
-  );
+  const state = world.getComponent(ship, SpaceshipStateComponent);
 
-  const propulsion = world.getComponent(
-    ship,
-    PropulsionStateComponent,
-  );
+  const propulsion = world.getComponent(ship, PropulsionStateComponent);
 
-  const collision = world.getComponent(
-    ship,
-    VehicleCollisionComponent,
-  );
+  const collision = world.getComponent(ship, VehicleCollisionComponent);
 
   if (
     demo.surface?.onFoot ||
@@ -235,9 +239,9 @@ export function debugTeleport(demo, target) {
 
   const generatedBodies = station
     ? record.solarSystem.planets.concat(
-      record.solarSystem.moons,
-      record.solarSystem.stars,
-    )
+        record.solarSystem.moons,
+        record.solarSystem.stars,
+      )
     : target.kind === 'star'
       ? record.solarSystem.stars
       : record.solarSystem.planets.concat(record.solarSystem.moons);
@@ -249,21 +253,14 @@ export function debugTeleport(demo, target) {
 
   const time = record.elapsed;
 
-  const body = record.presentation.destination(
-    bodyId,
-    time,
-  );
+  const body = record.presentation.destination(bodyId, time);
 
   const previous = record.presentation.destination(
     bodyId,
     time - travel.simulationRate / 60,
   );
 
-  if (
-    !body ||
-    !previous ||
-    !Number.isFinite(body.radiusMetres)
-  ) {
+  if (!body || !previous || !Number.isFinite(body.radiusMetres)) {
     throw new Error('Body position unavailable.');
   }
 
@@ -282,7 +279,9 @@ export function debugTeleport(demo, target) {
   } else if (station) {
     const destination = getStationDestination(record, station, time);
     const previousDestination = getStationDestination(
-      record, station, time - travel.simulationRate / 60,
+      record,
+      station,
+      time - travel.simulationRate / 60,
     );
     if (!destination || !previousDestination) {
       throw new Error('Station position unavailable.');
@@ -297,20 +296,13 @@ export function debugTeleport(demo, target) {
         (other) =>
           candidate.distanceTo(other.position) > other.radiusMetres + radius,
       );
-    const starter = demo.starterStation?.id === station.id
-      ? demo.starterStation
-      : null;
+    const starter =
+      demo.starterStation?.id === station.id ? demo.starterStation : null;
     if (starter) {
       for (const height of [500, 1000, 2000, 4000]) {
         const local = starter.dockingOffset
           .clone()
-          .add(
-            new THREE.Vector3(
-              0,
-              starter.dockingGateHeight + height,
-              0,
-            ),
-          );
+          .add(new THREE.Vector3(0, starter.dockingGateHeight + height, 0));
         const blocked = starter.solidParts.some((part) => {
           const relative = local.clone().sub(part.position);
           return (
@@ -350,40 +342,38 @@ export function debugTeleport(demo, target) {
   } else {
     const relief = supportsSolidTerrain(generatedBody)
       ? terrainReliefBound(
-        createPlanetTerrainDescriptor(generatedBody, {
-          isMoon: Boolean(generatedBody.parentPlanetId),
+          createPlanetTerrainDescriptor(generatedBody, {
+            isMoon: Boolean(generatedBody.parentPlanetId),
 
-          version:
-            travel.universe?.generatorVersions?.planetaryTerrain,
-        }),
-      )
+            version: travel.universe?.generatorVersions?.planetaryTerrain,
+          }),
+        )
       : 0;
 
-    const distance = target.kind === 'star'
-      ? Math.max(
-        body.radiusMetres * 2.5,
-        body.radiusMetres + collision.halfExtents.length() + 1_000,
-      )
-      : Math.max(
-        body.radiusMetres * 1.5,
-        body.radiusMetres + relief + 200_000,
-      );
+    const distance =
+      target.kind === 'star'
+        ? Math.max(
+            body.radiusMetres * 2.5,
+            body.radiusMetres + collision.halfExtents.length() + 1_000,
+          )
+        : Math.max(
+            body.radiusMetres * 1.5,
+            body.radiusMetres + relief + 200_000,
+          );
 
-    const safety = record.presentation.safetyBodies(
-      time,
-      time,
-    );
+    const safety = record.presentation.safetyBodies(time, time);
     const terrainRelief = new Map();
     if (target.kind === 'star') {
       for (const nearbyStation of travel.universe.stations ?? []) {
         if (nearbyStation.systemId !== travel.navigation.currentSystemId) {
           continue;
         }
-        const visual = demo.starterStation?.id === nearbyStation.id
-          ? demo.starterStation
-          : demo.stationVisuals.visuals.find(
-            (item) => item.group.userData.stationId === nearbyStation.id,
-          );
+        const visual =
+          demo.starterStation?.id === nearbyStation.id
+            ? demo.starterStation
+            : demo.stationVisuals.visuals.find(
+                (item) => item.group.userData.stationId === nearbyStation.id,
+              );
         if (!visual) throw new Error('Station visual unavailable.');
         const destination = getStationDestination(record, nearbyStation, time);
         if (!destination) throw new Error('Station position unavailable.');
@@ -429,20 +419,18 @@ export function debugTeleport(demo, target) {
     for (const candidateDirection of directions) {
       const candidate = body.position
         .clone()
-        .addMeters(
-          candidateDirection.clone().multiplyScalar(distance),
-        );
+        .addMeters(candidateDirection.clone().multiplyScalar(distance));
 
       const clear = safety.every(
         (other) =>
           other.id === bodyId ||
           candidate.distanceTo(other.position) >
-          other.radiusMetres +
-          100_000 +
-          (target.kind === 'star'
-            ? collision.halfExtents.length() +
-              (terrainRelief.get(other.id) ?? 0)
-            : 0),
+            other.radiusMetres +
+              100_000 +
+              (target.kind === 'star'
+                ? collision.halfExtents.length() +
+                  (terrainRelief.get(other.id) ?? 0)
+                : 0),
       );
 
       if (clear) {
@@ -458,8 +446,10 @@ export function debugTeleport(demo, target) {
   }
 
   if (!station && supportsSolidTerrain(generatedBody)) {
-    const angularVelocity = planetaryRotation(generatedBody, time)
-      .angularVelocity.multiplyScalar(travel.simulationRate);
+    const angularVelocity = planetaryRotation(
+      generatedBody,
+      time,
+    ).angularVelocity.multiplyScalar(travel.simulationRate);
     velocity.add(angularVelocity.cross(position.relativeTo(body.position)));
   }
 
@@ -516,11 +506,7 @@ export function debugTeleport(demo, target) {
     world.getComponent(ship, TransformComponent).position,
   );
 
-  demo.physics.setPose(
-    ship,
-    transform.position,
-    transform.rotation,
-  );
+  demo.physics.setPose(ship, transform.position, transform.rotation);
 
   if (arrival) {
     return (
@@ -537,18 +523,13 @@ export function debugTeleport(demo, target) {
  * Explicit debug commands. This does not evaluate JavaScript.
  */
 export function debugCommand(demo, line) {
-  const parts = line
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
+  const parts = line.trim().split(/\s+/).filter(Boolean);
 
   const command = (parts.shift() ?? '').toLowerCase();
 
   const count = (expected) => {
     if (parts.length !== expected) {
-      throw new Error(
-        'Wrong number of arguments. Type help.',
-      );
+      throw new Error('Wrong number of arguments. Type help.');
     }
   };
 
@@ -567,12 +548,8 @@ export function debugCommand(demo, line) {
 
     return (
       debugDestinations(demo)
-        .map(
-          (item, index) =>
-            `${index + 1}. ${item.label} (${item.kind})`,
-        )
-        .join('\n') ||
-      'No destinations in this system.'
+        .map((item, index) => `${index + 1}. ${item.label} (${item.kind})`)
+        .join('\n') || 'No destinations in this system.'
     );
   }
 
@@ -580,26 +557,19 @@ export function debugCommand(demo, line) {
     count(1);
 
     if (!/^\d+$/.test(parts[0])) {
-      throw new Error(
-        'Use goto followed by a list number.',
-      );
+      throw new Error('Use goto followed by a list number.');
     }
 
     const number = Number(parts[0]);
 
-    return debugTeleport(
-      demo,
-      debugDestinations(demo)[number - 1],
-    );
+    return debugTeleport(demo, debugDestinations(demo)[number - 1]);
   }
 
   if (command === 'time') {
     count(1);
 
     if (!['1', '2', '5', '10'].includes(parts[0])) {
-      throw new Error(
-        'Time speed must be 1, 2, 5 or 10.',
-      );
+      throw new Error('Time speed must be 1, 2, 5 or 10.');
     }
 
     const speed = Number(parts[0]);
@@ -614,13 +584,8 @@ export function debugCommand(demo, line) {
   if (command === 'credits') {
     count(1);
 
-    if (
-      !/^\d+$/.test(parts[0]) ||
-      !Number.isSafeInteger(Number(parts[0]))
-    ) {
-      throw new Error(
-        'Use a non-negative whole number.',
-      );
+    if (!/^\d+$/.test(parts[0]) || !Number.isSafeInteger(Number(parts[0]))) {
+      throw new Error('Use a non-negative whole number.');
     }
 
     demo.stationMarket.playerCredits = Number(parts[0]);
@@ -640,9 +605,7 @@ export function debugCommand(demo, line) {
       !Number.isSafeInteger(amount) ||
       amount < 1
     ) {
-      throw new Error(
-        'Use give <known_good_id> <positive_quantity>.',
-      );
+      throw new Error('Use give <known_good_id> <positive_quantity>.');
     }
 
     if (demo.shipCargo.availableSpace(id) < amount) {

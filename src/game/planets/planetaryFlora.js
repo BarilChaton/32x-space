@@ -87,12 +87,12 @@ export function isFloraClimate({ biome, temperatureK, moisture }) {
   );
 }
 
-/** Generates stable plant candidates in a terrain tile, independent of its LOD. */
 export function isGiantFlora(seed, id) {
   const random = new SeededRandom(deriveSeed(seed, 'flora-giant-v1', id));
   return random.float() < 0.004;
 }
 
+/** Generates stable tile candidates; cellRow optionally limits work to one cell row. */
 export function createPlanetaryFloraGenerator({
   seed,
   radiusMetres,
@@ -109,7 +109,7 @@ export function createPlanetaryFloraGenerator({
   const appearance = createFloraAppearance(seed, climate, appearanceVersion);
   const temperateForms = ['ground', 'shrub', 'tree', ...appearance.forms];
   const otherForms = ['ground', 'shrub', ...appearance.forms];
-  return (tile, { acceptCell } = {}) => {
+  return (tile, { acceptCell, cellRow = null } = {}) => {
     if (!enabled) return [];
     const difference = cellLevel - tile.level;
     // Bound generation work and omit plants until the terrain is locally detailed.
@@ -120,10 +120,18 @@ export function createPlanetaryFloraGenerator({
     const startY =
       difference >= 0 ? tile.y * factor : Math.floor(tile.y / factor);
     const count = difference >= 0 ? factor : 1;
+    if (
+      cellRow !== null &&
+      (!Number.isInteger(cellRow) || cellRow < 0 || cellRow >= count)
+    ) {
+      throw new RangeError('Invalid flora cell row.');
+    }
     const cells = 2 ** cellLevel;
     const divisions = 2 ** tile.level;
     const plants = [];
-    for (let y = startY; y < startY + count; y += 1) {
+    const firstY = startY + (cellRow ?? 0);
+    const endY = cellRow === null ? startY + count : firstY + 1;
+    for (let y = firstY; y < endY; y += 1) {
       for (let x = startX; x < startX + count; x += 1) {
         const random = new SeededRandom(
           deriveSeed(

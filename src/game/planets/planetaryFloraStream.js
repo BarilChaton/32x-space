@@ -228,18 +228,20 @@ export class PlanetaryFloraStream {
         next,
         childLevel,
         factor: 2 ** (childLevel - next.level),
+        rowsPerTile: 2 ** Math.max(0, floraCellLevel(this.radius) - childLevel),
         index: 0,
         plants: [],
       };
     }
-    const { next, childLevel, factor, plants } = this.pending;
+    const { next, childLevel, factor, rowsPerTile, plants } = this.pending;
     const first = this.pending.index;
     while (
-      this.pending.index < factor * factor &&
+      this.pending.index < factor * factor * rowsPerTile &&
       (this.pending.index === first ||
         performance.now() - started < STREAM_BUDGET_MS)
     ) {
-      const index = this.pending.index++;
+      const rowIndex = this.pending.index++;
+      const index = Math.floor(rowIndex / rowsPerTile);
       plants.push(
         ...this.generate(
           {
@@ -249,11 +251,14 @@ export class PlanetaryFloraStream {
             y: next.y * factor + Math.floor(index / factor),
             maximumVertexSpacingMetres: 0,
           },
-          next.detailed ? {} : { acceptCell: distantCell },
+          {
+            cellRow: rowIndex % rowsPerTile,
+            ...(next.detailed ? {} : { acceptCell: distantCell }),
+          },
         ),
       );
     }
-    if (this.pending.index < factor * factor) return;
+    if (this.pending.index < factor * factor * rowsPerTile) return;
     const anchor = next.centre
       .clone()
       .multiplyScalar(this.radius + this.sampleHeight(next.centre.toArray()));

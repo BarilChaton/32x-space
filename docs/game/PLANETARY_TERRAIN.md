@@ -100,7 +100,7 @@ simulation. Atmospheric inspection presets do not change the generated climate.
 
 ## Surface flora
 
-Visual-only low-poly flora grows on solid bodies with an atmosphere and
+Low-poly flora grows on solid bodies with an atmosphere and
 surface-water potential. Alongside the original eight forms, 50 additional
 shapes include branches, spirals, hollow tubes, fronds, caps, rings and
 creepers. Each planet selects three alien forms alongside the existing ground,
@@ -111,7 +111,7 @@ climate, biome and terrain slope restrict placement; icy, airless, dry and
 otherwise unsuitable areas remain barren. Conical trees require a temperate
 biome. A seeded three-dimensional patch field and fixed, jittered cube-face
 cells give plants stable positions and appearances independent of terrain
-chunk boundaries and traversal order. New saves record flora appearance version 2. Saves without an appearance version retain the previous eight-form version
+chunk boundaries and traversal order. New saves record flora appearance version 3. Saves without an appearance version retain the previous eight-form version
 1; placement, eligibility and the starting-patch rule are unchanged.
 
 In debug mode, the debug menu's flora search lists eligible planets and moons
@@ -126,23 +126,54 @@ subset to limit rendering and generation work. Regions load progressively and
 are retained briefly beyond the view distance. Their instanced meshes follow
 the published terrain triangles, including stitched boundaries, and are
 reprojected as terrain LOD changes. Reprojection uses a soft time budget, so
-an individual region can exceed it; regions
+an individual region can exceed it; candidate generation is divided into cell
+rows to limit per-frame work without changing placement. Regions
 without current terrain coverage remain hidden, but do not prevent covered
 regions or new flora from streaming. A large terrain transition may briefly
 hide regions awaiting reprojection. The standalone terrain inspection view
 still shows flora only on detailed chunks. Forms share geometry and a material,
 with one instance batch per form present in a region. Additional geometries
-are created on first use and retained until the body renderer is disposed. Plants have no colliders,
-interactions, resources or save records; loading regenerates them from the body
-seed and existing terrain and climate data. Shapes are illustrative rather
-than species, and do not yet adapt to weather or player changes.
+are created on first use and retained until the body renderer is disposed.
+In exploration, all built-in forms and enabled catalogue flora are eligible for
+collision while the player is on foot. Eligibility uses the largest dimension
+of the rendered geometry after its generated scale: under 2 metres is
+passable; 2 metres or larger can collide. The same rule covers medium, large
+and giant plants and does not change placement or saves.
+
+Each eligible plant uses up to four simple boxes derived from its visible
+components. Segments follow their orientation; hollow rings and tubes use
+separate pieces rather than a filled bounding box. For editor-created
+catalogue flora without collision metadata, each validated visual part supplies
+an oriented box with its full length and 65% of its width and depth. The four
+largest, spatially separated pieces are preferred. This conservative
+approximation can miss branches or thin details and can include some empty
+space; it is not a collider for every leaf.
+
+At most 96 nearby boxes are active, with at most eight added and 512 plants
+examined per 0.2-second update. Large or crowded patches may take several
+updates to fill, and some eligible plants may have no collider at the cap.
+Overlap checks defer each new shape near the player or ship. The verified
+starting patch's landing site and direct walking route to its target stay
+clear, while plants elsewhere in the patch can collide. A contacted shape stays
+in place during terrain reprojection until its updated pose can be applied
+safely. Colliders are transient and may be absent briefly as flora streams or
+reprojects. Plants have no harvesting, resources or save records; loading
+regenerates them from the body seed and existing terrain and climate data.
+Shapes are illustrative rather than species, and do not yet adapt to weather
+or player changes.
 
 For a repeatable manual check, open **Planetary Terrain** with seed
 `flora-demo-46` and select **Caelethen V Aster**. At the initial camera
 direction, approach or spawn on the surface to see temperate flora; move
 across LOD boundaries, depart and return, and compare the regenerated plants.
-Also check an airless body and verify that walking through plants does not
-affect movement or mining.
+Also check an airless body. This inspection view does not simulate flora
+collision. Start the game with `npm run start:debug` and seed `alpha`, open the
+debug menu with the key below Esc, and use **VISIT PATCH**. Land and go on foot
+on Velaorum V Boreal, then use **FIND NEAREST FLORA COLLIDER**; it reports the
+active form and its direction relative to the player. A `TREE` has a conical
+crown and narrow trunk: walk into its central trunk, not its foliage. The
+starting patch has trees outside the protected route and ship clearance. Wait
+for streaming, and compare with passable ground plants. Flora cannot be mined.
 
 To inspect all 58 forms and compare a repeatable synthetic flora-heavy scene,
 run `npx vite --config vite.renderer.config.mjs --host 127.0.0.1` and open
@@ -416,7 +447,8 @@ step physics or issue queries during that synchronous handoff. Step physics
 after publication to update Rapier's scene queries. `dispose()` releases all
 owned colliders and entities, and must precede disposal of the world or physics.
 An optional `canReplace(replacement)` callback can reject a fully constructed
-replacement before the old colliders are removed.
+replacement before the old colliders are removed. Unchanged terrain colliders
+are reused across handoffs; rejection removes only newly constructed shapes.
 
 By default collision resolution matches the render chunk, preserving the
 rendered triangles apart from Float32 physics rounding. An independently

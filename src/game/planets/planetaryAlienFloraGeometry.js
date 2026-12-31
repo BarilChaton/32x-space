@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { EXPANDED_FLORA_FORMS } from './planetaryFloraForms.js';
+import {
+  floraCollisionBox,
+  floraCollisionRing,
+  mergeFloraCollisionParts,
+} from './planetaryFloraCollisionGeometry.js';
 
 function color(geometry, shade = 1) {
   const values = new Float32Array(geometry.getAttribute('position').count * 3);
@@ -18,6 +23,19 @@ function segment(a, b, bottom = 0.16, top = 0.06, shade = 0.65) {
     bottom,
     direction.length(),
     5,
+  );
+  floraCollisionBox(
+    geometry,
+    from.clone().add(to).multiplyScalar(0.5),
+    new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      direction.clone().normalize(),
+    ),
+    new THREE.Vector3(
+      (bottom + top) * 0.4,
+      direction.length() / 2,
+      (bottom + top) * 0.4,
+    ),
   );
   geometry.applyQuaternion(
     new THREE.Quaternion().setFromUnitVectors(
@@ -45,6 +63,13 @@ function cone(at, radius, height, inverted = false, shade = 1) {
 
 function ring(at, radius, vertical = false) {
   const geometry = new THREE.TorusGeometry(radius, 0.12, 4, 10);
+  floraCollisionRing(
+    geometry,
+    new THREE.Vector3(...at),
+    radius,
+    0.08,
+    vertical,
+  );
   if (!vertical) geometry.rotateX(Math.PI / 2);
   geometry.translate(...at);
   return color(geometry, 0.9);
@@ -67,6 +92,15 @@ function tube(at, radius, height) {
     1,
     true,
   );
+  floraCollisionRing(
+    outer,
+    new THREE.Vector3(...at),
+    radius * 0.92,
+    radius * 0.13,
+    false,
+    height,
+  );
+  inner.userData.floraCollisionParts = [];
   const index = inner.index;
   for (let i = 0; i < index.count; i += 3) {
     const first = index.getX(i);
@@ -83,6 +117,8 @@ function tube(at, radius, height) {
   top.rotateX(-Math.PI / 2);
   top.translate(at[0], at[1] + height / 2, at[2]);
   const bottom = new THREE.RingGeometry(radius * 0.58, radius * 0.8, 7);
+  top.userData.floraCollisionParts = [];
+  bottom.userData.floraCollisionParts = [];
   bottom.rotateX(Math.PI / 2);
   bottom.translate(at[0], at[1] - height / 2, at[2]);
   return [
@@ -498,6 +534,7 @@ export function createAlienFloraGeometry(form) {
   }
   const parts = builders[form]();
   const geometry = mergeGeometries(parts);
+  if (geometry) mergeFloraCollisionParts(geometry, parts);
   for (const part of parts) part.dispose();
   if (!geometry) throw new Error(`Unable to merge flora geometry: ${form}`);
   return geometry;

@@ -18,6 +18,8 @@ import {
   terrainReliefBound,
 } from './planetaryTerrain.js';
 import { PlanetaryTerrainColliderManager } from './planetaryTerrainColliderManager.js';
+import { validateCatalogueRockAssets } from './planetaryCatalogueRocks.js';
+import { PlanetaryFloraColliders } from './planetaryFloraColliders.js';
 import {
   PlanetaryFlightDynamicsSystem,
   surfaceVelocity,
@@ -77,7 +79,7 @@ import {
   StationTradeRoute,
 } from '../economy/stationTradeRoute.js';
 import { StationTradeFleet } from '../economy/stationTradeFleet.js';
-import { buildExpandedPopulationFleet, } from '../economy/expandedTraderPopulation.js';
+import { buildExpandedPopulationFleet } from '../economy/expandedTraderPopulation.js';
 import { generateStationInitialStock } from '../economy/stationInitialStock.js';
 import { debugTeleport } from '../debug/debugControls.js';
 import {
@@ -85,7 +87,6 @@ import {
   savedFloraAppearanceVersion,
 } from './planetaryFlora.js';
 import { validateCatalogueFloraAssets } from './planetaryFloraRenderer.js';
-
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -114,7 +115,8 @@ export class PlanetaryExplorationEnvironment {
 
     if (
       this.homeStationOverride !== null &&
-      (typeof this.homeStationOverride !== 'string' || !this.homeStationOverride)
+      (typeof this.homeStationOverride !== 'string' ||
+        !this.homeStationOverride)
     ) {
       throw new TypeError('Invalid home station ID');
     }
@@ -171,15 +173,14 @@ export class PlanetaryExplorationEnvironment {
       assetCatalogueVersion: this.options.assetCatalogueVersion,
     });
     validateCatalogueFloraAssets(universe.assetCatalogue);
+    validateCatalogueRockAssets(universe.assetCatalogue);
     const startingLocation = initializeSettledStations(universe, generator, {
       includeStarter: this.stationStartMode === 'legacy',
       startingSystemVersion: this.startingSystemVersion,
     });
 
-    const {
-      systemId: initialSystemId,
-      bodyId: initialBodyId,
-    } = startingLocation;
+    const { systemId: initialSystemId, bodyId: initialBodyId } =
+      startingLocation;
     // Debug only. Derived by the starting rule, so never saved; null for
     // saves whose rule did not verify a patch.
     this.startingFloraPatch = startingLocation.floraPatch
@@ -189,10 +190,10 @@ export class PlanetaryExplorationEnvironment {
     if (this.stationStartMode === 'generated') {
       const selected = this.homeStationOverride
         ? universe.stations.find(
-          (station) =>
-            station.id === this.homeStationOverride &&
-            station.systemId === initialSystemId,
-        )
+            (station) =>
+              station.id === this.homeStationOverride &&
+              station.systemId === initialSystemId,
+          )
         : selectStartingStation(universe.stations, startingLocation);
 
       if (!selected) {
@@ -326,6 +327,30 @@ export class PlanetaryExplorationEnvironment {
         getSimulationTime: () => this.travel.currentPresentation.elapsed,
         getObserverPosition: (bodyId) => this.getObserverPosition(bodyId),
         prepareRenderCover: (leaves) => this.prepareSurfaceRenderCover(leaves),
+        getPerformanceSnapshot: () => {
+          const flight = this.travel.flight;
+          const player = this.engine.world.getComponent(
+            flight.player,
+            TransformComponent,
+          );
+          const ship = this.engine.world.getComponent(
+            flight.entity,
+            TransformComponent,
+          );
+          return {
+            onFoot: this.surface?.onFoot ?? false,
+            shipDistanceMetres:
+              player && ship
+                ? Number(player.position.distanceTo(ship.position).toFixed(1))
+                : null,
+            shipInteractionTargeted:
+              this.surface?.interactions?.currentTarget === flight.entity,
+            floraColliders: this.floraColliders?.active.size ?? 0,
+            terrainColliders: this.colliders?.active.size ?? 0,
+            physicsColliders: this.physics?.colliders.size ?? 0,
+            collisionError: this.error,
+          };
+        },
       },
     });
     this.activeSystemId = this.travel.navigation.currentSystemId;
@@ -341,12 +366,12 @@ export class PlanetaryExplorationEnvironment {
     this.starterStation =
       this.stationStartMode === 'legacy'
         ? new StarterStationVisual(this, {
-          systemId: initialSystemId,
-          bodyId: this.terrain.selectedBody.id,
-          seed,
-          // The starter station has its own layout history, which ends at 4.
-          layoutVersion: Math.min(this.stationLayoutVersion, 4),
-        })
+            systemId: initialSystemId,
+            bodyId: this.terrain.selectedBody.id,
+            seed,
+            // The starter station has its own layout history, which ends at 4.
+            layoutVersion: Math.min(this.stationLayoutVersion, 4),
+          })
         : null;
     this.stationVisuals = new StationVisuals(this.engine.scene, universe, this);
     this.stationVisuals.setActiveSystem(
@@ -405,10 +430,7 @@ export class PlanetaryExplorationEnvironment {
           );
 
           if (collision) {
-            collision.maxSweepStep = Math.min(
-              collision.maxSweepStep,
-              2,
-            );
+            collision.maxSweepStep = Math.min(collision.maxSweepStep, 2);
           }
         }
       },
@@ -434,10 +456,8 @@ export class PlanetaryExplorationEnvironment {
     });
     const controlledForTravel = () =>
       !this.stationDocking?.busy &&
-        (this.engine.world.getComponent(
-          flight.entity,
-          SpaceshipStateComponent,
-        )?.state ?? SpaceshipStateComponent.IN_FLIGHT) ===
+      (this.engine.world.getComponent(flight.entity, SpaceshipStateComponent)
+        ?.state ?? SpaceshipStateComponent.IN_FLIGHT) ===
         SpaceshipStateComponent.IN_FLIGHT
         ? flight.entity
         : null;
@@ -469,18 +489,18 @@ export class PlanetaryExplorationEnvironment {
         this.travel.jump.pending?.phase === 'alignment' ? status.warning : null;
       return {
         ...status,
-        velocity:
-          [PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
-            status.state,
-          )
-            ? telemetry.displayedSpeed
-            : status.velocity,
-        velocityReference:
-          [PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
-            status.state,
-          )
-            ? telemetry.velocityReference
-            : 'DRIVE',
+        velocity: [
+          PROPULSION_STATES.CONVENTIONAL,
+          PROPULSION_STATES.COOLDOWN,
+        ].includes(status.state)
+          ? telemetry.displayedSpeed
+          : status.velocity,
+        velocityReference: [
+          PROPULSION_STATES.CONVENTIONAL,
+          PROPULSION_STATES.COOLDOWN,
+        ].includes(status.state)
+          ? telemetry.velocityReference
+          : 'DRIVE',
         state:
           state === SpaceshipStateComponent.IN_FLIGHT ? status.state : state,
         warning:
@@ -521,6 +541,7 @@ export class PlanetaryExplorationEnvironment {
       fixedUpdate: (delta) => {
         this.updateCollisionCover();
         this.updateRockColliders(delta);
+        this.updateFloraColliders(delta);
         this.traffic.update(delta);
       },
       update: (delta, _input, alpha) => {
@@ -529,7 +550,8 @@ export class PlanetaryExplorationEnvironment {
         this.starterStation?.update(alpha);
         this.stationVisuals.update(
           alpha,
-          (bodyId, frameAlpha) => this.getRenderBodyPosition(bodyId, frameAlpha),
+          (bodyId, frameAlpha) =>
+            this.getRenderBodyPosition(bodyId, frameAlpha),
           this.stationDocking,
           (frameAlpha) =>
             this.engine.renderSystem.getInterpolatedTransform(
@@ -568,9 +590,9 @@ export class PlanetaryExplorationEnvironment {
   }
 
   /**
- * Creates markets with role-based stock for generated stations.
- * Existing saved inventories are restored separately.
- */
+   * Creates markets with role-based stock for generated stations.
+   * Existing saved inventories are restored separately.
+   */
   createStationMarket() {
     return new StationMarket({
       initialStockForStation: (stationId) => {
@@ -606,9 +628,9 @@ export class PlanetaryExplorationEnvironment {
   }
 
   /**
- * Station currently used for the initial production and storage services.
- * Legacy games use the original starter station.
- */
+   * Station currently used for the initial production and storage services.
+   * Legacy games use the original starter station.
+   */
   get homeStationId() {
     return this.homeStationOverride ?? this.starterStation.id;
   }
@@ -617,15 +639,15 @@ export class PlanetaryExplorationEnvironment {
   initializeStarterStationProduction() {
     this.generatedStationFacilities = new StationFacilities(
       this.stationStorage,
-      this.homeStationId
+      this.homeStationId,
     );
     this.marketProduction = new MarketProduction(
       this.stationMarket,
-      this.homeStationId
+      this.homeStationId,
     );
     this.marketConsumption = new MarketConsumption(
       this.stationMarket,
-      this.homeStationId
+      this.homeStationId,
     );
     this.marketTrader = new MarketTrader(
       this.stationMarket,
@@ -732,9 +754,10 @@ export class PlanetaryExplorationEnvironment {
   createStationTradeRoute(market, saved = null) {
     const universe = this.travel?.universe;
 
-    const route = saved == null
-      ? selectStationTradeRoute(universe, this.homeStationId)
-      : saved.route;
+    const route =
+      saved == null
+        ? selectStationTradeRoute(universe, this.homeStationId)
+        : saved.route;
 
     if (saved != null) {
       const validSystem =
@@ -754,7 +777,7 @@ export class PlanetaryExplorationEnvironment {
         !source ||
         !destination ||
         source.id === destination.id ||
-        ((saved.phase === 'buying' || saved.phase === 'returning')
+        (saved.phase === 'buying' || saved.phase === 'returning'
           ? source.systemId !== route.systemId
           : destination.systemId !== route.systemId) ||
         (saved.dockingPhase === 'travel' &&
@@ -779,7 +802,8 @@ export class PlanetaryExplorationEnvironment {
     const trader = new StationTradeRoute(market, route, {
       travelSeconds: this.options.routeTravelSeconds,
       intervalSeconds: this.options.routeTradeIntervalSeconds,
-      getReservations: (stationId) => this.getStationPortReservations(stationId),
+      getReservations: (stationId) =>
+        this.getStationPortReservations(stationId),
       chooseProfitableGoods: true,
       getStations: () => this.travel.universe.stations,
       universe: this.travel.universe,
@@ -823,7 +847,7 @@ export class PlanetaryExplorationEnvironment {
         !source ||
         !destination ||
         source.id === destination.id ||
-        ((saved.phase === 'buying' || saved.phase === 'returning')
+        (saved.phase === 'buying' || saved.phase === 'returning'
           ? source.systemId !== route.systemId
           : destination.systemId !== route.systemId) ||
         (saved.dockingPhase === 'travel' &&
@@ -843,7 +867,8 @@ export class PlanetaryExplorationEnvironment {
     const trader = new StationTradeRoute(market, route, {
       travelSeconds: this.options.routeTravelSeconds,
       intervalSeconds: this.options.routeTradeIntervalSeconds,
-      getReservations: (stationId) => this.getStationPortReservations(stationId),
+      getReservations: (stationId) =>
+        this.getStationPortReservations(stationId),
       traderId: 'second-route-trader',
       chooseProfitableGoods: true,
       getStations: () => this.travel.universe.stations,
@@ -896,7 +921,7 @@ export class PlanetaryExplorationEnvironment {
       body &&
       (attached ||
         transform.position.distanceTo(body.position) <
-        body.descriptor.radiusMetres * this.shipFrame.enterRadius);
+          body.descriptor.radiusMetres * this.shipFrame.enterRadius);
     return {
       systemVelocity,
       orbitalVelocity,
@@ -960,7 +985,7 @@ export class PlanetaryExplorationEnvironment {
         (body) =>
           body.id === destination.id ||
           astronomicalPosition.distanceTo(body.position) >
-          body.radiusMetres + 10_000,
+            body.radiusMetres + 10_000,
       );
       if (!clear) continue;
       const rotation = new THREE.Quaternion().setFromUnitVectors(
@@ -1081,9 +1106,8 @@ export class PlanetaryExplorationEnvironment {
         destination.position.relativeTo(parent.position),
       );
       const distance = transform.position.distanceTo(stationPosition);
-      const limit = station.id === this.stationAssistId
-        ? exitDistance
-        : enterDistance;
+      const limit =
+        station.id === this.stationAssistId ? exitDistance : enterDistance;
       if (distance > limit) continue;
       if (!nearest || distance < nearest.distance) {
         nearest = { station, destination, distance };
@@ -1121,7 +1145,11 @@ export class PlanetaryExplorationEnvironment {
       }
       return;
     }
-    const previous = getStationDestination(record, nearest.station, previousTime);
+    const previous = getStationDestination(
+      record,
+      nearest.station,
+      previousTime,
+    );
     if (!previous) {
       this.resetStationVelocityAssist();
       return;
@@ -1298,7 +1326,7 @@ export class PlanetaryExplorationEnvironment {
       this.planetEntity === null
         ? previousPosition
         : this.engine.world.getComponent(this.planetEntity, TransformComponent)
-          .position,
+            .position,
     );
     // A charging cruise ship stays with its departure frame.
     const released = flight.externalMovement && !this.cruiseHold;
@@ -1384,7 +1412,7 @@ export class PlanetaryExplorationEnvironment {
     const position =
       this.planetEntity !== null
         ? this.engine.world.getComponent(this.planetEntity, TransformComponent)
-          .position
+            .position
         : this.getBodyPosition(this.terrain.selectedBody.id);
     if (!position) return null;
     if (this.gravityBodyId !== this.terrain.selectedBody.id) {
@@ -1402,13 +1430,13 @@ export class PlanetaryExplorationEnvironment {
       rotation:
         this.planetEntity !== null
           ? this.engine.world.getComponent(
-            this.planetEntity,
-            TransformComponent,
-          ).rotation
+              this.planetEntity,
+              TransformComponent,
+            ).rotation
           : planetaryRotation(
-            this.terrain.selectedBody,
-            this.travel.currentPresentation.elapsed,
-          ).rotation,
+              this.terrain.selectedBody,
+              this.travel.currentPresentation.elapsed,
+            ).rotation,
       descriptor: this.terrain.descriptor,
       gravity: this.gravity,
       heightSampler: this.terrain.heightSampler,
@@ -1460,9 +1488,9 @@ export class PlanetaryExplorationEnvironment {
     const stats =
       data.stats === undefined
         ? {
-          miningRangeMetres: 8,
-          miningSeconds: 2,
-        }
+            miningRangeMetres: 8,
+            miningSeconds: 2,
+          }
         : data.stats;
 
     if (
@@ -1536,7 +1564,8 @@ export class PlanetaryExplorationEnvironment {
     gameState.marketConsumption = this.marketConsumption.serialize();
     gameState.marketTrader = this.marketTrader.serialize();
     gameState.stationTradeRoute = this.stationTradeRoute?.serialize() ?? null;
-    gameState.secondStationTradeRoute = this.secondStationTradeRoute?.serialize() ?? null;
+    gameState.secondStationTradeRoute =
+      this.secondStationTradeRoute?.serialize() ?? null;
     gameState.populationTradeFleet = this.populationTradeFleet.serialize();
     gameState.starterStationFacilities = {
       version: 1,
@@ -1573,22 +1602,22 @@ export class PlanetaryExplorationEnvironment {
 
     const restoredMarketProduction = new MarketProduction(
       restoredMarket,
-      this.homeStationId
+      this.homeStationId,
     );
 
     restoredMarketProduction.restore(
       gameState.stationMarket == null
         ? null
-        : gameState.marketProduction ?? null,
+        : (gameState.marketProduction ?? null),
     );
     const restoredMarketConsumption = new MarketConsumption(
       restoredMarket,
-      this.homeStationId
+      this.homeStationId,
     );
     restoredMarketConsumption.restore(
       gameState.stationMarket == null
         ? null
-        : gameState.marketConsumption ?? null,
+        : (gameState.marketConsumption ?? null),
     );
     const restoredMarketTrader = new MarketTrader(
       restoredMarket,
@@ -1596,9 +1625,12 @@ export class PlanetaryExplorationEnvironment {
       { intervalSeconds: this.options.traderIntervalSeconds },
     );
     restoredMarketTrader.restore(
-      gameState.stationMarket == null ? null : gameState.marketTrader ?? null,
+      gameState.stationMarket == null ? null : (gameState.marketTrader ?? null),
     );
-    if (gameState.stationTradeRoute != null && gameState.stationMarket == null) {
+    if (
+      gameState.stationTradeRoute != null &&
+      gameState.stationMarket == null
+    ) {
       throw new TypeError('Saved station trade route requires station markets');
     }
     const restoredStationTradeRoute = this.createStationTradeRoute(
@@ -1641,7 +1673,7 @@ export class PlanetaryExplorationEnvironment {
     const saved = gameState.starterStationFacilities;
     if (saved == null) {
       jobs = this.productionFacilities.map((facility, index) =>
-        index === 0 ? gameState.starterStationProduction ?? null : null,
+        index === 0 ? (gameState.starterStationProduction ?? null) : null,
       );
     } else {
       if (
@@ -1676,7 +1708,7 @@ export class PlanetaryExplorationEnvironment {
     restoredStorage.restore(gameState.stationStorage ?? null);
     const restoredFacilities = new StationFacilities(
       restoredStorage,
-      this.homeStationId
+      this.homeStationId,
     );
     restoredFacilities.restore(gameState.generatedStationFacilities ?? null);
     const previousFleet = new StationTradeFleet(
@@ -1850,9 +1882,9 @@ export class PlanetaryExplorationEnvironment {
     const world = this.engine.world;
     if (
       world.getComponent(ship, PersistentEntityComponent)?.id !==
-      saved.shipId ||
+        saved.shipId ||
       world.getComponent(player, PersistentEntityComponent)?.id !==
-      saved.playerId
+        saved.playerId
     ) {
       throw new Error('Saved pilot or ship does not match this universe.');
     }
@@ -1867,8 +1899,8 @@ export class PlanetaryExplorationEnvironment {
         this.starterStation?.id === dock.stationId
           ? this.starterStation
           : this.stationVisuals?.visuals.find(
-            (visual) => visual.id === dock.stationId,
-          );
+              (visual) => visual.id === dock.stationId,
+            );
       if (
         !station ||
         station.systemId !== saved.systemId ||
@@ -1910,7 +1942,8 @@ export class PlanetaryExplorationEnvironment {
           .add(new THREE.Vector3(0, collision.halfExtents.y + 2, 0))
           .applyQuaternion(station.group.quaternion);
         if (
-          expected.distanceTo(new THREE.Vector3(...dock.ship.position)) > 0.01 ||
+          expected.distanceTo(new THREE.Vector3(...dock.ship.position)) >
+            0.01 ||
           station.group.quaternion.angleTo(
             new THREE.Quaternion(...dock.ship.rotation),
           ) > 0.001
@@ -2048,32 +2081,22 @@ export class PlanetaryExplorationEnvironment {
       const localShipPosition = new THREE.Vector3(
         ...saved.position.planetLocal,
       );
-      const collision = world.getComponent(
-        ship,
-        VehicleCollisionComponent,
-      );
+      const collision = world.getComponent(ship, VehicleCollisionComponent);
 
       const distanceFromCentre = localShipPosition.length();
 
-      const direction = localShipPosition
-        .clone()
-        .normalize();
+      const direction = localShipPosition.clone().normalize();
 
-      const terrainHeight = this.terrain.heightSampler(
-        direction.toArray(),
-      );
+      const terrainHeight = this.terrain.heightSampler(direction.toArray());
 
       const localClearance =
-        distanceFromCentre -
-        body.descriptor.radiusMetres -
-        terrainHeight;
+        distanceFromCentre - body.descriptor.radiusMetres - terrainHeight;
 
       const safelyAboveTerrain =
         collision &&
         Number.isFinite(terrainHeight) &&
         Number.isFinite(localClearance) &&
-        localClearance >
-        collision.halfExtents.length() + 20_000;
+        localClearance > collision.halfExtents.length() + 20_000;
 
       if (
         !dock &&
@@ -2104,15 +2127,17 @@ export class PlanetaryExplorationEnvironment {
       world.getComponent(ship, TransformComponent).rotation,
     );
     if (dock) {
-      if (dockStation === this.starterStation) this.starterStation.updateColliders();
+      if (dockStation === this.starterStation)
+        this.starterStation.updateColliders();
       else this.stationVisuals.updateColliders();
       this.physics.fixedUpdate(1 / 60);
       if (
         (dockStation === this.starterStation &&
           this.starterStation.colliderEntities.size !==
-          this.starterStation.solidParts.length) ||
+            this.starterStation.solidParts.length) ||
         (dockStation !== this.starterStation &&
-          dockStation.colliderEntities.size !== dockStation.solidParts.length) ||
+          dockStation.colliderEntities.size !==
+            dockStation.solidParts.length) ||
         !this.physics.boxClear(
           ship,
           world.getComponent(ship, TransformComponent).position,
@@ -2138,8 +2163,9 @@ export class PlanetaryExplorationEnvironment {
           : character.config.standingHalfHeight;
         if (dockStation !== this.starterStation) {
           const inverse = dockStation.group.quaternion.clone().invert();
-          const local = new THREE.Vector3(...dock.player.position)
-            .applyQuaternion(inverse);
+          const local = new THREE.Vector3(
+            ...dock.player.position,
+          ).applyQuaternion(inverse);
           const up = new THREE.Vector3(0, 1, 0)
             .applyQuaternion(playerPose.rotation)
             .applyQuaternion(inverse);
@@ -2189,8 +2215,12 @@ export class PlanetaryExplorationEnvironment {
   }
 
   async restorePlanetaryExplorationGameState(gameState) {
-    if (savedFloraAppearanceVersion(gameState) !== this.floraAppearanceVersion) {
-      throw new Error('Saved flora appearance version does not match the environment.');
+    if (
+      savedFloraAppearanceVersion(gameState) !== this.floraAppearanceVersion
+    ) {
+      throw new Error(
+        'Saved flora appearance version does not match the environment.',
+      );
     }
     const saved = validatePlanetaryExplorationSave(
       gameState?.planetaryExploration,
@@ -2221,9 +2251,7 @@ export class PlanetaryExplorationEnvironment {
       const observer = onFoot ? player : ship;
 
       const distanceFromCentre =
-        body && observer
-          ? observer.position.distanceTo(body.position)
-          : null;
+        body && observer ? observer.position.distanceTo(body.position) : null;
 
       console.log('Terrain restore diagnostic', {
         onFoot,
@@ -2238,16 +2266,14 @@ export class PlanetaryExplorationEnvironment {
           body && distanceFromCentre !== null
             ? distanceFromCentre - body.descriptor.radiusMetres
             : null,
-        reliefBound: body
-          ? terrainReliefBound(body.descriptor)
-          : null,
+        reliefBound: body ? terrainReliefBound(body.descriptor) : null,
       });
     } catch (error) {
       console.error('Unable to collect restore diagnostic:', error);
     }
 
     const deadline = performance.now() + 90_000;
-    for (; ;) {
+    for (;;) {
       if (this.disposed) throw new Error('Surface loading was cancelled.');
       const diagnostics = this.terrain.getDiagnostics();
       if (
@@ -2255,7 +2281,7 @@ export class PlanetaryExplorationEnvironment {
         this.terrain.targetKey === this.terrain.pendingTargetKey &&
         diagnostics.maximumVertexSpacingMetres !== null &&
         diagnostics.maximumVertexSpacingMetres <=
-        this.terrain.config.targetVertexSpacingMetres * 1.5
+          this.terrain.config.targetVertexSpacingMetres * 1.5
       ) {
         this.updateCollisionCover();
         if (this.error) throw new Error(this.error);
@@ -2272,13 +2298,13 @@ export class PlanetaryExplorationEnvironment {
         );
         const margin = this.surface.onFoot
           ? this.surface.character.config.radius +
-          this.surface.character.config.stepWidth
+            this.surface.character.config.stepWidth
           : this.engine.world
-            .getComponent(
-              this.travel.flight.entity,
-              VehicleCollisionComponent,
-            )
-            .halfExtents.length();
+              .getComponent(
+                this.travel.flight.entity,
+                VehicleCollisionComponent,
+              )
+              .halfExtents.length();
         if (this.colliders?.covers(local, margin)) {
           this.physics.fixedUpdate(1 / 60);
           if (this.surface.onFoot) {
@@ -2506,6 +2532,63 @@ export class PlanetaryExplorationEnvironment {
     this.colliders = null;
   }
 
+  updateFloraColliders(delta) {
+    const stream = this.terrain?.floraStream;
+    if (
+      !this.physics ||
+      this.planetEntity === null ||
+      !stream ||
+      !this.surface?.onFoot ||
+      this.surface.stationOnFoot ||
+      this.terrain.selectedBody?.id !== this.planetFrameBodyId
+    ) {
+      this.clearFloraColliders();
+      return;
+    }
+    if (this.floraColliders && this.floraColliders.stream !== stream) {
+      this.clearFloraColliders();
+    }
+    if (!this.floraColliders) {
+      const patch = this.startingFloraPatch;
+      this.floraColliders = new PlanetaryFloraColliders({
+        world: this.engine.world,
+        physics: this.physics,
+        planetEntity: this.planetEntity,
+        stream,
+        patch:
+          patch?.systemId === this.activeSystemId &&
+          patch.bodyId === this.planetFrameBodyId
+            ? patch
+            : null,
+      });
+    }
+    const world = this.engine.world;
+    const shipEntity = this.travel.flight.entity;
+    const player = world.getComponent(
+      this.travel.flight.player,
+      TransformComponent,
+    );
+    const ship = world.getComponent(shipEntity, TransformComponent);
+    const collision = world.getComponent(shipEntity, VehicleCollisionComponent);
+    if (!player || !ship || !collision) {
+      this.clearFloraColliders();
+      return;
+    }
+    const config = this.surface.character.config;
+    this.floraColliders.update(
+      delta,
+      player,
+      ship,
+      config.standingHalfHeight + config.radius + config.offset,
+      collision.halfExtents.length() + 3,
+    );
+  }
+
+  clearFloraColliders() {
+    this.floraColliders?.dispose();
+    this.floraColliders = null;
+  }
+
   updateRockColliders(delta) {
     const world = this.engine.world;
     const regions = this.terrain?.rockStream?.regions;
@@ -2575,10 +2658,7 @@ export class PlanetaryExplorationEnvironment {
       for (let index = 0; index < rocks.count; index += 1) {
         const rock = rocks.userData.rockResources?.[index];
 
-        if (
-          rock?.id &&
-          this.suitInventory.isRockDepleted(rock.id)
-        ) {
+        if (rock?.id && this.suitInventory.isRockDepleted(rock.id)) {
           continue;
         }
 
@@ -2713,6 +2793,7 @@ export class PlanetaryExplorationEnvironment {
   }
 
   releasePlanetFrame() {
+    this.clearFloraColliders();
     this.clearRockColliders();
     this.releaseCollisionCover();
     if (this.planetEntity !== null) {

@@ -114,15 +114,33 @@ export class PlanetaryTerrainColliderManager {
     for (const node of selected) {
       const source = getChunk(node.id);
       if (!source) return false;
-      prepared.push(this.prepare(node, source, edges.get(node.id) ?? []));
+      const nodeEdges = edges.get(node.id) ?? [];
+      const edgeKey = nodeEdges.join(',');
+      const previous = this.active.get(node.id);
+      if (previous?.source === source && previous.edgeKey === edgeKey) {
+        prepared.push(previous);
+      } else {
+        prepared.push({
+          ...this.prepare(node, source, nodeEdges),
+          source,
+          edgeKey,
+        });
+      }
     }
     const replacement = new Map();
+    const created = new Map();
     try {
       for (const geometry of prepared) {
+        if (geometry.entity !== undefined) {
+          replacement.set(geometry.id, geometry);
+          continue;
+        }
         const entity = this.world.createEntity(
           `Planet terrain collider ${geometry.id}`,
         );
-        replacement.set(geometry.id, { ...geometry, entity });
+        const entry = { ...geometry, entity };
+        replacement.set(geometry.id, entry);
+        created.set(geometry.id, entry);
         const parent = this.world.getComponent(
           this.planetEntity,
           TransformComponent,
@@ -154,14 +172,17 @@ export class PlanetaryTerrainColliderManager {
         );
       }
       if (canReplace && !canReplace(replacement)) {
-        this.release(replacement);
+        this.release(created);
         return false;
       }
     } catch (error) {
-      this.release(replacement);
+      this.release(created);
       throw error;
     }
-    this.release(this.active);
+    const obsolete = new Map(
+      [...this.active].filter(([id, entry]) => replacement.get(id) !== entry),
+    );
+    this.release(obsolete);
     this.active = replacement;
     this.key = key;
     this.coverageDirection = direction;

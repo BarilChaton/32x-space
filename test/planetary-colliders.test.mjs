@@ -230,6 +230,51 @@ test('LOD handoff waits for every replacement and releases old colliders', async
   close(f);
 });
 
+test('partial cover handoffs reuse unchanged colliders and roll back only new ones', async () => {
+  const leaves = createSphericalQuadtree(descriptor.planetId).flatMap(
+    subdivideSphericalNode,
+  );
+  const split = leaves.find((node) => node.face === 'positive-z');
+  const children = subdivideSphericalNode(split);
+  const nextLeaves = leaves.flatMap((node) =>
+    node === split ? children : [node],
+  );
+  const f = await fixture([...leaves, ...children]);
+  const getChunk = (id) => f.sources.get(id);
+  assert.equal(f.manager.update(leaves, f.observer, getChunk), true);
+  const original = new Map(f.manager.active);
+  assert.ok(original.has(split.id));
+  const moved = f.observer.clone().add(new THREE.Vector3(60, 0, 0));
+  let retained = [];
+  assert.equal(
+    f.manager.update(nextLeaves, moved, getChunk, {
+      canReplace: (replacement) => {
+        retained = [...replacement].filter(
+          ([id, entry]) => original.get(id) === entry,
+        );
+        assert.ok(retained.length > 0);
+        assert.ok([...replacement.keys()].some((id) => !original.has(id)));
+        return false;
+      },
+    }),
+    false,
+  );
+  assert.deepEqual(f.manager.active, original);
+  assert.equal(f.physics.colliders.size, original.size);
+  const [changedId, changedEntry] = retained.shift();
+  f.sources.set(changedId, { ...f.sources.get(changedId) });
+  assert.equal(f.manager.update(nextLeaves, moved, getChunk), true);
+  assert.notEqual(f.manager.active.get(changedId), changedEntry);
+  assert.ok(!f.world.entities.has(changedEntry.entity));
+  for (const [id, entry] of retained) {
+    assert.equal(f.manager.active.get(id), entry);
+    assert.ok(f.world.entities.has(entry.entity));
+  }
+  assert.ok(!f.world.entities.has(original.get(split.id).entity));
+  assert.equal(f.physics.colliders.size, f.manager.active.size);
+  close(f);
+});
+
 test('neighboring terrain colliders meet at a cube-face boundary', async () => {
   const leaves = createSphericalQuadtree(descriptor.planetId).flatMap(
     subdivideSphericalNode,

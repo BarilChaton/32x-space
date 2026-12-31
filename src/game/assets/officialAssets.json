@@ -221,6 +221,39 @@
     }
   },
   {
+    "id": "rock-fieldstone",
+    "version": "1",
+    "category": "rocks",
+    "procedural": true,
+    "compatibility": { "usage": "surface-rock-v1", "floraAppearanceVersions": [] },
+    "document": {
+      "schema": "32x-space-asset",
+      "version": 1,
+      "kind": "design",
+      "id": "rock-fieldstone",
+      "name": "Fieldstone",
+      "category": "rocks",
+      "parts": [
+        {
+          "id": "stone",
+          "type": "rock",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0],
+          "scale": [1, 1, 1],
+          "shape": {
+            "width": 1,
+            "height": 1,
+            "length": 1,
+            "taper": 1,
+            "angle": 0
+          },
+          "color": "#857f73",
+          "attachment": null
+        }
+      ]
+    }
+  },
+  {
     "schema": "32x-space-asset",
     "version": 1,
     "kind": "design",

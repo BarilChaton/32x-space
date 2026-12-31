@@ -108,6 +108,19 @@ test('flora is deterministic across visits and LOD ownership, with patchy varied
   assert.deepEqual(generate({ ...tile, maximumVertexSpacingMetres: 6 }), []);
 });
 
+test('incremental flora rows preserve complete ordered output, including filtered giants', () => {
+  const generate = generator({ appearanceVersion: '3' });
+  const rows = 2 ** (floraCellLevel(radiusMetres) - tile.level);
+  for (const acceptCell of [undefined, (id) => hashSeed(id) % 8 === 0]) {
+    const whole = generate(tile, { acceptCell });
+    const incremental = Array.from({ length: rows }, (_, cellRow) =>
+      generate(tile, { acceptCell, cellRow }),
+    ).flat();
+    assert.deepEqual(incremental, whole);
+  }
+  assert.throws(() => generate(tile, { cellRow: rows }), RangeError);
+});
+
 test('kilometre flora regions cover cube-face centres, edges and corners', () => {
   for (const radius of [4096, 6371000]) {
     const level = Math.max(0, floraCellLevel(radius) - 5);

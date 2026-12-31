@@ -45,6 +45,8 @@ import {
   isFloraEligible,
 } from '../game/planets/planetaryFlora.js';
 import { createRockGeometry } from '../game/planets/planetaryRockGeometry.js';
+import { createCatalogueRockGeometry } from '../game/planets/planetaryCatalogueRocks.js';
+import { selectCatalogueAsset } from '../game/assets/assetCatalogue.js';
 import { PlanetaryFloraRenderer } from '../game/planets/planetaryFloraRenderer.js';
 import { PlanetaryFloraStream } from '../game/planets/planetaryFloraStream.js';
 import {
@@ -2495,11 +2497,28 @@ export class PlanetaryTerrainDemo {
     const rockCount = layout.length;
     const expanded = this.exploration?.startingSystemVersion === '4';
     const shape = surfaceRockShape(this.descriptor.seed, face, level, x, y);
-    if (expanded && !stream.geometries.has(shape)) {
-      stream.geometries.set(shape, createRockGeometry(shape));
+    const catalogue = this.universe?.assetCatalogue ?? [];
+    const hasCatalogueRocks = catalogue.some(
+      (asset) => asset.category === 'rocks' && asset.procedural,
+    );
+    const asset = hasCatalogueRocks
+      ? selectCatalogueAsset(
+          catalogue,
+          'rocks',
+          this.descriptor.seed,
+          `${face}/${level}/${x}/${y}`,
+          { surfaceRockVersion: '1' },
+        )
+      : null;
+    const geometryKey = asset ? `catalogue:${asset.id}@${asset.version}` : shape;
+    if ((asset || expanded) && !stream.geometries.has(geometryKey)) {
+      stream.geometries.set(
+        geometryKey,
+        asset ? createCatalogueRockGeometry(asset) : createRockGeometry(shape),
+      );
     }
     const rocks = new THREE.InstancedMesh(
-      expanded ? stream.geometries.get(shape) : stream.geometry,
+      asset || expanded ? stream.geometries.get(geometryKey) : stream.geometry,
       stream.material,
       rockCount,
     );

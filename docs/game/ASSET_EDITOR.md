@@ -2,8 +2,8 @@
 
 From the main menu choose **ASSET EDITOR**. It is an offline visual authoring
 tool, separate from game saves. Editor exports are not automatically loaded
-into gameplay, even if basic warnings are clear. A reviewed official flora
-sample is bundled through the [asset catalogue](./ASSET_CATALOGUE.md).
+into gameplay, even if basic warnings are clear. Reviewed official flora and
+rock samples are bundled through the [asset catalogue](./ASSET_CATALOGUE.md).
 
 ## Try it
 
@@ -91,6 +91,6 @@ future tooling, not a promise of gameplay compatibility.
 Flyable ships still need physics, flight/cockpit integration and gameplay
 validation. Walkable stations need real interiors, docking, collision and
 doorway topology. Most procedural assets still need generator integration and gameplay-specific
-validation. The official catalogue supports visual-only flora; rocks still
-need integration with placement and mining. Displays are visual placeholders.
+validation. The official catalogue supports flora and constrained surface rocks;
+ship, cockpit and station examples remain disabled. Displays are visual placeholders.
 No general collision generation or player mod loader is included.

@@ -34,6 +34,7 @@ import {
 import { SaveManager } from '../src/engine/persistence/saveManager.js';
 import { createDefaultSerializationRegistry } from '../src/engine/persistence/serializationRegistry.js';
 import { createSaveStorage } from '../src/main/saveStorage.js';
+import { SuitInventory } from '../src/game/resources/suitInventory.js';
 
 const catalogue = loadAssetCatalogue('1');
 const flora = catalogue.find((record) => record.id === 'flora-stemleaf');
@@ -261,6 +262,8 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
   const generator = new UniverseGenerator({ starSystemCount: 12 });
   const world = generator.generate('catalogue-save');
   const navigation = new NavigationState(world);
+  const inventory = new SuitInventory();
+  inventory.collectRock('saved-rock', 'stone', 1);
   const directory = await mkdtemp(
     path.join(os.tmpdir(), '32x-catalogue-save-'),
   );
@@ -273,14 +276,17 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
     await manager.create('catalogue-test', {
       manifest: world.manifest,
       world: { entities: [] },
-      gameState: { navigation: navigation.serialize() },
+      gameState: {
+        navigation: navigation.serialize(),
+        suitInventory: inventory.serialize(),
+      },
     });
     saved = (await manager.load('catalogue-test', { restore: false })).save;
     manager.dispose();
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-  assert.equal(saved.manifest.generatorVersions.assetCatalogue, '1');
+  assert.equal(saved.manifest.generatorVersions.assetCatalogue, '2');
   const restored = generator.generate(
     saved.manifest.masterSeed,
     saved.manifest.configuration,
@@ -293,6 +299,17 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
     true,
   );
   assert.deepEqual(restored.systems, world.systems);
+  const restoredInventory = new SuitInventory();
+  restoredInventory.restore(saved.gameState.suitInventory);
+  assert.equal(restoredInventory.isRockDepleted('saved-rock'), true);
+  const rockChoice = (assets) =>
+    selectCatalogueAsset(assets, 'rocks', 'body-seed', 'face/7/64/64', {
+      surfaceRockVersion: '1',
+    }).id;
+  assert.equal(
+    rockChoice(restored.assetCatalogue),
+    rockChoice(world.assetCatalogue),
+  );
   assert.deepEqual(
     floraGenerator(restored.assetCatalogue)(tile),
     floraGenerator(world.assetCatalogue)(tile),
@@ -314,6 +331,19 @@ test('catalogue version round-trips through save storage and legacy worlds stay 
     floraGenerator([])(tile),
   );
   assert.equal(new NavigationState(world).restore(oldNav), false);
+  const versionOne = generator.generate('catalogue-save', undefined, {
+    assetCatalogueVersion: '1',
+  });
+  assert.equal(
+    versionOne.assetCatalogue.some(
+      (asset) => asset.category === 'rocks' && asset.procedural,
+    ),
+    false,
+  );
+  assert.deepEqual(
+    floraGenerator(versionOne.assetCatalogue)(tile),
+    floraGenerator(world.assetCatalogue)(tile),
+  );
   assert.throws(
     () =>
       generator.generate('catalogue-save', undefined, {

@@ -30,6 +30,7 @@ import {
 import {
   validateCatalogueFloraAssets,
 } from './game/planets/planetaryFloraRenderer.js';
+import { validateCatalogueRockAssets } from './game/planets/planetaryCatalogueRocks.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
@@ -1262,7 +1263,9 @@ const handlePlanetaryLoad = () =>
       save.manifest.generatorVersions,
       save.gameState.navigation.generatorVersions,
     );
-    validateCatalogueFloraAssets(loadAssetCatalogue(assetCatalogueVersion));
+    const catalogue = loadAssetCatalogue(assetCatalogueVersion);
+    validateCatalogueFloraAssets(catalogue);
+    validateCatalogueRockAssets(catalogue);
     if (
       typeof terrainVersion !== 'string' ||
       save.gameState.navigation.generatorVersions?.planetaryTerrain !==

@@ -26,6 +26,20 @@ export class PlanetaryPerformanceOverlay {
     this.lastRefreshAt = 0;
     this.gcEvents = 0;
     this.gcDurationMs = 0;
+    this.slowFrames = [];
+    this.slowFrameCount = 0;
+    this.runtimeErrorCount = 0;
+    this.lastRuntimeError = null;
+    this.onRuntimeError = (event) => {
+      this.runtimeErrorCount += 1;
+      this.lastRuntimeError = String(
+        event.message ??
+          event.reason?.message ??
+          event.reason ??
+          'Unknown error',
+      ).slice(0, 300);
+    };
+    this.eventTarget = typeof window === 'undefined' ? null : window;
     this.gpuExtension = null;
     this.gl = null;
     this.originalRender = null;
@@ -35,6 +49,11 @@ export class PlanetaryPerformanceOverlay {
     this.setEnabled(this.enabled);
     this.observeGarbageCollection();
     this.installRendererTiming();
+    this.eventTarget?.addEventListener('error', this.onRuntimeError);
+    this.eventTarget?.addEventListener(
+      'unhandledrejection',
+      this.onRuntimeError,
+    );
   }
 
   observeGarbageCollection() {
@@ -91,14 +110,62 @@ export class PlanetaryPerformanceOverlay {
   update(cpuUpdateMs) {
     const now = performance.now();
     if (this.lastFrameAt !== null) {
-      this.frameTimes[this.frameIndex] = now - this.lastFrameAt;
+      const interval = now - this.lastFrameAt;
+      this.frameTimes[this.frameIndex] = interval;
       this.frameIndex = (this.frameIndex + 1) % this.frameTimes.length;
       this.frameCount = Math.min(this.frameCount + 1, this.frameTimes.length);
+      if (interval >= 250) this.recordSlowFrame(now, interval, cpuUpdateMs);
     }
     this.lastFrameAt = now;
     this.lastUpdateCpuMs = cpuUpdateMs;
     this.collectGpuQueries();
     if (this.enabled && now - this.lastRefreshAt >= 250) this.refresh(now);
+  }
+
+  recordSlowFrame(now, interval, cpuUpdateMs) {
+    const renderer = this.engine.renderer.renderer;
+    const memory = performance.memory;
+    const context = this.demo.exploration?.getPerformanceSnapshot?.() ?? null;
+    let failedTerrainChunks = 0;
+    for (const chunk of this.demo.chunkManager?.chunks.values() ?? []) {
+      if (chunk.state === 'failed') failedTerrainChunks += 1;
+    }
+    this.slowFrameCount += 1;
+    this.slowFrames.push({
+      elapsedSeconds: Number((now / 1000).toFixed(1)),
+      intervalMs: Number(interval.toFixed(1)),
+      currentTerrainUpdateMs: Number(cpuUpdateMs.toFixed(1)),
+      previousTerrainUpdateMs: Number(this.lastUpdateCpuMs.toFixed(1)),
+      previousRenderCpuMs: Number(this.lastRenderCpuMs.toFixed(1)),
+      recentGpuMs: this.enabled ? (this.gpuTimes.at(-1) ?? null) : null,
+      gpuTimingEnabled: this.enabled,
+      simulationPaused: this.engine.simulationPaused,
+      visibility:
+        typeof document === 'undefined' ? null : document.visibilityState,
+      visibleTerrainChunks: this.demo.currentVisibleIds.size,
+      failedTerrainChunks,
+      floraRegions: this.demo.floraStream?.regions.size ?? 0,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      heapBytes: memory?.usedJSHeapSize ?? null,
+      context,
+    });
+    if (this.slowFrames.length > 8) this.slowFrames.shift();
+  }
+
+  /** Returns a bounded, local report of severe frame intervals. */
+  getSlowFrameReport() {
+    return JSON.stringify(
+      {
+        thresholdMs: 250,
+        total: this.slowFrameCount,
+        runtimeErrorCount: this.runtimeErrorCount,
+        lastRuntimeError: this.lastRuntimeError,
+        recent: this.slowFrames,
+      },
+      null,
+      2,
+    );
   }
 
   collectGpuQueries() {
@@ -193,6 +260,11 @@ export class PlanetaryPerformanceOverlay {
 
   dispose() {
     this.toggle?.removeEventListener('change', this.boundChange);
+    this.eventTarget?.removeEventListener('error', this.onRuntimeError);
+    this.eventTarget?.removeEventListener(
+      'unhandledrejection',
+      this.onRuntimeError,
+    );
     this.gcObserver?.disconnect();
     if (this.originalRender) {
       this.engine.renderer.render = this.originalRender;

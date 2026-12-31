@@ -3,6 +3,7 @@ import {
   debugDestinations,
   debugTeleport,
   findFloraWorlds,
+  nearestActiveFloraCollider,
   startingFloraDestination,
 } from './debugControls.js';
 
@@ -21,10 +22,7 @@ export class DebugMenu {
 
     this.root = document.createElement('section');
 
-    this.root.setAttribute(
-      'aria-label',
-      'Debug menu',
-    );
+    this.root.setAttribute('aria-label', 'Debug menu');
 
     this.root.hidden = true;
 
@@ -141,6 +139,11 @@ export class DebugMenu {
 
       <p data-flora-status aria-live="polite"></p>
 
+      <button type="button" data-action="find-flora-collider">
+        FIND NEAREST FLORA COLLIDER
+      </button>
+      <p data-flora-collider-status aria-live="polite"></p>
+
       <p>
         Teleport works in the current system only; jump to other systems
         normally. Eligibility is planet-wide: there may be no plants at the
@@ -179,6 +182,11 @@ export class DebugMenu {
 
       <h2>DIAGNOSTICS</h2>
 
+      <button type="button" data-action="slow-frame-report">
+        SHOW RECENT SLOW FRAMES
+      </button>
+      <pre class="debug-log" data-slow-frame-report aria-live="polite"></pre>
+
       <div class="debug-diagnostics"></div>
     `;
 
@@ -186,13 +194,9 @@ export class DebugMenu {
 
     document.body.append(this.root);
 
-    this.destination = this.root.querySelector(
-      '#debug-destination',
-    );
+    this.destination = this.root.querySelector('#debug-destination');
 
-    this.speed = this.root.querySelector(
-      '#debug-speed',
-    );
+    this.speed = this.root.querySelector('#debug-speed');
 
     this.floraSelect = this.root.querySelector('#debug-flora');
     this.floraStatus = this.root.querySelector('[data-flora-status]');
@@ -200,23 +204,21 @@ export class DebugMenu {
       '[data-action="teleport-flora"]',
     );
     this.floraWorlds = [];
+    this.floraColliderStatus = this.root.querySelector(
+      '[data-flora-collider-status]',
+    );
 
     this.patchStatus = this.root.querySelector('[data-patch-status]');
     this.patchTeleport = this.root.querySelector(
       '[data-action="teleport-patch"]',
     );
 
-    this.command = this.root.querySelector(
-      '#debug-command',
-    );
+    this.command = this.root.querySelector('#debug-command');
 
-    this.log = this.root.querySelector(
-      '.debug-log',
-    );
+    this.log = this.root.querySelector('.debug-log');
 
-    this.diagnostics = this.root.querySelector(
-      '.debug-diagnostics',
-    );
+    this.diagnostics = this.root.querySelector('.debug-diagnostics');
+    this.slowFrameReport = this.root.querySelector('[data-slow-frame-report]');
 
     // Move existing diagnostic controls into this menu.
     // Markers let dispose() return them to their original places.
@@ -225,13 +227,9 @@ export class DebugMenu {
     const diagnosticElements = [
       document.querySelector('#fps-counter'),
 
-      demo.travel.hud.root.querySelector(
-        '.navigation-hud__diagnostics',
-      ),
+      demo.travel.hud.root.querySelector('.navigation-hud__diagnostics'),
 
-      document.querySelector(
-        '#planetary-terrain-panel',
-      ),
+      document.querySelector('#planetary-terrain-panel'),
     ];
 
     for (const element of diagnosticElements) {
@@ -241,10 +239,7 @@ export class DebugMenu {
         'debug diagnostics original position',
       );
 
-      element.parentNode.insertBefore(
-        marker,
-        element,
-      );
+      element.parentNode.insertBefore(marker, element);
 
       this.relocated.push({
         element,
@@ -255,10 +250,7 @@ export class DebugMenu {
     }
 
     this.onKeyDown = (event) => {
-      if (
-        event.code !== 'Backquote' ||
-        event.isComposing
-      ) {
+      if (event.code !== 'Backquote' || event.isComposing) {
         return;
       }
 
@@ -270,11 +262,15 @@ export class DebugMenu {
       this.setOpen(!this.open);
     };
 
-    window.addEventListener(
-      'keydown',
-      this.onKeyDown,
-      true,
-    );
+    window.addEventListener('keydown', this.onKeyDown, true);
+
+    this.root
+      .querySelector('[data-action="slow-frame-report"]')
+      .addEventListener('click', () => {
+        this.slowFrameReport.textContent =
+          this.demo.terrain?.performanceOverlay?.getSlowFrameReport() ??
+          'SLOW-FRAME DIAGNOSTICS UNAVAILABLE.';
+      });
 
     this.root
       .querySelector('[data-action="teleport"]')
@@ -282,12 +278,9 @@ export class DebugMenu {
         try {
           const targets = debugDestinations(this.demo);
 
-          const target =
-            targets[Number(this.destination.value)];
+          const target = targets[Number(this.destination.value)];
 
-          this.write(
-            debugTeleport(this.demo, target),
-          );
+          this.write(debugTeleport(this.demo, target));
         } catch (error) {
           this.write(`ERROR: ${error.message}`);
         }
@@ -306,6 +299,17 @@ export class DebugMenu {
     this.floraSelect.addEventListener('change', () => {
       this.updateFloraTeleport();
     });
+
+    this.root
+      .querySelector('[data-action="find-flora-collider"]')
+      .addEventListener('click', () => {
+        const shape = nearestActiveFloraCollider(this.demo);
+        this.floraColliderStatus.textContent = shape
+          ? `${shape.form.toUpperCase()}: ${Math.round(shape.distance)} M AWAY, ` +
+            `${Math.abs(Math.round(shape.forward))} M ${shape.forward >= 0 ? 'AHEAD' : 'BEHIND'}, ` +
+            `${Math.abs(Math.round(shape.right))} M ${shape.right >= 0 ? 'RIGHT' : 'LEFT'}.`
+          : 'NO ACTIVE FLORA COLLIDER NEARBY. GO ON FOOT AND WAIT FOR FLORA TO STREAM.';
+      });
 
     this.floraTeleport.addEventListener('click', () => {
       try {
@@ -334,17 +338,15 @@ export class DebugMenu {
       this.run(`time ${this.speed.value}`);
     });
 
-    this.root
-      .querySelector('form')
-      .addEventListener('submit', (event) => {
-        event.preventDefault();
+    this.root.querySelector('form').addEventListener('submit', (event) => {
+      event.preventDefault();
 
-        const text = this.command.value;
+      const text = this.command.value;
 
-        this.command.value = '';
+      this.command.value = '';
 
-        this.run(text);
-      });
+      this.run(text);
+    });
   }
 
   showFloraWorlds(worlds) {
@@ -368,8 +370,7 @@ export class DebugMenu {
 
     const local = worlds.filter((item) => item.inCurrentSystem).length;
 
-    this.floraStatus.textContent =
-      `${worlds.length} eligible worlds, ${local} in the current system.`;
+    this.floraStatus.textContent = `${worlds.length} eligible worlds, ${local} in the current system.`;
 
     this.updateFloraTeleport();
   }
@@ -401,13 +402,9 @@ export class DebugMenu {
     try {
       this.write(`> ${line}`);
 
-      this.write(
-        debugCommand(this.demo, line),
-      );
+      this.write(debugCommand(this.demo, line));
 
-      this.speed.value = String(
-        this.demo.engine.debugTimeScale ?? 1,
-      );
+      this.speed.value = String(this.demo.engine.debugTimeScale ?? 1);
     } catch (error) {
       this.write(`ERROR: ${error.message}`);
     }
@@ -423,9 +420,7 @@ export class DebugMenu {
 
       this.input.activateContext(CONTEXT);
 
-      if (
-        document.pointerLockElement === this.input.canvas
-      ) {
+      if (document.pointerLockElement === this.input.canvas) {
         document.exitPointerLock?.();
       }
 
@@ -436,17 +431,14 @@ export class DebugMenu {
       this.floraStatus.textContent = 'Press SEARCH to scan.';
       this.showStartingPatch();
 
-      debugDestinations(this.demo).forEach(
-        (item, index) => {
-          const option = document.createElement('option');
+      debugDestinations(this.demo).forEach((item, index) => {
+        const option = document.createElement('option');
 
-          option.value = String(index);
-          option.textContent =
-            `${item.label} (${item.kind})`;
+        option.value = String(index);
+        option.textContent = `${item.label} (${item.kind})`;
 
-          this.destination.append(option);
-        },
-      );
+        this.destination.append(option);
+      });
 
       this.root.hidden = false;
       this.command.focus();
@@ -459,10 +451,7 @@ export class DebugMenu {
       this.command.blur();
       this.input.handleBlur();
 
-      if (
-        this.savedContext &&
-        this.input.contexts.has(this.savedContext)
-      ) {
+      if (this.savedContext && this.input.contexts.has(this.savedContext)) {
         this.input.activateContext(this.savedContext);
       } else {
         this.input.deactivateContext();
@@ -479,19 +468,12 @@ export class DebugMenu {
 
     this.disposed = true;
 
-    window.removeEventListener(
-      'keydown',
-      this.onKeyDown,
-      true,
-    );
+    window.removeEventListener('keydown', this.onKeyDown, true);
 
     this.input.unregisterContext(CONTEXT);
 
     for (const { element, marker } of this.relocated) {
-      marker.parentNode?.insertBefore(
-        element,
-        marker,
-      );
+      marker.parentNode?.insertBefore(element, marker);
 
       marker.remove();
     }

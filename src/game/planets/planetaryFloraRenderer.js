@@ -3,6 +3,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createAlienFloraGeometry } from './planetaryAlienFloraGeometry.js';
 import { EXPANDED_FLORA_FORMS } from './planetaryFloraForms.js';
 import { createPartGeometry } from '../editor/partGeometry.js';
+import {
+  floraCollisionBox,
+  mergeFloraCollisionParts,
+} from './planetaryFloraCollisionGeometry.js';
 
 function colored(geometry, color) {
   const rgb = new THREE.Color(color);
@@ -14,6 +18,8 @@ function colored(geometry, color) {
 
 function makeGeometry(parts) {
   const result = mergeGeometries(parts);
+  if (!result) throw new Error('Unable to merge flora geometry.');
+  mergeFloraCollisionParts(result, parts);
   for (const part of parts) part.dispose();
   return result;
 }
@@ -28,6 +34,19 @@ function stem(from, to, bottomRadius, topRadius) {
     direction.length(),
     5,
   );
+  floraCollisionBox(
+    geometry,
+    start.clone().add(end).multiplyScalar(0.5),
+    new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      direction.clone().normalize(),
+    ),
+    new THREE.Vector3(
+      (bottomRadius + topRadius) * 0.4,
+      direction.length() / 2,
+      (bottomRadius + topRadius) * 0.4,
+    ),
+  );
   geometry.applyQuaternion(
     new THREE.Quaternion().setFromUnitVectors(
       new THREE.Vector3(0, 1, 0),
@@ -41,10 +60,29 @@ function stem(from, to, bottomRadius, topRadius) {
 /** Builds one shared, bounded visual-only mesh from a validated editor design. */
 export function createCatalogueFloraGeometry(asset) {
   const geometries = [];
+  const collisionParts = [];
   let merged;
   try {
     for (const part of asset.document.parts) {
       let geometry = createPartGeometry(part);
+      geometry.computeBoundingBox();
+      const box = geometry.boundingBox;
+      const rotation = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(...part.rotation.map(THREE.MathUtils.degToRad)),
+      );
+      const partScale = new THREE.Vector3(...part.scale);
+      collisionParts.push({
+        centre: box
+          .getCenter(new THREE.Vector3())
+          .multiply(partScale)
+          .applyQuaternion(rotation)
+          .add(new THREE.Vector3(...part.position)),
+        rotation,
+        halfExtents: box
+          .getSize(new THREE.Vector3())
+          .multiply(partScale)
+          .multiply(new THREE.Vector3(0.325, 0.5, 0.325)),
+      });
       if (geometry.index) {
         const nonIndexed = geometry.toNonIndexed();
         geometry.dispose();
@@ -63,6 +101,7 @@ export function createCatalogueFloraGeometry(asset) {
     }
     merged = mergeGeometries(geometries);
     if (!merged) throw new Error(`Unable to merge flora asset ${asset.id}.`);
+    merged.userData.floraCollisionParts = collisionParts;
     merged.computeBoundingBox();
     const { min, max } = merged.boundingBox;
     if (
@@ -192,7 +231,7 @@ export class PlanetaryFloraRenderer {
     cap.translate(0, 2.05, 0);
     this.geometries = {
       ground: makeGeometry(ground),
-      shrub: colored(shrub, 0xffffff),
+      shrub: mergeFloraCollisionParts(colored(shrub, 0xffffff), [shrub]),
       tree: makeGeometry([trunk, colored(crown, 0xffffff)]),
       spire: makeGeometry([
         stem([0, 0, 0], [0, 2.6, 0], 0.26, 0.05),

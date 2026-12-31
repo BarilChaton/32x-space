@@ -6,7 +6,7 @@ import {
 } from '../../engine/procedural/index.js';
 import { CATEGORIES, validateDocument } from '../editor/design.js';
 
-export const CURRENT_ASSET_CATALOGUE_VERSION = '1';
+export const CURRENT_ASSET_CATALOGUE_VERSION = '2';
 
 // Immutable release snapshots. Never edit an existing snapshot; create a new one.
 const SNAPSHOTS = {
@@ -17,6 +17,15 @@ const SNAPSHOTS = {
     'rock-sample@1': '42ba2b5e',
     'station-sample@1': 'e255c8a1',
     'cockpit-sample@1': '4010ca39',
+  },
+  2: {
+    'flora-stemleaf@1': 'a7518c82',
+    'flora-part-sample@1': '83e48313',
+    'ship-sample@1': 'a94f3e00',
+    'rock-sample@1': '42ba2b5e',
+    'station-sample@1': 'e255c8a1',
+    'cockpit-sample@1': '4010ca39',
+    'rock-fieldstone@1': 'c9867c0c',
   },
 };
 
@@ -61,7 +70,9 @@ function validateRecord(record) {
     Array.isArray(compatibility) ||
     Object.keys(compatibility).sort().join(',') !==
       'floraAppearanceVersions,usage' ||
-    !['library-only', 'visual-flora-v1'].includes(compatibility.usage) ||
+    !['library-only', 'visual-flora-v1', 'surface-rock-v1'].includes(
+      compatibility.usage,
+    ) ||
     !Array.isArray(compatibility.floraAppearanceVersions) ||
     compatibility.floraAppearanceVersions.some((version) => version !== '3') ||
     new Set(compatibility.floraAppearanceVersions).size !==
@@ -79,6 +90,27 @@ function validateRecord(record) {
     );
   }
   if (record.procedural) {
+    if (
+      record.category === 'rocks' &&
+      record.document.kind === 'design' &&
+      compatibility.usage === 'surface-rock-v1' &&
+      compatibility.floraAppearanceVersions.length === 0
+    ) {
+      const parts = record.document.parts;
+      if (
+        parts.length !== 1 ||
+        parts[0].type !== 'rock' ||
+        parts[0].attachment !== null ||
+        parts[0].position.some((value) => value !== 0) ||
+        parts[0].rotation.some((value) => value !== 0) ||
+        parts[0].scale.some((value) => value !== 1)
+      ) {
+        throw new TypeError(
+          `Rock asset ${record.id} must be a centered, untransformed rock part.`,
+        );
+      }
+      return;
+    }
     if (
       record.category !== 'flora' ||
       record.document.kind !== 'design' ||
@@ -192,10 +224,14 @@ export function selectCatalogueAsset(
       (record) =>
         record.category === category &&
         record.procedural &&
-        record.compatibility.usage === 'visual-flora-v1' &&
-        record.compatibility.floraAppearanceVersions.includes(
-          context.floraAppearanceVersion,
-        ),
+        ((category === 'flora' &&
+          record.compatibility.usage === 'visual-flora-v1' &&
+          record.compatibility.floraAppearanceVersions.includes(
+            context.floraAppearanceVersion,
+          )) ||
+          (category === 'rocks' &&
+            record.compatibility.usage === 'surface-rock-v1' &&
+            context.surfaceRockVersion === '1')),
     )
     .sort((a, b) =>
       a.id < b.id

@@ -276,6 +276,14 @@ planets, moons and stations in the current system. Each star is listed
 separately. Arrivals use a clear offset and the destination's motion; normal
 gravity and flight continue afterward. This does not enable cruising to stars.
 
+For intermittent stuttering, open the debug menu and select **SHOW RECENT SLOW
+FRAMES**. It reports the latest eight intervals of at least 250 ms, their total
+count, terrain/render timings, resource counts, and ship/collider context. The
+report is local and is cleared when the environment reloads; copy it before
+reloading. GPU timing is included only when the performance overlay was enabled.
+Terrain update timings do not account for all main-thread work. The report can
+contain runtime error messages; review it before sharing.
+
 The same menu shows the verified starting-system flora patch. **VISIT PATCH**
 places a piloted, undocked ship 35 m above the guarantee's stored landing site,
 level and nose toward the patch about 30 m away. Press **L** to land, then
