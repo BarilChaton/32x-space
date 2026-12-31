@@ -67,3 +67,26 @@ export function surfaceRockLayout(seed, face, level, x, y) {
     depth: random.float(0.6, 1.3),
   }));
 }
+
+/** Stable visual choices, independent of placement and resource randomness. */
+export function surfaceRockVisual(seed, face, level, x, y, index) {
+  const random = new SeededRandom(
+    deriveSeed(
+      seed,
+      'surface-rock-visual-v1',
+      `${face}/${level}/${x}/${y}/${index}`,
+    ),
+  );
+  const giant = random.float() < 0.001;
+  return {
+    giant,
+    multiplier: giant ? random.float(10, 24) : random.float(0.7, 2.4),
+  };
+}
+
+/** One shared silhouette per region keeps draw calls bounded. */
+export function surfaceRockShape(seed, face, level, x, y) {
+  return (
+    deriveSeed(seed, 'surface-rock-shape-v1', `${face}/${level}/${x}/${y}`) % 50
+  );
+}

@@ -1006,7 +1006,7 @@ export class PlanetaryShipSurface {
     if (hit && Number.isInteger(hit.instanceId)) {
       const rock = hit.object.userData.rockResources?.[hit.instanceId] ?? null;
 
-      if (rock && !this.demo.suitInventory.isRockDepleted(rock.id)) {
+      if (rock && rock.harvestable !== false && !this.demo.suitInventory.isRockDepleted(rock.id)) {
         this.rockInspection = rock;
         this.rockHit = {
           mesh: hit.object,

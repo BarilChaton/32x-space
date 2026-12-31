@@ -12,8 +12,9 @@ export const STATION_GENERATOR_VERSION = '1';
  * '2': first system with a flora-eligible solid planet.
  * '3': first system with a solid planet that has a verified, reachable flora
  * patch. Changes to flora, climate or rock placement need a new version.
+ * '4': verified flora patch accounting for larger rock appearances.
  */
-export const STARTING_SYSTEM_VERSION = '3';
+export const STARTING_SYSTEM_VERSION = '4';
 
 /** Saves written before the rule was recorded use version 1. */
 export function savedStartingSystemVersion(gameState) {
@@ -64,7 +65,9 @@ export function initializeSettledStations(
   generator,
   { includeStarter = true, startingSystemVersion = '1' } = {},
 ) {
-  if (!['1', '2', STARTING_SYSTEM_VERSION].includes(startingSystemVersion)) {
+  if (
+    !['1', '2', '3', STARTING_SYSTEM_VERSION].includes(startingSystemVersion)
+  ) {
     throw new RangeError('Unsupported starting system version.');
   }
   let starter;
@@ -77,10 +80,14 @@ export function initializeSettledStations(
       continue;
     }
     let floraPatch = null;
-    if (startingSystemVersion === STARTING_SYSTEM_VERSION) {
+    if (
+      startingSystemVersion === '3' ||
+      startingSystemVersion === STARTING_SYSTEM_VERSION
+    ) {
       for (const planet of solarSystem.planets) {
         floraPatch = findFloraPatch(planet, {
           terrainVersion: universe.generatorVersions.planetaryTerrain,
+          giantRocks: startingSystemVersion === '4',
         });
         if (floraPatch) break;
       }
@@ -105,6 +112,7 @@ export function initializeSettledStations(
         1: 'Generated universe has no solid-surface bodies.',
         2: 'Generated universe has no flora-eligible planets.',
         3: 'Generated universe has no planet with a reachable flora patch.',
+        4: 'Generated universe has no planet with a reachable flora patch.',
       }[startingSystemVersion],
     );
   }

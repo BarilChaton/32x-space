@@ -238,11 +238,14 @@ export class PlanetaryFloraRenderer {
         rotation.setFromUnitVectors(axis, up);
         spin.setFromAxisAngle(axis, plant.yaw);
         rotation.multiply(spin);
-        scale.set(
-          plant.size * plant.width,
-          plant.size,
-          plant.size / plant.width,
-        );
+        let size = plant.size;
+        if (plant.giant) {
+          if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+          const box = mesh.geometry.boundingBox;
+          const height = Math.max(0.01, box.max.y - box.min.y);
+          size = Math.max(size, 18 / height);
+        }
+        scale.set(size * plant.width, size, size / plant.width);
         matrix.compose(point, rotation, scale);
         mesh.setMatrixAt(i, matrix);
       }

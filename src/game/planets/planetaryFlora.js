@@ -9,7 +9,7 @@ import {
 } from './planetaryFloraForms.js';
 
 const CELL_METRES = 12;
-export const FLORA_APPEARANCE_VERSION = '2';
+export const FLORA_APPEARANCE_VERSION = '3';
 
 /** Unversioned saves used the original eight forms. */
 export function savedFloraAppearanceVersion(gameState) {
@@ -17,7 +17,7 @@ export function savedFloraAppearanceVersion(gameState) {
     gameState?.floraAppearanceVersion === undefined
       ? '1'
       : gameState.floraAppearanceVersion;
-  if (version !== '1' && version !== FLORA_APPEARANCE_VERSION) {
+  if (!['1', '2', FLORA_APPEARANCE_VERSION].includes(version)) {
     throw new RangeError('Unsupported flora appearance version.');
   }
   return version;
@@ -36,7 +36,11 @@ const PALETTES = [
 
 function createFloraAppearance(seed, climate, version) {
   const random = new SeededRandom(
-    deriveSeed(seed, `flora-appearance-v${version}`, climate.seed ?? seed),
+    deriveSeed(
+      seed,
+      `flora-appearance-v${version === '3' ? '2' : version}`,
+      climate.seed ?? seed,
+    ),
   );
   return {
     palette: random.pick(PALETTES),
@@ -83,6 +87,11 @@ export function isFloraClimate({ biome, temperatureK, moisture }) {
 }
 
 /** Generates stable plant candidates in a terrain tile, independent of its LOD. */
+export function isGiantFlora(seed, id) {
+  const random = new SeededRandom(deriveSeed(seed, 'flora-giant-v1', id));
+  return random.float() < 0.004;
+}
+
 export function createPlanetaryFloraGenerator({
   seed,
   radiusMetres,
@@ -127,7 +136,12 @@ export function createPlanetaryFloraGenerator({
         const tileV = ((v + 1) * divisions) / 2 - tile.y;
         if (tileU < 0 || tileU >= 1 || tileV < 0 || tileV >= 1) continue;
         const id = `${tile.face}/${cellLevel}/${x}/${y}`;
-        if (acceptCell && !acceptCell(id)) continue;
+        if (
+          acceptCell &&
+          !acceptCell(id) &&
+          !(appearanceVersion === '3' && isGiantFlora(seed, id))
+        )
+          continue;
         const direction = cubeSphereDirection(tile.face, u, v);
         const patch = patchNoise(
           ...direction.map((axis) => (axis * radiusMetres) / 85),
@@ -195,6 +209,9 @@ export function createPlanetaryFloraGenerator({
           direction,
           form,
           size,
+          ...(appearanceVersion === '3' && isGiantFlora(seed, id)
+            ? { giant: true }
+            : {}),
           width,
           yaw,
           tint,

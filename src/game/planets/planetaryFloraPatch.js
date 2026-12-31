@@ -19,6 +19,7 @@ import {
   isSurfaceRockRegion,
   surfaceRockLayout,
   surfaceRockLevel,
+  surfaceRockVisual,
 } from './planetarySurfaceRocks.js';
 import {
   createPlanetTerrainDescriptor,
@@ -53,7 +54,7 @@ function offsetDirection(direction, radiusMetres, angle, distanceMetres) {
 }
 
 /** Whether a streamed surface rock covers the given planet-relative point. */
-function createRockTest(seed, radiusMetres) {
+function createRockTest(seed, radiusMetres, giantRocks = false) {
   const level = surfaceRockLevel(radiusMetres);
   const cells = 2 ** level;
   const cellOf = (value) =>
@@ -62,13 +63,19 @@ function createRockTest(seed, radiusMetres) {
   return (direction) => {
     const nearby = new Set();
     // Rocks just across a cell or face boundary can still overlap the point.
-    for (let step = 0; step <= 8; step += 1) {
-      const { face, u, v } = directionToCubeSphere(
-        step === 8
-          ? direction
-          : offsetDirection(direction, radiusMetres, (step * Math.PI) / 4, 8),
-      );
-      nearby.add(`${face}/${cellOf(u)}/${cellOf(v)}`);
+    for (const distance of giantRocks ? [0, 8, 32, 64] : [0, 8]) {
+      for (let step = 0; step < (distance ? 8 : 1); step += 1) {
+        const point = distance
+          ? offsetDirection(
+              direction,
+              radiusMetres,
+              (step * Math.PI) / 4,
+              distance,
+            )
+          : direction;
+        const { face, u, v } = directionToCubeSphere(point);
+        nearby.add(`${face}/${cellOf(u)}/${cellOf(v)}`);
+      }
     }
     for (const key of nearby) {
       if (!regions.has(key)) {
@@ -77,10 +84,35 @@ function createRockTest(seed, radiusMetres) {
           key,
           isSurfaceRockRegion(seed, face, level, Number(x), Number(y))
             ? surfaceRockLayout(seed, face, level, Number(x), Number(y)).map(
-                (rock) => ({
+                (rock, index) => ({
                   direction: cubeSphereDirection(face, rock.u, rock.v),
                   radius:
-                    rock.width *
+                    Math.min(
+                      12,
+                      rock.width *
+                        (giantRocks
+                          ? surfaceRockVisual(
+                              seed,
+                              face,
+                              level,
+                              Number(x),
+                              Number(y),
+                              index,
+                            ).giant
+                            ? Math.max(
+                                surfaceRockVisual(
+                                  seed,
+                                  face,
+                                  level,
+                                  Number(x),
+                                  Number(y),
+                                  index,
+                                ).multiplier,
+                                40 / (rock.height * 1.3),
+                              )
+                            : 2.4
+                          : 1),
+                    ) *
                     ROCK_SIZE_MARGIN *
                     Math.max(1, rock.depth * ROCK_DEPTH_MARGIN),
                 }),
@@ -166,7 +198,10 @@ function findLandingSite(target, descriptor, sampleHeight) {
  * null when the bounded search finds none, which does not prove the body is
  * barren.
  */
-export function findFloraPatch(body, { terrainVersion } = {}) {
+export function findFloraPatch(
+  body,
+  { terrainVersion, giantRocks = false } = {},
+) {
   if (!isFloraEligibleBody(body)) return null;
   const descriptor = createPlanetTerrainDescriptor(body, {
     isMoon: Boolean(body.parentPlanetId),
@@ -183,7 +218,11 @@ export function findFloraPatch(body, { terrainVersion } = {}) {
     sampleClimate,
     sampleHeight,
   });
-  const isRockCovered = createRockTest(descriptor.seed, radiusMetres);
+  const isRockCovered = createRockTest(
+    descriptor.seed,
+    radiusMetres,
+    giantRocks,
+  );
   // Tiles of 4 x 4 flora cells keep a patch within a short walk.
   const level = Math.max(0, floraCellLevel(radiusMetres) - 2);
   const divisions = 2 ** level;

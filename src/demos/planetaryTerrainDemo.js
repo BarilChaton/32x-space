@@ -36,12 +36,15 @@ import {
   isSurfaceRockRegion,
   surfaceRockLayout,
   surfaceRockLevel,
+  surfaceRockShape,
+  surfaceRockVisual,
 } from '../game/planets/planetarySurfaceRocks.js';
 import {
   createPlanetaryFloraGenerator,
   FLORA_APPEARANCE_VERSION,
   isFloraEligible,
 } from '../game/planets/planetaryFlora.js';
+import { createRockGeometry } from '../game/planets/planetaryRockGeometry.js';
 import { PlanetaryFloraRenderer } from '../game/planets/planetaryFloraRenderer.js';
 import { PlanetaryFloraStream } from '../game/planets/planetaryFloraStream.js';
 import {
@@ -2297,6 +2300,7 @@ export class PlanetaryTerrainDemo {
       this.rockStream = {
         regions: new Map(),
         geometry: new THREE.IcosahedronGeometry(1, 0),
+        geometries: new Map(),
         material: new THREE.MeshStandardMaterial({
           color: 0xffffff,
           flatShading: true,
@@ -2486,8 +2490,13 @@ export class PlanetaryTerrainDemo {
       .multiplyScalar(radius + centreHeight);
 
     const rockCount = layout.length;
+    const expanded = this.exploration?.startingSystemVersion === '4';
+    const shape = surfaceRockShape(this.descriptor.seed, face, level, x, y);
+    if (expanded && !stream.geometries.has(shape)) {
+      stream.geometries.set(shape, createRockGeometry(shape));
+    }
     const rocks = new THREE.InstancedMesh(
-      stream.geometry,
+      expanded ? stream.geometries.get(shape) : stream.geometry,
       stream.material,
       rockCount,
     );
@@ -2527,9 +2536,12 @@ export class PlanetaryTerrainDemo {
       const resource = sampleOre(direction.toArray());
       const [colour, sizeMultiplier] = ROCK_APPEARANCE[resource];
 
-      const width = roll.width * sizeMultiplier;
+      const visual = expanded ? surfaceRockVisual(this.descriptor.seed, face, level, x, y, index) : { giant: false, multiplier: 1 };
+      // Giant rocks reach at least five stories even for short source dimensions.
+      const multiplier = visual.giant ? Math.max(visual.multiplier, 40 / (roll.height * sizeMultiplier)) : visual.multiplier;
+      const width = visual.giant ? Math.min(12, roll.width * sizeMultiplier * multiplier) : roll.width * sizeMultiplier * multiplier;
 
-      const rockHeight = roll.height * sizeMultiplier;
+      const rockHeight = roll.height * sizeMultiplier * multiplier;
 
       const shapeVariation = resourceRandom.float(0.75, 1.25);
       const colourVariation = resourceRandom.float(0.8, 1.15);
@@ -2547,6 +2559,7 @@ export class PlanetaryTerrainDemo {
         id: rockId,
         resource,
         estimatedUnits: resourceRandom.integer(1, 8),
+        harvestable: !visual.giant,
       };
 
       rocks.setColorAt(
@@ -2595,6 +2608,7 @@ export class PlanetaryTerrainDemo {
     }
 
     this.rockStream.geometry.dispose();
+    for (const geometry of this.rockStream.geometries.values()) geometry.dispose();
     this.rockStream.material.dispose();
     this.rockStream = null;
   }

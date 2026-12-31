@@ -368,7 +368,7 @@ test('appearance versions preserve old saves and expose all new forms without mo
     () => savedFloraAppearanceVersion({ floraAppearanceVersion: null }),
     /Unsupported/,
   );
-  assert.throws(() => generator({ appearanceVersion: '3' }), /Unsupported/);
+  assert.throws(() => generator({ appearanceVersion: '4' }), /Unsupported/);
   const expanded = generator({
     appearanceVersion: savedFloraAppearanceVersion(saved),
   })(tile);
