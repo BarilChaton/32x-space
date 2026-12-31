@@ -1124,12 +1124,7 @@ const togglePlanetaryExploration = async (options = {}) => {
       engine,
       planetaryTerrainElements(),
       game
-        // ? { stationStartMode: 'generated', spawnAtHomeStation: true }
-        ? {
-          seed: 'cockpit-check-98',
-          stationStartMode: 'generated',
-          spawnAtHomeStation: true,
-        }
+        ? { stationStartMode: 'generated', spawnAtHomeStation: true }
         : {},
     );
     isGameMode = game;
