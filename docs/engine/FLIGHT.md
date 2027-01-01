@@ -18,7 +18,9 @@ of bindings: `{ type: 'key', code: 'KeyW' }`, `{ type: 'mouse', button: 0 }`,
 `{ type: 'button', index: 7 }`, or `{ type: 'axis', index: 0, scale: -1 }`.
 Bindings can include `direction: 1` or `-1` to select an axis half, and
 `modifiers`, an array of other bindings that must be held. Multiple bindings
-select the strongest value. `getAction(name)` exposes `value`, `held`,
+select the strongest value. Mouse bindings can set `pointerLocked: true` to
+accept presses only when the canvas already owns pointer lock.
+`getAction(name)` exposes `value`, `held`,
 `pressed`, and `released`; edges last one fixed step. `activeDevice` reports
 `keyboard/mouse` or `gamepad`. Button indices follow the standard Gamepad API,
 including D-pad indices 12-15. Cruise, fire and scan remain reserved actions in the original flight demo.

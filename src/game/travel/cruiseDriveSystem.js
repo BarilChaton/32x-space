@@ -49,6 +49,7 @@ export class CruiseDriveSystem {
     getDepartureSurface = () => null,
     onStationArrival = () => {},
     onExit = () => {},
+    onTargetArrival = () => {},
     getDepartureVelocity = () => null,
     getControlledEntity = () => null,
     config = {},
@@ -65,6 +66,7 @@ export class CruiseDriveSystem {
     this.getDepartureSurface = getDepartureSurface;
     this.onStationArrival = onStationArrival;
     this.onExit = onExit;
+    this.onTargetArrival = onTargetArrival;
     this.getDepartureVelocity = getDepartureVelocity;
     this.getControlledEntity = getControlledEntity;
     this.elapsed = new Map();
@@ -227,7 +229,7 @@ export class CruiseDriveSystem {
     return true;
   }
 
-  disengage(entity, warning = null) {
+  disengage(entity, warning = null, arrivalDestinationId = null) {
     const drive = this.getDrive(entity);
     if (drive.state === PROPULSION_STATES.CRUISE_CHARGING) {
       drive.state = PROPULSION_STATES.CONVENTIONAL;
@@ -249,6 +251,7 @@ export class CruiseDriveSystem {
       target.direction = null;
       target.cancelling = true;
       target.aimLockId = null;
+      target.arrivalDestinationId = arrivalDestinationId;
     }
     drive.cruiseLockName = null;
     drive.state = PROPULSION_STATES.CRUISE_DECELERATION;
@@ -567,7 +570,13 @@ export class CruiseDriveSystem {
         ),
     );
     if (approachingBody && !targetState?.cancelling) {
-      this.disengage(entity, 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH');
+      this.disengage(
+        entity,
+        'CRUISE AUTOMATIC EXIT: SAFETY APPROACH',
+        approachingBody.id === targetState?.destinationId
+          ? approachingBody.id
+          : null,
+      );
       if (approachingBody.kind === 'station') {
         targetState.exitStationVelocity = approachingBody.nextPosition
           .relativeTo(approachingBody.position)
@@ -688,6 +697,9 @@ export class CruiseDriveSystem {
             (this.config.proximityEnabled
               ? 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH'
               : 'CELESTIAL SAFETY BOUNDARY APPROACH'),
+          boundaryBody?.id === targetState?.arrivalDestinationId
+            ? boundaryBody.id
+            : null,
         );
         if (this.config.proximityEnabled) this.finishDisengage(entity);
       } else if (station) {
@@ -720,6 +732,9 @@ export class CruiseDriveSystem {
             (this.config.proximityEnabled
               ? 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH'
               : 'CELESTIAL SAFETY BOUNDARY APPROACH'),
+          boundaryBody?.id === targetState?.arrivalDestinationId
+            ? boundaryBody.id
+            : null,
         );
         if (this.config.proximityEnabled) this.finishDisengage(entity);
       }
@@ -765,6 +780,8 @@ export class CruiseDriveSystem {
   finishDisengage(entity) {
     const drive = this.getDrive(entity);
     const stationVelocity = this.targets.get(entity)?.exitStationVelocity;
+    const arrivalDestinationId =
+      this.targets.get(entity)?.arrivalDestinationId ?? null;
     drive.cruiseSpeed = 0;
     drive.cruiseInfluenceName = null;
     drive.cruiseLockName = null;
@@ -777,6 +794,7 @@ export class CruiseDriveSystem {
     this.setExternalMovement(entity, false);
     if (stationVelocity) this.onStationArrival(entity, stationVelocity);
     else this.onExit(entity, null);
+    this.clearArrivedDestination(entity, arrivalDestinationId);
   }
 
   finishArrival(entity, stationVelocity = null) {
@@ -791,12 +809,25 @@ export class CruiseDriveSystem {
     drive.state = PROPULSION_STATES.COOLDOWN;
     drive.cooldownRemaining = this.config.cooldownSeconds;
     drive.progress = 0;
-    const destinationId = this.targets.get(entity)?.destinationId ?? null;
+    const targetState = this.targets.get(entity);
+    const destinationId = targetState?.destinationId ?? null;
+    const arrivalDestinationId = targetState?.cancelling
+      ? targetState.arrivalDestinationId
+      : destinationId;
     this.elapsed.delete(entity);
     this.targets.delete(entity);
     this.setExternalMovement(entity, false);
     if (stationVelocity) this.onStationArrival(entity, stationVelocity);
     else this.onExit(entity, destinationId);
+    this.clearArrivedDestination(entity, arrivalDestinationId);
+  }
+
+  clearArrivedDestination(entity, destinationId) {
+    const drive = this.getDrive(entity);
+    if (!destinationId || drive.destinationId !== destinationId) return;
+    drive.destinationId = null;
+    drive.destinationName = null;
+    this.onTargetArrival(entity, destinationId);
   }
 
   pushOutsideSafetyBoundary(entity, targetOffset, safeDistance) {

@@ -37,7 +37,10 @@ target markers, steering, interaction prompts and warnings visible.
 - Press **C** to engage cruise, with or without a selected target. Mouse steering
   is less sensitive in cruise. Aim the ship at a planet or moon to engage a
   soft steering lock; steer away to release it. Free look does not change the
-  ship's aim. Press **C** or **K** to decelerate and disengage. Cruise slows
+  ship's aim. Left-click while aiming at a body or station to select it, or
+  click empty space to clear the target; the local map can also select targets.
+  Bodies within 10,000 km of their surfaces cannot be selected; stations can.
+  Press **C** or **K** to decelerate and disengage. Cruise slows
   near stars, planets, moons and stations and exits automatically before their
   safety boundaries; fly the remaining approach conventionally.
 - Aim at a generated sector star, **Enter** to confirm, **J** to jump.

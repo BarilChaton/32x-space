@@ -88,7 +88,11 @@ continuously; it never places the ship directly at its destination. The target
 provider is queried every fixed step, so current orbit positions are followed
 throughout travel. Cruise can also be engaged without a destination, following
 the ship's heading; the system API optionally accepts a `THREE.Vector3`
-direction.
+direction. Select a local destination by left-clicking while aiming at it or
+through the local map. Celestial bodies at or within 10,000 km of their
+surfaces cannot be selected; existing body selections are cleared inside that
+distance after any active cruise ends. This restriction does not apply to
+stations.
 Stars and gas giants (`classification: 'gasGiant'`) remain selectable navigation
 destinations, but attempting cruise toward them displays a body-specific
 unavailability warning without charging the drive or clearing the selection.
@@ -140,6 +144,8 @@ body's authoritative start/end orbital positions, so moving planets and moons
 cannot be tunnelled through at high cruise speed. A selected destination retains
 its arrival behavior; an intervening or untargeted body clamps movement at its
 safety boundary and begins cruise disengagement.
+Arrival at the selected target clears its selection. Manual cancellation and
+automatic exits caused by another body or station preserve the selection.
 
 GAME enables proximity-based speed control. Each fixed step finds the smallest
 surface altitude (center distance minus physical radius) among all stars,
@@ -390,9 +396,9 @@ physical radii; the temporary ship is 20 m long, 12 m wide and 5 m high.
 Cruise speeds remain gameplay-tuned rather than compressing the universe.
 
 The integrated demo starts in one of the deterministically generated 250
-systems, renders its local celestial bodies, supports conventional flight and
-direct local/interstellar targeting, and can repeat jumps between reachable
-systems. F6 remains a debug relocation shortcut, not a required route or travel
+systems, renders its local celestial bodies, supports conventional flight,
+reticle and local-map targeting, and direct interstellar targeting, and can
+repeat jumps between reachable systems. F6 remains a debug relocation shortcut, not a required route or travel
 action. The optional sector map remains available with M.
 
 This phase does not add detailed planetary terrain, collisions with celestial

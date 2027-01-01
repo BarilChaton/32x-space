@@ -3,6 +3,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import {
   AstronomicalCoordinateSystem,
+  AstronomicalPositionComponent,
   SegmentedPosition,
 } from '../src/engine/coordinates/astronomicalCoordinates.js';
 import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
@@ -1334,6 +1335,10 @@ function localTargetFixture() {
   const world = new World();
   const entity = world.createEntity('ship');
   world.addComponent(entity, new TransformComponent());
+  world.addComponent(
+    entity,
+    new AstronomicalPositionComponent(new SegmentedPosition(), 'stellar'),
+  );
   const drive = world.addComponent(entity, new PropulsionStateComponent());
   const planet = { id: 'planet', name: 'Planet' };
   const station = { id: 'station', name: 'Station' };
@@ -1342,8 +1347,9 @@ function localTargetFixture() {
       body.id,
       {
         ...body,
+        kind: body.id === 'station' ? 'station' : 'planet',
         frameId: 'stellar',
-        position: new SegmentedPosition([0, 0, -1000]),
+        position: new SegmentedPosition([0, 0, -30_000_000]),
         radiusMetres: 0,
       },
     ]),
@@ -1365,17 +1371,23 @@ function localTargetFixture() {
   });
   jump.initialize(world);
   let localCandidate = planet;
+  let reticleTargets = [];
   const demo = Object.assign(Object.create(SectorNavigationDemo.prototype), {
     world,
-    flight: { entity },
+    flight: { entity, enabled: true },
+    universe,
     navigation,
     cruise,
     jump,
+    metresPerLocalUnit: 1,
     targeting: new StarTargetingSystem(universe, coordinates, navigation),
     currentPresentation: {
       elapsed: 0,
       localTargeting: {
+        bodies: [planet],
+        toleranceRadians: THREE.MathUtils.degToRad(2),
         update: () => localCandidate,
+        getTargets: () => reticleTargets,
         solarSystem: { planets: [planet], moons: [], stars: [] },
       },
     },
@@ -1396,9 +1408,14 @@ function localTargetFixture() {
     jump,
     planet,
     station,
+    destinations,
+    coordinates,
     tick,
     aimAtLocal: (body) => {
       localCandidate = body;
+    },
+    setReticleTargets: (targets) => {
+      reticleTargets = targets;
     },
   };
 }
@@ -1540,17 +1557,269 @@ test('HUD mouse clear is applied on the next flight step', () => {
   }
 });
 
-test('local planetary targeting resumes after aiming away from a cleared target', () => {
-  const { drive, planet, tick, aimAtLocal, world } = localTargetFixture();
+test('looking at local bodies does not select or change a destination', () => {
+  const { demo, drive, navigation, planet, station, tick, aimAtLocal, world } =
+    localTargetFixture();
+  tick();
+  assert.equal(drive.destinationId, null);
+  navigation.setDestination('forward');
+  tick();
+  assert.equal(navigation.destinationId, 'forward');
+  assert.equal(drive.destinationId, null);
+  demo.setLocalDestination(station.id);
+  tick();
+  assert.equal(drive.destinationId, station.id);
+  demo.clearLocalDestination();
+  aimAtLocal(null);
+  tick();
+  aimAtLocal(planet);
+  tick();
+  assert.equal(drive.destinationId, null);
+  demo.setLocalDestination(planet.id);
   tick();
   assert.equal(drive.destinationId, planet.id);
-  tick('clearTarget');
+  world.dispose();
+});
+
+test('clicking the reticle selects local targets or stars and clears empty space', () => {
+  const {
+    demo,
+    drive,
+    entity,
+    navigation,
+    planet,
+    station,
+    tick,
+    world,
+    setReticleTargets,
+  } = localTargetFixture();
+  const target = (id, distanceMetres) => ({
+    id,
+    distanceMetres,
+    direction: new THREE.Vector3(0, 0, -1),
+  });
+  navigation.setDestination('forward');
+  setReticleTargets([target(planet.id, 1000), target(station.id, 100)]);
+  tick('selectTarget');
+  assert.equal(drive.destinationId, station.id);
+  assert.equal(navigation.destinationId, null);
+
+  setReticleTargets([target(planet.id, 1000)]);
+  tick('selectTarget');
+  assert.equal(drive.destinationId, planet.id);
+
+  setReticleTargets([]);
+  tick('selectTarget');
+  assert.equal(drive.destinationId, null);
+  assert.equal(navigation.destinationId, 'forward');
+
+  world.getComponent(entity, TransformComponent).rotation.setFromAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    Math.PI / 2,
+  );
+  tick('selectTarget');
+  assert.equal(navigation.destinationId, null);
+  assert.equal(drive.destinationId, null);
+
+  demo.setLocalDestination(station.id);
+  drive.state = PROPULSION_STATES.CRUISE_TRAVEL;
+  world.getComponent(entity, TransformComponent).rotation.identity();
+  setReticleTargets([target(planet.id, 1000)]);
+  tick('selectTarget');
+  assert.equal(drive.destinationId, station.id);
+  assert.equal(drive.warning, 'CANCEL DRIVE BEFORE CHANGING TARGET');
+  world.getComponent(entity, TransformComponent).rotation.setFromAxisAngle(
+    new THREE.Vector3(0, 1, 0),
+    Math.PI / 2,
+  );
+  setReticleTargets([]);
+  tick('selectTarget');
+  assert.equal(drive.destinationId, station.id);
+  assert.equal(drive.warning, 'CANCEL DRIVE BEFORE CLEARING TARGET');
+  world.dispose();
+});
+
+test('body target selection enforces the 10000 km surface limit for clicks and map', () => {
+  const {
+    demo,
+    destinations,
+    drive,
+    navigation,
+    planet,
+    station,
+    tick,
+    world,
+    setReticleTargets,
+  } = localTargetFixture();
+  const body = destinations.get(planet.id);
+  body.radiusMetres = 6_000_000;
+  assert.equal(demo.setLocalDestination(station.id), true);
+  setReticleTargets([
+    {
+      id: planet.id,
+      distanceMetres: 16_000_000,
+      direction: new THREE.Vector3(0, 0, -1),
+    },
+  ]);
+  body.position.copy(new SegmentedPosition([0, 0, -16_000_000]));
+  tick('selectTarget');
+  assert.equal(drive.destinationId, station.id);
+  assert.equal(navigation.destinationId, null);
+  assert.match(drive.warning, /WITHIN 10000 KM/);
+
+  const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+    selectedId: planet.id,
+    setLocalDestination: (id) => demo.setLocalDestination(id),
+    bodies: [{ body: planet, kind: 'PLANET' }],
+    destinationText: {},
+  });
+  map.confirmSelection();
+  assert.equal(map.destinationText.textContent, 'DESTINATION UNAVAILABLE');
+  assert.equal(drive.destinationId, station.id);
+
+  for (const kind of ['star', 'planet', 'moon']) {
+    body.kind = kind;
+    body.position.copy(new SegmentedPosition([0, 0, -15_999_999]));
+    assert.equal(demo.setLocalDestination(planet.id), false, kind);
+    body.position.copy(new SegmentedPosition([0, 0, -16_000_001]));
+    assert.equal(demo.setLocalDestination(planet.id), true, kind);
+  }
+  destinations.get(station.id).position.copy(new SegmentedPosition([0, 0, -1]));
+  assert.equal(demo.setLocalDestination(station.id), true);
+  world.dispose();
+});
+
+test('nearby body target clears after cruise even with the map open', () => {
+  const { demo, destinations, drive, planet, tick, world } =
+    localTargetFixture();
+  const body = destinations.get(planet.id);
+  body.radiusMetres = 6_000_000;
+  body.position.copy(new SegmentedPosition([0, 0, -16_000_001]));
+  assert.equal(demo.setLocalDestination(planet.id), true);
+  drive.state = PROPULSION_STATES.CRUISE_TRAVEL;
+  body.position.copy(new SegmentedPosition([0, 0, -16_000_000]));
+  demo.mapOpen = true;
+  demo.map = { fixedUpdate() {} };
+  tick();
+  assert.equal(drive.destinationId, planet.id);
+  drive.state = PROPULSION_STATES.COOLDOWN;
+  tick();
+  assert.equal(drive.destinationId, null);
+  assert.equal(drive.destinationName, null);
+  assert.equal(demo.localMapDestinationId, null);
+  assert.match(drive.warning, /TARGET CLEARED/);
+  world.dispose();
+});
+
+test('body target distance is evaluated in the ship reference frame', () => {
+  const { coordinates, demo, destinations, entity, planet, world } =
+    localTargetFixture();
+  const body = destinations.get(planet.id);
+  body.radiusMetres = 6_000_000;
+  body.position.copy(new SegmentedPosition([0, 0, -28_000_000]));
+  coordinates.setFramePose('planetary', { position: [0, 0, -12_000_000] });
+  world.getComponent(entity, AstronomicalPositionComponent).frameId =
+    'planetary';
+  assert.equal(demo.setLocalDestination(planet.id), false);
+  body.position.addMeters([0, 0, -1]);
+  assert.equal(demo.setLocalDestination(planet.id), true);
+  world.dispose();
+});
+
+test('a rejected nearby body click does not cancel jump alignment', () => {
+  const {
+    destinations,
+    drive,
+    entity,
+    jump,
+    navigation,
+    planet,
+    tick,
+    world,
+    setReticleTargets,
+  } = localTargetFixture();
+  destinations.get(planet.id).position.copy(new SegmentedPosition([0, 0, -1]));
+  setReticleTargets([
+    {
+      id: planet.id,
+      distanceMetres: 1,
+      direction: new THREE.Vector3(0, 0, -1),
+    },
+  ]);
+  navigation.setDestination('forward');
+  jump.getAlignmentAngle = () => 1;
+  assert.equal(jump.engage(entity), true);
+  tick('selectTarget');
+  assert.equal(jump.pending.phase, 'alignment');
+  assert.equal(drive.destinationId, 'forward');
+  assert.equal(navigation.destinationId, 'forward');
+  assert.match(drive.warning, /WITHIN 10000 KM/);
+  jump.cancel(entity);
+  world.dispose();
+});
+
+test('reticle selection accepts a body edge and protects jump alignment', () => {
+  const {
+    drive,
+    entity,
+    jump,
+    navigation,
+    planet,
+    tick,
+    world,
+    setReticleTargets,
+  } = localTargetFixture();
+  planet.radiusKm = 0.1;
+  setReticleTargets([
+    {
+      id: planet.id,
+      distanceMetres: 200,
+      direction: new THREE.Vector3(
+        Math.sin(Math.PI / 9),
+        0,
+        -Math.cos(Math.PI / 9),
+      ),
+    },
+  ]);
+  navigation.setDestination('forward');
+  jump.getAlignmentAngle = () => 1;
+  assert.equal(jump.engage(entity), true);
+  tick('selectTarget');
+  assert.equal(jump.pending, null);
+  assert.equal(drive.destinationId, planet.id);
+  assert.equal(navigation.destinationId, null);
+  world.dispose();
+});
+
+test('cruise arrival clears the map selection without automatic retargeting', () => {
+  const {
+    demo,
+    drive,
+    entity,
+    navigation,
+    planet,
+    station,
+    tick,
+    aimAtLocal,
+    world,
+  } = localTargetFixture();
+  const { cruise } = demo;
+  cruise.onTargetArrival = (ship) => demo.handleCruiseTargetArrival(ship);
+  demo.setLocalDestination(station.id);
+  drive.state = PROPULSION_STATES.COOLDOWN;
+  drive.warning = 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH';
+  cruise.clearArrivedDestination(entity, station.id);
+  assert.equal(drive.destinationId, null);
+  assert.equal(demo.localMapDestinationId, null);
+  assert.equal(drive.warning, 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH');
+  assert.equal(navigation.destinationId, null);
+  drive.state = PROPULSION_STATES.CONVENTIONAL;
   tick();
   assert.equal(drive.destinationId, null);
   aimAtLocal(null);
   tick();
   aimAtLocal(planet);
   tick();
-  assert.equal(drive.destinationId, planet.id);
+  assert.equal(drive.destinationId, null);
   world.dispose();
 });

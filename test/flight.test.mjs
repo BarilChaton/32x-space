@@ -79,6 +79,35 @@ function setupInput(bindings, getGamepads) {
   };
 }
 
+test('pointer-locked mouse bindings ignore the click that captures the mouse', () => {
+  const { input, cleanup } = setupInput(
+    { selectTarget: FLIGHT_BINDINGS.selectTarget },
+    () => [],
+  );
+  const pointer = (target, type) => {
+    const event = new Event(type);
+    Object.defineProperty(event, 'button', { value: 0 });
+    target.dispatchEvent(event);
+  };
+  try {
+    pointer(input.canvas, 'pointerdown');
+    document.pointerLockElement = input.canvas;
+    input.beginStep();
+    assert.equal(input.getAction('selectTarget').pressed, false);
+    input.endStep();
+    pointer(window, 'pointerup');
+    pointer(input.canvas, 'pointerdown');
+    pointer(window, 'pointerup');
+    input.beginStep();
+    assert.equal(input.getAction('selectTarget').pressed, true);
+    input.endStep();
+    input.beginStep();
+    assert.equal(input.getAction('selectTarget').pressed, false);
+  } finally {
+    cleanup();
+  }
+});
+
 test('action bindings combine keyboard, analog triggers and controller button combinations', () => {
   let current = pad();
   const { input, key, cleanup } = setupInput(

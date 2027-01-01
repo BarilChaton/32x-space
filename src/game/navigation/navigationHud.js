@@ -51,7 +51,7 @@ export class NavigationHud {
         <output class="navigation-hud__readout" aria-live="polite"></output>
         <output class="navigation-hud__scale" aria-live="polite"></output>
         <output class="navigation-hud__device"></output>
-        <output class="navigation-hud__hint">AIM AT LOCAL BODY / C CRUISE / ENTER CONFIRM STAR / J JUMP / K CANCEL / M SECTOR MAP / X OR R3 CLEAR TARGET</output>
+        <output class="navigation-hud__hint">LEFT CLICK TARGET / C CRUISE / ENTER CONFIRM STAR / J JUMP / K CANCEL / M SECTOR MAP / X OR R3 CLEAR TARGET</output>
         <button type="button" class="navigation-hud__clear">CLEAR TARGET [X / R3]</button>
         <details class="navigation-hud__controls">
           <summary>CONTROLS / HELP</summary>
@@ -60,7 +60,7 @@ export class NavigationHud {
               KEYBOARD / MOUSE<br>
               W/S THRUST / BRAKE · A/D + SPACE/CTRL STRAFE · Q/E ROLL<br>
               SHIFT BOOST · MOUSE STEER · LEFT ALT RELEASE / RIGHT ALT LOOK · V CAMERA<br>
-              C CRUISE · ENTER TARGET · J JUMP · K CANCEL · M MAP · X CLEAR<br>
+              LEFT CLICK TARGET / CLEAR · C CRUISE · ENTER STAR · J JUMP · K CANCEL · M MAP · X CLEAR<br>
               L LAND · E INTERACT / BOARD · T TAKE OFF · ESC RELEASE
             </p>
             <p class="navigation-hud__gamepad-help">
@@ -202,7 +202,7 @@ export class NavigationHud {
         this.hint,
         activeDevice === 'gamepad'
           ? 'LEFT STICK STEER · RT/LT THRUST/BRAKE · SELECT CRUISE · START JUMP · CONTROLS +'
-          : 'MOUSE STEER · W/S THRUST/BRAKE · C CRUISE · V CAMERA · CONTROLS +',
+          : 'MOUSE STEER · CLICK TARGET · W/S THRUST/BRAKE · C CRUISE · V CAMERA · CONTROLS +',
       );
     }
     this.updateTravelReadout(travel, thirdPerson);

@@ -45,6 +45,7 @@ import { LocalSystemMap } from '../game/navigation/localSystemMap.js';
 import { getStationDestination } from '../game/stations/stationPositions.js';
 import {
   apparentAngularDiameterRadians,
+  celestialRadiusMetres,
   METRES_PER_AU,
   systemRenderFarPlane,
 } from './celestialScale.js';
@@ -57,6 +58,8 @@ const key = (code, scale = 1, modifiers = []) => ({
 });
 const button = (index, scale = 1) => ({ type: 'button', index, scale });
 const axis = (index, scale = 1) => ({ type: 'axis', index, scale });
+const MINIMUM_BODY_TARGET_ALTITUDE_METRES = 10_000_000;
+const BODY_TOO_CLOSE_WARNING = 'TARGET UNAVAILABLE: WITHIN 10000 KM OF SURFACE';
 
 const MAP_BINDINGS = {
   mapRotateX: [axis(2), key('ArrowRight'), key('ArrowLeft', -1)],
@@ -252,6 +255,7 @@ export class SectorNavigationDemo {
         getSafetyBodies: (delta) => this.getCruiseSafetyBodies(delta),
         getControlledEntity: () =>
           this.jump?.pending ? null : this.flight.entity,
+        onTargetArrival: (entity) => this.handleCruiseTargetArrival(entity),
         config: {
           acceleration: 500_000_000,
           deceleration: 500_000_000,
@@ -597,9 +601,14 @@ export class SectorNavigationDemo {
   }
 
   getLocalTargets(camera) {
+    return this.getLocalTargetsAtPosition(
+      camera.getWorldPosition(new THREE.Vector3()),
+    );
+  }
+
+  getLocalTargetsAtPosition(observer) {
     const record = this.currentPresentation;
     if (!record) return [];
-    const observer = camera.getWorldPosition(new THREE.Vector3());
     const targets = record.localTargeting.getTargets(observer, record.elapsed);
     for (const station of this.universe.stations ?? []) {
       if (station.systemId !== record.system.id) continue;
@@ -628,6 +637,58 @@ export class SectorNavigationDemo {
       });
     }
     return targets;
+  }
+
+  getReticleLocalTarget(transform) {
+    const record = this.currentPresentation;
+    if (!record) return null;
+    const forward = new THREE.Vector3(0, 0, -1)
+      .applyQuaternion(transform.rotation)
+      .normalize();
+    const bodies = record.localTargeting.bodies;
+    let nearest = null;
+    for (const target of this.getLocalTargetsAtPosition(transform.position)) {
+      if (target.distanceMetres <= 0) continue;
+      const body = bodies.find((item) => item.id === target.id);
+      const radius = celestialRadiusMetres(body) / this.metresPerLocalUnit;
+      const angle = forward.angleTo(target.direction);
+      const angularRadius = Math.asin(
+        Math.min(1, radius / target.distanceMetres),
+      );
+      if (
+        angle > Math.max(record.localTargeting.toleranceRadians, angularRadius)
+      )
+        continue;
+      const distance = Math.max(0, target.distanceMetres - radius);
+      if (!nearest || distance < nearest.distance) {
+        nearest = { target, distance };
+      }
+    }
+    return nearest?.target ?? null;
+  }
+
+  selectReticleTarget(transform) {
+    const local = this.getReticleLocalTarget(transform);
+    if (local) {
+      if (this.setLocalDestination(local.id)) {
+        this.navigation.clearDestination();
+      } else {
+        const drive = this.world.getComponent(
+          this.flight.entity,
+          PropulsionStateComponent,
+        );
+        if (
+          isCruiseState(drive.state) &&
+          drive.warning !== BODY_TOO_CLOSE_WARNING
+        ) {
+          drive.warning = 'CANCEL DRIVE BEFORE CHANGING TARGET';
+        }
+      }
+    } else if (this.navigation.confirmCandidate()) {
+      this.selectInterstellarDestination();
+    } else {
+      this.clearTarget();
+    }
   }
 
   getCruiseSafetyBodies(delta) {
@@ -665,12 +726,65 @@ export class SectorNavigationDemo {
   }
 
   setLocalDestination(bodyId) {
+    const destination = this.getCruiseDestination(bodyId);
+    if (this.isBodyTooCloseToTarget(destination)) {
+      this.world.getComponent(
+        this.flight.entity,
+        PropulsionStateComponent,
+      ).warning = BODY_TOO_CLOSE_WARNING;
+      return false;
+    }
+    if (this.jump?.pending?.phase === 'alignment' && destination) {
+      this.jump.cancel(this.flight.entity);
+    }
     const selected = this.cruise.setDestination(this.flight.entity, bodyId);
     if (selected) {
       this.localMapDestinationId = bodyId;
       this.pendingInterstellarHandoff = false;
     }
     return selected;
+  }
+
+  isBodyTooCloseToTarget(destination) {
+    if (
+      !destination ||
+      !['star', 'planet', 'moon'].includes(destination.kind)
+    )
+      return false;
+    const ship = this.world.getComponent(
+      this.flight.entity,
+      AstronomicalPositionComponent,
+    );
+    const bodyPosition = this.cruise.destinationPosition(
+      destination,
+      ship.frameId,
+    );
+    return (
+      ship.position.distanceTo(bodyPosition) - destination.radiusMetres <=
+      MINIMUM_BODY_TARGET_ALTITUDE_METRES
+    );
+  }
+
+  clearNearbyBodyTarget() {
+    const drive = this.world.getComponent(
+      this.flight.entity,
+      PropulsionStateComponent,
+    );
+    if (!drive.destinationId || isCruiseState(drive.state)) return;
+    if (
+      !this.isBodyTooCloseToTarget(this.getCruiseDestination(drive.destinationId))
+    )
+      return;
+    drive.destinationId = null;
+    drive.destinationName = null;
+    drive.warning =
+      drive.warning ?? 'TARGET CLEARED: WITHIN 10000 KM OF SURFACE';
+    this.localMapDestinationId = null;
+  }
+
+  handleCruiseTargetArrival(entity) {
+    if (entity !== this.flight.entity) return;
+    this.localMapDestinationId = null;
   }
 
   clearLocalDestination({ warnIfLocked = true } = {}) {
@@ -686,7 +800,6 @@ export class SectorNavigationDemo {
       if (warnIfLocked) drive.warning = 'CANCEL DRIVE BEFORE CLEARING TARGET';
       return false;
     }
-    this.suppressedLocalCandidateId = this.updateLocalTargeting()?.id ?? null;
     if (
       drive.destinationId &&
       (drive.destinationId === this.localMapDestinationId ||
@@ -818,6 +931,7 @@ export class SectorNavigationDemo {
       if (this.mapOpen) this.closeMap();
       return;
     }
+    this.clearNearbyBodyTarget();
     if (this.pendingInterstellarHandoff) {
       if (!this.navigation.destinationId) {
         this.pendingInterstellarHandoff = false;
@@ -849,6 +963,9 @@ export class SectorNavigationDemo {
       TransformComponent,
     );
     this.targeting.update(transform.rotation);
+    if (actions('selectTarget').pressed && this.flight.enabled) {
+      this.selectReticleTarget(transform);
+    }
     if (
       actions('confirmTarget').pressed &&
       this.navigation.confirmCandidate()
@@ -865,21 +982,6 @@ export class SectorNavigationDemo {
 
     const localCandidate = this.updateLocalTargeting();
     if (
-      this.suppressedLocalCandidateId &&
-      localCandidate?.id !== this.suppressedLocalCandidateId
-    ) {
-      this.suppressedLocalCandidateId = null;
-    }
-
-    if (
-      propulsion.state === PROPULSION_STATES.CONVENTIONAL &&
-      this.jump?.pending?.phase !== 'alignment' &&
-      localCandidate &&
-      localCandidate.id !== this.suppressedLocalCandidateId &&
-      !this.localMapDestinationId
-    ) {
-      this.cruise.setDestination(this.flight.entity, localCandidate.id);
-    } else if (
       isCruiseState(propulsion.state) &&
       localCandidate &&
       (this.currentPresentation.localTargeting.solarSystem.planets.includes(
@@ -1058,7 +1160,6 @@ export class SectorNavigationDemo {
       drive.destinationName = null;
     }
     this.localMapDestinationId = null;
-    this.suppressedLocalCandidateId = null;
     this.pendingInterstellarHandoff = false;
     this.observedCurrentSystemId = systemId;
     this.targeting.refresh();

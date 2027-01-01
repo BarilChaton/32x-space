@@ -29,6 +29,8 @@ export class InputManager {
     this.mouseButtonsDown = new Set();
     this.mouseButtonsPressed = new Set();
     this.mouseButtonsReleased = new Set();
+    this.lockedMouseButtonsDown = new Set();
+    this.lockedMouseButtonsPressed = new Set();
     this.mousePosition = { x: 0, y: 0 };
     this.mouseDelta = { x: 0, y: 0 };
     this.wheelDelta = 0;
@@ -53,6 +55,8 @@ export class InputManager {
       this.mouseButtonsDown.clear();
       this.mouseButtonsPressed.clear();
       this.mouseButtonsReleased.clear();
+      this.lockedMouseButtonsDown.clear();
+      this.lockedMouseButtonsPressed.clear();
       this.mouseDelta.x = 0;
       this.mouseDelta.y = 0;
       this.wheelDelta = 0;
@@ -77,8 +81,13 @@ export class InputManager {
       this.hasMousePosition = true;
     };
     this.handlePointerDown = (event) => {
-      if (!this.mouseButtonsDown.has(event.button))
+      if (!this.mouseButtonsDown.has(event.button)) {
         this.mouseButtonsPressed.add(event.button);
+        if (document.pointerLockElement === this.canvas) {
+          this.lockedMouseButtonsDown.add(event.button);
+          this.lockedMouseButtonsPressed.add(event.button);
+        }
+      }
       this.mouseButtonsDown.add(event.button);
       this.activeDevice = 'keyboard/mouse';
     };
@@ -86,6 +95,7 @@ export class InputManager {
       if (this.mouseButtonsDown.has(event.button))
         this.mouseButtonsReleased.add(event.button);
       this.mouseButtonsDown.delete(event.button);
+      this.lockedMouseButtonsDown.delete(event.button);
     };
     this.handleWheel = (event) => {
       this.wheelDelta += event.deltaY;
@@ -194,7 +204,10 @@ export class InputManager {
           released = true;
         if (
           binding.type === 'mouse' &&
-          this.mouseButtonsPressed.has(binding.button)
+          (binding.pointerLocked
+            ? document.pointerLockElement === this.canvas &&
+              this.lockedMouseButtonsPressed.has(binding.button)
+            : this.mouseButtonsPressed.has(binding.button))
         )
           tapped = true;
         if (
@@ -222,7 +235,14 @@ export class InputManager {
         value = this.keysDown.has(binding.code) ? 1 : 0;
         break;
       case 'mouse':
-        value = this.mouseButtonsDown.has(binding.button) ? 1 : 0;
+        value = (
+          binding.pointerLocked
+            ? document.pointerLockElement === this.canvas &&
+              this.lockedMouseButtonsDown.has(binding.button)
+            : this.mouseButtonsDown.has(binding.button)
+        )
+          ? 1
+          : 0;
         break;
       case 'axis':
         value = this.gamepads.value('axis', binding.index);
@@ -285,6 +305,7 @@ export class InputManager {
     this.keysReleased.clear();
     this.mouseButtonsPressed.clear();
     this.mouseButtonsReleased.clear();
+    this.lockedMouseButtonsPressed.clear();
     this.mouseDelta.x = 0;
     this.mouseDelta.y = 0;
     this.wheelDelta = 0;

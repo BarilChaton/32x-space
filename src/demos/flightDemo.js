@@ -69,6 +69,7 @@ export const FLIGHT_BINDINGS = {
   fire: [],
   scan: [],
   confirmTarget: [key('Enter'), button(0)],
+  selectTarget: [{ type: 'mouse', button: 0, pointerLocked: true }],
   clearTarget: [key('Backspace'), key('KeyX'), button(11)],
   sectorMap: [key('KeyM'), button(3)],
   debugNextSystem: [key('F6')],

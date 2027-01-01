@@ -232,8 +232,14 @@ data does not transfer GPU ownership.
 
 Clear targets in flight with X, Backspace, right-stick click (R3), or the HUD
 button (release mouse capture with Alt first). In the local map, use the clear
-button, X, or the gamepad west button. Clearing does not immediately reacquire
-the body currently under the reticle: aim away and back to acquire it again.
+button, X, or the gamepad west button. With mouse capture active, left-click
+while aiming at a local body, station, or navigable sector star to select it;
+left-click empty space to clear the target. Local targets take precedence when
+they overlap sector stars. Local targets can also be chosen in the local map.
+Stars, planets and moons cannot be selected at or within 10,000 km of their
+surface; stations are unaffected. A body target that moves inside this limit
+is cleared automatically, except during active cruise, when it remains selected
+until cruise exits.
 Confirming an interstellar star also releases an inactive local target; a
 local cruise already in progress is not interrupted; the star takes priority
 after cruise ends. Cancel an active drive before clearing its target.
@@ -279,8 +285,9 @@ The Phase 14 Solar System Generation Demo uses
 `src/game/navigation/localCelestialTargetingSystem.js`. It selects the nearest
 local star, planet or moon within the angular acquisition tolerance by comparing
 the ship's world forward vector with each body's current local direction.
-Candidate hysteresis prevents flicker. The travel demo engages cruise directly
-from the current local target; no local navigation menu is required. Local
+Candidate hysteresis prevents flicker. In the travel demo, aiming at a planet
+or moon during cruise can acquire a steering lock without selecting a target.
+Local destinations can be selected with a click or in the local map. Local
 targets use body IDs and are separate from interstellar system IDs. The solar-system demo reports local
 classification, distance, radius, temperature, atmosphere and surface gravity
 where those properties apply.

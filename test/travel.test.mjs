@@ -55,6 +55,7 @@ function createCruiseFixture({
   getDepartureSurface = () => null,
   stationVelocity = new THREE.Vector3(),
   onStationArrival = () => {},
+  onTargetArrival = () => {},
   floatingOrigin = null,
   coordinates = new AstronomicalCoordinateSystem(),
 } = {}) {
@@ -98,6 +99,7 @@ function createCruiseFixture({
       getSafetyBodies: () => safetyBodies,
       getDepartureSurface,
       onStationArrival,
+      onTargetArrival,
       config: {
         chargingSeconds: 1,
         acceleration: 10,
@@ -320,11 +322,128 @@ test('cruise charges, tracks a moving destination, and decelerates on cancellati
   for (let index = 0; index < 20; index += 1) world.fixedUpdate(0.1);
   assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
   assert.equal(drive.cruiseSpeed, 0);
+  assert.equal(drive.destinationId, body.id);
   assert.equal(
     world.getComponent(entity, SpaceshipFlightComponent).externalMovement,
     false,
   );
   world.dispose();
+});
+
+test('cruise clears only the selected destination responsible for arrival', () => {
+  for (const kind of ['planet', 'station']) {
+    for (const proximityEnabled of [false, true]) {
+      const position = new SegmentedPosition([0, 0, -1_000]);
+      const safetyBody = {
+        id: 'planet',
+        kind,
+        position,
+        nextPosition: position,
+        radiusMetres: kind === 'station' ? 0 : 5,
+      };
+      const arrivals = [];
+      const fixture = createCruiseFixture({
+        destination: position,
+        destinationBody: { kind, radiusMetres: safetyBody.radiusMetres },
+        safetyBodies: proximityEnabled ? [safetyBody] : [],
+        onTargetArrival: (entity, id) => arrivals.push([entity, id]),
+        config: {
+          chargingSeconds: 0,
+          proximityEnabled,
+          initialSpeed: 100,
+          proximityMinimumSpeed: 100,
+          acceleration: 100,
+          deceleration: 100,
+          maximumSpeed: 100,
+          stationArrivalDistance: 10,
+        },
+      });
+      const { world, entity, body, cruise } = fixture;
+      const drive = world.getComponent(entity, PropulsionStateComponent);
+      assert.equal(cruise.engage(entity, { destinationId: body.id }), true);
+      world.fixedUpdate(0);
+      position.copy(new SegmentedPosition([0, 0, -20]));
+      world.fixedUpdate(1);
+      if (drive.state !== PROPULSION_STATES.COOLDOWN) world.fixedUpdate(0.1);
+      assert.equal(
+        drive.state,
+        PROPULSION_STATES.COOLDOWN,
+        `${kind} ${proximityEnabled}`,
+      );
+      assert.equal(drive.destinationId, null);
+      assert.equal(drive.destinationName, null);
+      assert.deepEqual(arrivals, [[entity, body.id]]);
+      const status = SectorNavigationDemo.prototype.getTravelStatus.call({
+        world,
+        flight: { entity, throttle: 0 },
+        cruise,
+        getCruiseDestination: (id) => cruise.getDestination(id),
+        metresPerLocalUnit: 1,
+        navigation: { currentSystem: { name: 'Test' }, destination: null },
+        engine: {
+          environments: {
+            getStats: () => ({
+              environments: [],
+              resources: { resources: 0, references: 0 },
+            }),
+          },
+          fpsCounter: { fps: 60 },
+        },
+      });
+      assert.equal(status.destinationName, null);
+      assert.equal(status.localDestination, null);
+      world.dispose();
+    }
+  }
+});
+
+test('cruise preserves the target for another safety body and manual cancellation', () => {
+  for (const kind of ['planet', 'station']) {
+    for (const manual of [false, true]) {
+      const obstaclePosition = new SegmentedPosition([0, 0, -5_000]);
+      const obstacle = {
+        id: manual ? 'planet' : 'other',
+        kind,
+        position: obstaclePosition,
+        nextPosition: obstaclePosition,
+        radiusMetres: kind === 'station' ? 0 : 5,
+      };
+      const arrivals = [];
+      const { world, entity, body, cruise } = createCruiseFixture({
+        destination: manual
+          ? obstaclePosition
+          : new SegmentedPosition([0, 0, -10_000]),
+        destinationBody: manual
+          ? { kind, radiusMetres: obstacle.radiusMetres }
+          : {},
+        safetyBodies: [obstacle],
+        onTargetArrival: (ship, id) => arrivals.push([ship, id]),
+        config: {
+          chargingSeconds: 0,
+          proximityEnabled: true,
+          initialSpeed: 100,
+          proximityMinimumSpeed: 100,
+          acceleration: 100,
+          deceleration: 10,
+          maximumSpeed: 100,
+          stationArrivalDistance: 10,
+        },
+      });
+      const drive = world.getComponent(entity, PropulsionStateComponent);
+      assert.equal(cruise.engage(entity, { destinationId: body.id }), true);
+      world.fixedUpdate(0);
+      obstaclePosition.copy(new SegmentedPosition([0, 0, -100]));
+      world.fixedUpdate(0.1);
+      assert.equal(drive.state, PROPULSION_STATES.CRUISE_DECELERATION);
+      if (manual) cruise.disengage(entity, 'CRUISE CANCELLED');
+      world.fixedUpdate(10);
+      assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
+      assert.equal(drive.destinationId, body.id);
+      assert.equal(drive.destinationName, body.name);
+      assert.deepEqual(arrivals, []);
+      world.dispose();
+    }
+  }
 });
 
 test('targetless cruise starts at minimum speed and can be cancelled', () => {
@@ -1215,6 +1334,7 @@ test('looking at a planet or moon acquires cruise lock without retargeting the d
   const locks = [];
   const demo = {
     syncCurrentSystem() {},
+    clearNearbyBodyTarget() {},
     mapOpen: false,
     navigation: {},
     world: {
