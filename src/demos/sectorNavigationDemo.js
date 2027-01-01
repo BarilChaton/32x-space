@@ -141,6 +141,7 @@ export class SectorNavigationDemo {
         shipSeed,
         shipFamily,
         shipDesign,
+        assetCatalogue: this.universe.assetCatalogue,
         flightConfig: {
           maxSpeed: 20_000,
           boostSpeed: 50_000,

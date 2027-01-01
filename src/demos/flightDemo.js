@@ -21,9 +21,11 @@ import {
 } from '../engine/controllers/flightSystem.js';
 import { SeededRandom } from '../engine/procedural/index.js';
 import {
-  createShipMesh,
-  generateShipDesign,
-} from '../game/ships/shipGenerator.js';
+  createGameShipMesh,
+  generateGameShipDesign,
+  resolveShipExterior,
+} from '../game/ships/gameShip.js';
+import { validateShipExterior } from '../game/ships/shipExterior.js';
 import { CharacterComponent } from '../engine/controllers/characterSystem.js';
 import {
   pilotViewpointPose,
@@ -105,10 +107,22 @@ export class FlightDemo {
       shipSeed = 'ship-1',
       shipFamily = 'articulated-striker',
       shipDesign = null,
+      assetCatalogue = [],
     } = {},
   ) {
     if (!['virtual', 'direct'].includes(mouseMode))
       throw new Error('Unknown mouse steering mode.');
+    const design = structuredClone(
+      shipDesign ??
+        generateGameShipDesign(shipSeed, {
+          family: shipFamily,
+          assetCatalogue,
+        }),
+    );
+    const exterior = resolveShipExterior(design, assetCatalogue);
+    const exteriorReport = exterior
+      ? validateShipExterior(exterior.document)
+      : null;
     this.engine = engine;
     this.world = engine.world;
     this.hud = hud;
@@ -176,16 +190,10 @@ export class FlightDemo {
       }),
     );
 
-    const design =
-      shipDesign ??
-      generateShipDesign(shipSeed, {
-        family: shipFamily,
-      });
-
     // Keep the data-only design so it can be saved.
-    this.shipDesign = { ...design };
+    this.shipDesign = design;
 
-    const model = createShipMesh(this.shipDesign);
+    const model = createGameShipMesh(this.shipDesign, assetCatalogue);
 
     // Keep the ship entity at the centre of its collision box.
     const ship = new THREE.Group();
@@ -193,7 +201,10 @@ export class FlightDemo {
 
     ship.updateMatrixWorld(true);
 
-    const modelBounds = new THREE.Box3().setFromObject(model);
+    const modelBounds = new THREE.Box3().setFromObject(
+      model,
+      Boolean(design.exterior),
+    );
 
     if (modelBounds.isEmpty()) {
       throw new Error('Generated ship has no measurable geometry.');
@@ -204,7 +215,10 @@ export class FlightDemo {
 
     ship.updateMatrixWorld(true);
 
-    const shipBounds = new THREE.Box3().setFromObject(ship);
+    const shipBounds = new THREE.Box3().setFromObject(
+      ship,
+      Boolean(design.exterior),
+    );
 
     // The existing physics box is centred on the ship origin.
     // Use the furthest extent in either direction on each axis.
@@ -227,13 +241,14 @@ export class FlightDemo {
       throw new Error('Generated ship has no cockpit canopy.');
     }
 
-    const cockpitPosition = ship.worldToLocal(
-      canopy.getWorldPosition(new THREE.Vector3()),
-    );
-
-    // Place the eye slightly above the canopy centre.
-    seat.position.copy(cockpitPosition);
-    seat.position.y += 0.2;
+    if (exteriorReport) {
+      seat.position.copy(exteriorReport.seatPosition);
+    } else {
+      seat.position.copy(
+        ship.worldToLocal(canopy.getWorldPosition(new THREE.Vector3())),
+      );
+      seat.position.y += 0.2;
+    }
 
     this.ship = ship;
     this.world.addComponent(this.entity, new MeshRendererComponent(ship));

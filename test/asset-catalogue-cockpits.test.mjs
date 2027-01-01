@@ -336,6 +336,25 @@ function flightFixture() {
   };
 }
 
+test('cockpit color policy preserves old authored colors and supports deterministic family colors', () => {
+  const results = [];
+  for (const preserve of [undefined, true, false, false]) {
+    const { world, flight, engine } = flightFixture();
+    flight.setCockpitDesign(example.document);
+    const cockpit = new AuthoredCockpit({
+      renderer: engine.renderer, world, flight, document: example.document,
+      ...(preserve === undefined ? {} : { preserveAuthoredColors: preserve }),
+    });
+    results.push(cockpit.root.children.map((mesh) => mesh.material.color.getHex()));
+    cockpit.dispose();
+    world.dispose();
+  }
+  assert.deepEqual(results[0], example.document.parts.map((part) => new THREE.Color(part.color).getHex()));
+  assert.deepEqual(results[0], results[1]);
+  assert.notDeepEqual(results[1], results[2]);
+  assert.deepEqual(results[2], results[3]);
+});
+
 test('authored camera position/orientation compose with ship pose; chase, free look and boarding stay independent', () => {
   const { world, flight, seat, camera, transform, input, player, entity } =
     flightFixture();

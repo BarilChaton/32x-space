@@ -324,7 +324,10 @@ export class PlanetaryFloraRenderer {
         mesh.raycast = () => {};
         batches.push({ mesh, items });
         for (let i = 0; i < items.length; i += 1) {
-          const color = items[i].color ?? Array(3).fill(items[i].tint);
+          const color =
+            this.catalogueForms.get(form)?.compatibility.preserveAuthoredColors === true
+              ? [1, 1, 1]
+              : items[i].color ?? Array(3).fill(items[i].tint);
           mesh.setColorAt(i, new THREE.Color().setRGB(...color));
         }
         parent.add(mesh);

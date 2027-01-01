@@ -8,12 +8,13 @@ import { inspectCockpitDesign } from '../ships/cockpitDesign.js';
 import { SHIP_FAMILIES } from '../ships/shipGenerator.js';
 import { createCatalogueRockGeometry } from '../planets/planetaryCatalogueRocks.js';
 import { createCatalogueFloraGeometry } from '../planets/planetaryFloraRenderer.js';
+import { inspectShipExterior } from '../ships/shipExterior.js';
 
 export const OFFICIAL_PACKAGE_ID = '32x-space-official';
-export const PUBLISH_CATEGORIES = ['rocks', 'flora', 'cockpits'];
+export const PUBLISH_CATEGORIES = ['ships', 'rocks', 'flora', 'cockpits'];
 export const REVIEWABLE_SHIP_FAMILIES = SHIP_FAMILIES;
 
-/** Only existing generator contracts are offered; no implicit ship approval. */
+/** Only supported gameplay contracts are offered; stations remain library-only. */
 export function inspectAssetPublication(document, settings) {
   const issues = [];
   const add = (message, partId = null) => {
@@ -33,17 +34,28 @@ export function inspectAssetPublication(document, settings) {
   if (document.kind !== 'design')
     add('Publish a complete design, not a reusable part.');
   if (!PUBLISH_CATEGORIES.includes(document.category))
-    add('Ships and stations are not supported by gameplay publishing.');
+    add(
+      'Stations are not supported by gameplay publishing: physical interiors, docking and services are required.',
+    );
   const cockpit = document.category === 'cockpits';
-  const expected = cockpit
-    ? 'reviewed,shipFamilies,updateExisting,usage'
-    : 'updateExisting,usage';
+  const ship = document.category === 'ships';
+  const hasColors =
+    settings && Object.hasOwn(settings, 'preserveAuthoredColors');
+  const expected = [
+    'updateExisting',
+    'usage',
+    ...(cockpit ? ['reviewed', 'shipFamilies'] : []),
+    ...(ship ? ['shipFamily'] : []),
+    ...(hasColors ? ['preserveAuthoredColors'] : []),
+  ].sort().join(',');
   if (
     !settings ||
     typeof settings !== 'object' ||
     Array.isArray(settings) ||
     Object.keys(settings).sort().join(',') !== expected ||
-    typeof settings.updateExisting !== 'boolean'
+    typeof settings.updateExisting !== 'boolean' ||
+    (hasColors && typeof settings.preserveAuthoredColors !== 'boolean') ||
+    (ship && !hasColors)
   ) {
     add('Invalid publishing settings.');
     return { issues, record: null };
@@ -52,6 +64,7 @@ export function inspectAssetPublication(document, settings) {
     rocks: 'surface-rock-v2',
     flora: 'visual-flora-v2',
     cockpits: 'ship-cockpit-v1',
+    ships: 'ship-exterior-v1',
   }[document.category];
   if (settings.usage !== usage)
     add('Choose the supported gameplay usage for this category.');
@@ -68,6 +81,10 @@ export function inspectAssetPublication(document, settings) {
       usage,
       floraAppearanceVersions: document.category === 'flora' ? ['3'] : [],
       ...(cockpit ? { shipFamilies: settings.shipFamilies } : {}),
+      ...(ship ? { shipFamilies: [settings.shipFamily] } : {}),
+      ...(hasColors
+        ? { preserveAuthoredColors: settings.preserveAuthoredColors }
+        : {}),
     },
     document: structuredClone(document),
   };
@@ -82,6 +99,14 @@ export function inspectAssetPublication(document, settings) {
     } catch (error) {
       add(error.message);
     }
+  }
+  if (ship) {
+    if (!SHIP_FAMILIES.includes(settings.shipFamily))
+      add(
+        'Choose a supported procedural ship family. Family controls compatibility and selection, not flight statistics.',
+      );
+    for (const issue of inspectShipExterior(document).issues)
+      add(issue.message, issue.partId);
   }
   try {
     validateAssetRecord(record);

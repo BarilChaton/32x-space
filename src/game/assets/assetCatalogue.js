@@ -8,6 +8,7 @@ import {
 import { CATEGORIES, validateDocument } from '../editor/design.js';
 import { SHIP_FAMILIES } from '../ships/shipGenerator.js';
 import { validateCockpitDesign } from '../ships/cockpitDesign.js';
+import { validateShipExterior } from '../ships/shipExterior.js';
 
 export const CURRENT_ASSET_CATALOGUE_VERSION = catalogue.currentVersion;
 
@@ -158,14 +159,28 @@ export function validateAssetRecord(record) {
   }
   const compatibility = record.compatibility;
   const cockpitUsage = compatibility?.usage === 'ship-cockpit-v1';
+  const shipUsage = compatibility?.usage === 'ship-exterior-v1';
+  const hasColors =
+    compatibility && Object.hasOwn(compatibility, 'preserveAuthoredColors');
+  const compatibilityKeys = [
+    'floraAppearanceVersions',
+    'usage',
+    ...(cockpitUsage || shipUsage ? ['shipFamilies'] : []),
+    ...(hasColors ? ['preserveAuthoredColors'] : []),
+  ].sort().join(',');
   if (
     !compatibility ||
     typeof compatibility !== 'object' ||
     Array.isArray(compatibility) ||
-    Object.keys(compatibility).sort().join(',') !==
-      (cockpitUsage
-        ? 'floraAppearanceVersions,shipFamilies,usage'
-        : 'floraAppearanceVersions,usage') ||
+    Object.keys(compatibility).sort().join(',') !== compatibilityKeys ||
+    (hasColors &&
+      (typeof compatibility.preserveAuthoredColors !== 'boolean' ||
+        ![
+          'surface-rock-v2',
+          'visual-flora-v2',
+          'ship-cockpit-v1',
+          'ship-exterior-v1',
+        ].includes(compatibility.usage))) ||
     ![
       'library-only',
       'visual-flora-v1',
@@ -173,6 +188,7 @@ export function validateAssetRecord(record) {
       'surface-rock-v1',
       'surface-rock-v2',
       'ship-cockpit-v1',
+      'ship-exterior-v1',
     ].includes(compatibility.usage) ||
     !Array.isArray(compatibility.floraAppearanceVersions) ||
     compatibility.floraAppearanceVersions.some((version) => version !== '3') ||
@@ -191,6 +207,21 @@ export function validateAssetRecord(record) {
     );
   }
   if (record.procedural) {
+    if (shipUsage) {
+      if (
+        record.category !== 'ships' ||
+        compatibility.floraAppearanceVersions.length ||
+        !hasColors ||
+        !Array.isArray(compatibility.shipFamilies) ||
+        compatibility.shipFamilies.length !== 1 ||
+        !SHIP_FAMILIES.includes(compatibility.shipFamilies[0])
+      )
+        throw new TypeError(
+          `Invalid ship family or color policy for ${record.id}.`,
+        );
+      validateShipExterior(record.document);
+      return record;
+    }
     if (cockpitUsage) {
       if (
         record.category !== 'cockpits' ||
@@ -377,6 +408,9 @@ export function selectCatalogueAsset(
                 context.surfaceRockVersion === '2'))) ||
           (category === 'cockpits' &&
             record.compatibility.usage === 'ship-cockpit-v1' &&
+            record.compatibility.shipFamilies.includes(context.shipFamily)) ||
+          (category === 'ships' &&
+            record.compatibility.usage === 'ship-exterior-v1' &&
             record.compatibility.shipFamilies.includes(context.shipFamily))),
     )
     .sort((a, b) =>
@@ -397,6 +431,40 @@ export function selectCatalogueAsset(
   return new SeededRandom(
     deriveSeed(seed, 'official-asset-selection-v1', stableId),
   ).pick(candidates);
+}
+
+/** A built-in alternative always remains in the independently seeded pool. */
+export function selectShipExterior(catalogue, shipDesign) {
+  if (!SHIP_FAMILIES.includes(shipDesign?.family) || shipDesign.version !== 1)
+    throw new TypeError(
+      'Exterior selection requires a supported version-1 ship family.',
+    );
+  const candidates = catalogue.filter(
+    (record) =>
+      record.category === 'ships' &&
+      record.procedural &&
+      record.compatibility.usage === 'ship-exterior-v1',
+  );
+  candidates.forEach(validateAssetRecord);
+  const compatible = candidates
+    .filter((record) =>
+      record.compatibility.shipFamilies.includes(shipDesign.family),
+    )
+    .sort((a, b) =>
+      a.id < b.id
+        ? -1
+        : a.id > b.id
+          ? 1
+          : BigInt(a.version) < BigInt(b.version)
+            ? -1
+            : BigInt(a.version) > BigInt(b.version)
+              ? 1
+              : 0,
+    );
+  if (!compatible.length) return null;
+  return new SeededRandom(
+    deriveSeed(shipDesign.seed, 'ship-exterior-selection-v1', shipDesign.family),
+  ).pick([null, ...compatible]);
 }
 
 /** No match intentionally retains the built-in cockpit, including catalogues 0–3. */

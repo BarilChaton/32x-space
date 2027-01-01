@@ -58,12 +58,21 @@ export function pilotViewpointPose(document, anchor = new THREE.Vector3()) {
 }
 
 /** The caller owns every geometry and material; live screens are added separately. */
-export function createCockpitDesignMeshes(document) {
+export function createCockpitDesignMeshes(document, palette = null) {
   const root = new THREE.Group();
   for (const part of document.parts) {
     const mesh = new THREE.Mesh(
       createPartGeometry(part),
-      new THREE.MeshBasicMaterial({ color: part.color, toneMapped: false }),
+      new THREE.MeshBasicMaterial({
+        color: palette
+          ? part.type === 'frame'
+            ? palette.trim
+            : part.type === 'seat'
+              ? palette.edge
+              : palette.body
+          : part.color,
+        toneMapped: false,
+      }),
     );
     mesh.name = part.id;
     mesh.position.fromArray(part.position);

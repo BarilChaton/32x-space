@@ -26,7 +26,7 @@
           await new Promise((resolve) => setTimeout(resolve, 25));
         }
         const messages = [];
-        for (const category of ['rocks', 'flora', 'cockpits']) {
+        for (const category of ['rocks', 'flora', 'cockpits', 'ships']) {
           await press('open');
           if (editor.design.category !== category)
             throw new Error('Import category mismatch');
@@ -37,6 +37,15 @@
                 '[data-ship-family="articulated-striker"]',
               ).checked = true;
             editor.field('publish-reviewed').checked = true;
+          }
+          if (category === 'ships') {
+            editor.field('publish-ship-family').value = 'articulated-striker';
+            await press('rotate-ship');
+            await press('validate-publish');
+            if (!editor.field('publish-issues').textContent.includes('Cockpit must be ahead'))
+              throw new Error('Reversed ship did not report orientation');
+            await press('undo');
+            editor.field('publish-preserve-colors').checked = true;
           }
           await press('validate-publish');
           if (editor.field('publish-issues').children.length)

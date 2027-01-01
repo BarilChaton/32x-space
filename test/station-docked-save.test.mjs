@@ -54,8 +54,11 @@ import { StationDockingSystem } from '../src/game/stations/stationDockingSystem.
 import { StationVisuals } from '../src/game/stations/stationVisuals.js';
 import { stationConsolePosition } from '../src/game/stations/stationInteriorDetails.js';
 import { buildExpandedPopulationFleet, } from '../src/game/economy/expandedTraderPopulation.js';
+import { authoredShip } from '../test-support/shipExterior.mjs';
+import { validateShipExterior } from '../src/game/ships/shipExterior.js';
+import { generateShipDesign } from '../src/game/ships/shipGenerator.js';
 
-async function fixture(layoutVersion = 4, floraAppearanceVersion = '2') {
+async function fixture(layoutVersion = 4, floraAppearanceVersion = '2', exterior = null) {
   const world = new World();
   const frames = world.addSystem(new ReferenceFrameSystem(world));
   const physics = world.addSystem(await PhysicsSystem.create());
@@ -101,6 +104,9 @@ async function fixture(layoutVersion = 4, floraAppearanceVersion = '2') {
     ship,
     new PilotSeatComponent({ context: 'demo.flight' }),
   );
+  const exteriorReport = exterior ? validateShipExterior(exterior.document) : null;
+  const halfExtents = exteriorReport?.halfExtents ?? new THREE.Vector3(6, 2.5, 10);
+  if (exteriorReport) seat.position.copy(exteriorReport.seatPosition);
   const flight = world.addComponent(ship, new SpaceshipFlightComponent());
   world.addComponent(
     ship,
@@ -109,7 +115,7 @@ async function fixture(layoutVersion = 4, floraAppearanceVersion = '2') {
   world.addComponent(
     ship,
     new VehicleCollisionComponent({
-      halfExtents: new THREE.Vector3(6, 2.5, 10),
+      halfExtents,
     }),
   );
   world.addComponent(ship, new PropulsionStateComponent());
@@ -125,7 +131,7 @@ async function fixture(layoutVersion = 4, floraAppearanceVersion = '2') {
   ownership.enterVehicle(player, ship);
   physics.createBox(
     ship,
-    new THREE.Vector3(6, 2.5, 10),
+    halfExtents,
     world.getComponent(ship, TransformComponent),
   );
   const floatingOrigin = new FloatingOriginSystem(world, { frames, physics });
@@ -172,7 +178,10 @@ async function fixture(layoutVersion = 4, floraAppearanceVersion = '2') {
         mouseLookSensitivity: 0.004,
         invertMouseY: true,
       },
-      shipDesign: {},
+      shipDesign: exterior ? {
+        ...generateShipDesign('dock-authored', { family: exterior.compatibility.shipFamilies[0] }),
+        exterior: { id: exterior.id, version: exterior.version },
+      } : {},
     },
     navigation: { currentSystemId: 'system' },
     currentPresentation: record,
@@ -467,8 +476,9 @@ for (const referenceFrame of ['system', 'planet']) {
   });
 }
 
-test('every generated bay supports safe exit, connected walking routes, walls and boarding', async () => {
-  const f = await fixture();
+for (const exterior of [null, authoredShip()])
+test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: every generated bay supports safe exit, connected walking routes, walls and boarding`, async () => {
+  const f = await fixture(4, '2', exterior);
   try {
     for (let index = 0; index < 5; index++) {
       const { station, bay } = dockGenerated(f, index);
@@ -906,8 +916,9 @@ test('generated on-foot loads reject unsupported interiors and unsupported or ob
   }
 });
 
-test('starter station still captures and undocks using its existing port', async () => {
-  const f = await fixture();
+for (const exterior of [null, authoredShip()])
+test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: starter station still captures and undocks using its existing port`, async () => {
+  const f = await fixture(4, '2', exterior);
   try {
     const station = f.demo.starterStation;
     let warning = '';
@@ -1042,8 +1053,9 @@ test('route service shares generated bays with player docking and survives visua
   }
 });
 
-test('each generated bay has collision clearance and supports docking and release', async () => {
-  const f = await fixture();
+for (const exterior of [null, authoredShip()])
+test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: each generated bay has collision clearance and supports docking and release`, async () => {
+  const f = await fixture(4, '2', exterior);
   try {
     const station = f.demo.stationVisuals.visuals[0];
     const docking = f.demo.stationDocking;
@@ -1100,14 +1112,15 @@ test('each generated bay has collision clearance and supports docking and releas
   }
 });
 
-test('secondary bay save reloads the same reservation', async () => {
-  const source = await fixture();
-  const target = await fixture();
+for (const exterior of [null, authoredShip()])
+test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: secondary bay save reloads the same reservation`, async () => {
+  const source = await fixture(4, '2', exterior);
+  const target = await fixture(4, '2', exterior);
   try {
     const station = source.demo.stationVisuals.visuals[0];
     const bay = station.bays[2];
     const relative = new THREE.Vector3(...bay.position)
-      .add(new THREE.Vector3(0, 4.5, 0))
+      .add(new THREE.Vector3(0, source.world.getComponent(source.ship, VehicleCollisionComponent).halfExtents.y + 2, 0))
       .applyQuaternion(station.group.quaternion);
     source.frames.teleport(source.ship, {
       position: source.demo.getBodyPosition(station.bodyId).add(station.offset).add(relative),
@@ -1115,6 +1128,7 @@ test('secondary bay save reloads the same reservation', async () => {
     });
     source.demo.stationDocking.restoreDocked(relative, station, bay.id);
     const state = source.demo.captureSaveState().gameState;
+    assert.deepEqual(state.playerShip.design, source.demo.travel.flight.shipDesign);
     assert.equal(state.planetaryExploration.docking.portId, bay.id);
     await target.demo.restorePlanetaryExplorationGameState(state);
     assert.equal(target.demo.stationDocking.reservedPortId, bay.id);

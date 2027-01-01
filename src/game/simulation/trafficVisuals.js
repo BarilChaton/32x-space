@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SeededRandom } from '../../engine/procedural/index.js';
 import { calculateStarDirection } from '../navigation/starTargetingSystem.js';
 import { METRES_PER_UNIT } from '../../engine/coordinates/astronomicalCoordinates.js';
-import { createShipMesh, generateShipDesign } from '../ships/shipGenerator.js';
+import { createGameShipMesh, generateGameShipDesign } from '../ships/gameShip.js';
 
 export class TrafficVisuals {
   constructor(demo) {
@@ -92,11 +92,13 @@ export class TrafficVisuals {
       let model = this.models.get(ship.id);
 
       if (!model) {
-        const design = generateShipDesign(
+        const catalogue = travel.universe.assetCatalogue ?? [];
+        const design = generateGameShipDesign(
           `${this.demo.traffic.universe.seed}:${ship.id}`,
+          { assetCatalogue: catalogue },
         );
 
-        model = createShipMesh(design);
+        model = createGameShipMesh(design, catalogue);
         model.name = ship.id;
 
         this.group.add(model);

@@ -31,6 +31,7 @@ import {
   validateCatalogueFloraAssets,
 } from './game/planets/planetaryFloraRenderer.js';
 import { validateCatalogueRockAssets } from './game/planets/planetaryCatalogueRocks.js';
+import { resolveShipExterior } from './game/ships/gameShip.js';
 
 const canvas = document.querySelector('#game-canvas');
 const fpsElement = document.querySelector('#fps-counter');
@@ -1266,6 +1267,8 @@ const handlePlanetaryLoad = () =>
     const catalogue = loadAssetCatalogue(assetCatalogueVersion);
     validateCatalogueFloraAssets(catalogue);
     validateCatalogueRockAssets(catalogue);
+    if (save.gameState?.playerShip?.design)
+      resolveShipExterior(save.gameState.playerShip.design, catalogue);
     if (
       typeof terrainVersion !== 'string' ||
       save.gameState.navigation.generatorVersions?.planetaryTerrain !==

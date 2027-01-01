@@ -42,13 +42,22 @@ retain the normal editing grid.
 ## Publish to game (development only)
 
 1. Run `npm start` from the source checkout, open **ASSET EDITOR**, then
-   create or **IMPORT** a complete **rocks**, **flora** or **cockpits** design.
+   create or **IMPORT** a complete **ships**, **rocks**, **flora** or **cockpits** design.
    Keep its document and part IDs: importing a complete design preserves them.
 2. Choose the displayed **Gameplay settings**. Rocks use multipart
    `surface-rock-v2`; flora uses multipart `visual-flora-v2`, appearance `3`.
    These are the existing generator contracts, not new gameplay behaviors.
-   Authored colors are preserved; rocks are multiplied by resource tint,
-   flora by plant tint. There is no automatic color conversion.
+   Choose **Preserve authored colors** (on by default). On uses the editor's
+   part colors without procedural recoloring; normal lighting still applies.
+   Off uses seeded hull/accent colors for ships, resource tint multiplied by
+   part colors for rocks, plant tint multiplied by part colors for flora, and
+   the deterministic family palette for cockpit interiors. Live instrument
+   screens retain their normal UI colors. Old published records keep their
+   old appearance. These publishing settings are not in exported designs:
+   reselect family and color policy after import.
+   For ships, choose **Ship class / procedural family** from the seven existing
+   families. This controls compatible procedural selection and cockpit choice;
+   it does **not** change flight statistics, cargo capacity or gameplay roles.
 3. For cockpits, select **only** generated version-1 ship families you have
    manually reviewed. Check visibility, free look, extreme sway, HUD/display
    readability at game resolution, boarding, docking and flight for each
@@ -76,9 +85,8 @@ Do not manually edit released records or snapshots.
 
 Publishing is disabled in packaged apps and browser-only development.
 Packaged installation files are not assumed writable; import/export remains
-available through Electron's existing native dialogs. Ships and stations
-remain unsupported for publishing: exterior ships need validated flight,
-collision and boarding integration; stations need physical interiors,
+available through Electron's existing native dialogs. Stations remain
+unsupported for publishing (including the color option): they need physical interiors,
 doorways, stable docking bays/reservations, navigation, services and colliders.
 Reusable part exports are not directly selected by gameplay generation.
 
@@ -96,9 +104,9 @@ for storage and future package boundaries.
 The editor uses two abstract ports (`left`, `right`) per part. Station warnings
 count unused ports as doorways, but these are logical markers rather than
 visible, positioned doors. Disconnected warnings describe the attachment
-graph, not actual spatial intersections. Ship checks only flag missing hull,
-cockpit or engine parts. There is no comprehensive validation or guarantee of
-gameplay readiness. Transform controls and camera navigation use mouse and
+graph, not actual spatial intersections. Publishing checks complete transformed
+ship geometry and its supported collision envelope as described below, but
+does not guarantee visual gameplay readiness. Transform controls and camera navigation use mouse and
 keyboard; editor-specific gamepad controls are not implemented.
 
 ## Version 1 JSON format
@@ -151,13 +159,64 @@ are invalid. Positions and rotations are design-local, not relative to the
 attachment parent. IDs, links and parameters are intended as a foundation for
 future tooling, not a promise of gameplay compatibility.
 
-Flyable ships still need physics, flight/cockpit integration and gameplay
-validation. Walkable stations need real interiors, docking, collision and
-doorway topology. Most procedural assets still need generator integration and gameplay-specific
-validation. The official catalogue supports multipart flora and constrained multipart surface rocks;
-exterior ship and station examples remain disabled. Catalogue 4 enables explicitly
+Published small ship exteriors integrate with the existing flight/cockpit,
+collision, landing, boarding and docking systems. Walkable editor stations
+still need real interiors, docking, collision and doorway topology.
+The official catalogue supports multipart flora, constrained multipart surface
+rocks and bounded ship exteriors. The original library-only ship and station
+examples remain disabled. Catalogue 4 enables explicitly
 compatible cockpits as described below. Cockpit displays can show live data.
 No general collision generation or player mod loader is included.
+
+## Ship exterior publishing and Phantom Shard
+
+Ship units are metres, **-Z forward**, +Y up, +X right. Keep the cyan direction
+guide and the existing **SELECT ALL PARTS**, box selection and group transform
+tools in view. Attachments are logical links; each part's transform remains
+design-local, not relative to its attachment parent.
+
+1. Import the complete ship. Include at least one hull, at least one engine,
+   and **exactly one cockpit**; use at most 64 parts.
+2. Verify its front points toward -Z. For an older +Z-facing export, click
+   **ROTATE WHOLE SHIP 180 Y**. This explicitly rotates every position and
+   orientation around the design origin, preserving relative placement,
+   scales, colors and attachment IDs. **UNDO** restores the previous orientation.
+   Alternatively select all parts and use the group **ROTATE** gizmo.
+   Publishing never reverses or rescales a ship automatically.
+3. Choose its procedural family and color policy, then **VALIDATE FOR GAME**.
+   Cockpit centre must be ahead of the engine centres along -Z. Correct
+   part-specific errors by clicking them in the validation list.
+4. The complete transformed geometry, including taper, shear, rotations and
+   scales, must span at least 0.3 m on every axis. Gameplay centres it vertically
+   (including AI models), without changing X/Z or physical scale. Its symmetric
+   collision box includes **0.15 m padding** on each side and must fit within
+   **12 m wide × 5 m high × 20 m long** about the ship origin.
+   Large numeric part scales can pass when the resulting geometry fits.
+5. The transformed cockpit geometry's bounding-box centre plus **0.2 m up**
+   anchors the real pilot seat and camera. It must remain inside the padded
+   ship bounds. Ship forward remains -Z; rotating an individual cockpit part
+   does not reverse flight direction or aim the camera backward.
+   A compatible catalogue cockpit interior attaches to this eye anchor using
+   its existing pilot-viewpoint offset. Otherwise the built-in cockpit is used.
+6. Publish, save the design, restart and start a new game. Published exteriors
+   compete deterministically with the built-in exterior for their family;
+   publication does not force the player to receive that exterior.
+7. Before declaring a design gameplay-ready, review the actual first-person
+   view, HUD and instruments, free look, sway, chase camera, collision,
+   terrain landing/takeoff, surface exit/re-entry, and station approach,
+   docking, walking exit/re-entry and undocking. Automated checks cannot
+   certify sightlines, visual gaps, comfort or performance.
+
+The local `src/game/assets/Phantom-Shard.json` found during this change already
+has its cockpit near **Z = -1.73 m** and engines near **Z = +1.59 m**. It is
+not the earlier +Z-facing export, and has **not** been rotated or published.
+Its padded box is approximately **7.05 × 4.50 × 7.63 m**; the centred eye anchor
+is approximately **[-0.0054, -0.1934, -1.7311] m**. Automated tests cover that
+file's geometry, camera anchoring, real-physics landing/takeoff and planetary
+boarding, all five generated station bays' approach/exit/re-entry/undocking,
+legacy starter-station docking/undocking, and docked save/load.
+Manual visual flight and cockpit review remains required;
+it is not certified gameplay-ready.
 
 ## Cockpit validation overlay
 
@@ -258,8 +317,8 @@ The bundled `cockpit-striker@1` is a version-2 example that passes automatic
 clearance validation, approved only for `articulated-striker` in catalogue 4.
 Its four meshes form an open frame and console without display parts. With
 authored cockpits the full navigation HUD also remains visible. The built-in
-cockpit keeps its own live screens. Editor-created exterior ships and stations
-remain disabled.
+cockpit keeps its own live screens. Editor-created ship exteriors use the
+separate publishing contract above; stations remain disabled.
 
 ## Forward direction and group transforms
 

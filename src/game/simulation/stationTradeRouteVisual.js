@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createShipMesh, generateShipDesign } from '../ships/shipGenerator.js';
+import { createGameShipMesh, generateGameShipDesign } from '../ships/gameShip.js';
 import { ROUTE_DOCKING_SECONDS } from '../economy/stationTradeRoute.js';
 import {
   planStationTradeRoute,
@@ -214,12 +214,13 @@ export class StationTradeRouteVisual {
 
   createModel(id) {
     this.clear();
-    this.model = createShipMesh(
-      generateShipDesign(`${this.demo.travel.universe.seed}:${id}`, {
-        family: 'hauler',
-      }),
-    );
-    this.dockHeight = -new THREE.Box3().setFromObject(this.model).min.y + 0.1;
+    const catalogue = this.demo.travel.universe.assetCatalogue ?? [];
+    const design = generateGameShipDesign(`${this.demo.travel.universe.seed}:${id}`, {
+      family: 'hauler',
+      assetCatalogue: catalogue,
+    });
+    this.model = createGameShipMesh(design, catalogue);
+    this.dockHeight = -new THREE.Box3().setFromObject(this.model, Boolean(design.exterior)).min.y + 0.1;
     this.model.name = id;
     this.scene.add(this.model);
   }

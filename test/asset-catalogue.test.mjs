@@ -497,6 +497,31 @@ test('catalogue flora has bounded geometry, shares instances and releases resour
   );
 });
 
+test('new flora color policy preserves vertex colors without changing old instance tints', () => {
+  const asset = loadAssetCatalogue('3').find((record) => record.id === 'flora-sprig');
+  const colors = [];
+  for (const preserve of [undefined, false, true]) {
+    const record = structuredClone(asset);
+    if (preserve !== undefined) record.compatibility.preserveAuthoredColors = preserve;
+    const renderer = new PlanetaryFloraRenderer([record]);
+    const chunk = renderer.createProjectedChunk(new THREE.Group(), [{
+      id: 'plant', form: 'catalogue:flora-sprig@1', direction: [0, 1, 0],
+      size: 2, width: 1, yaw: 0, color: [0.2, 0.4, 0.6],
+    }], (_plant, point) => { point.set(0, 0, 0); return true; });
+    const mesh = chunk.batches[0].mesh;
+    const color = new THREE.Color();
+    mesh.getColorAt(0, color);
+    colors.push(color.getHex());
+    assert.equal(new THREE.Color().fromBufferAttribute(mesh.geometry.getAttribute('color'), 0).getHex(),
+      new THREE.Color(record.document.parts[0].color).getHex());
+    renderer.disposeChunk(chunk);
+    renderer.dispose();
+  }
+  assert.equal(colors[0], colors[1]);
+  assert.notEqual(colors[1], colors[2]);
+  assert.equal(colors[2], 0xffffff);
+});
+
 test('multipart flora stays grounded during reprojection and shares all colored parts', () => {
   const catalogue = loadAssetCatalogue('3');
   const asset = catalogue.find((record) => record.id === 'flora-sprig');

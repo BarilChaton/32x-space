@@ -32,7 +32,7 @@ app
     });
     let imported = 0;
     let saved = 0;
-    const categories = ['rocks', 'flora', 'cockpits'];
+    const categories = ['rocks', 'flora', 'cockpits', 'ships'];
     const files = createAssetFiles(
       {
         showOpenDialog: async () => ({

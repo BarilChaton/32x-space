@@ -21,6 +21,8 @@ import {
   stationRouteIsClear,
   StationTradeRoutePathError,
 } from '../src/game/simulation/stationTradeRoutePath.js';
+import { authoredShip } from '../test-support/shipExterior.mjs';
+import { generateGameShipDesign } from '../src/game/ships/gameShip.js';
 
 const route = {
   systemId: 'settled',
@@ -29,7 +31,7 @@ const route = {
 };
 const RADIUS = 1_000_000;
 
-function setup({ sharedBody = false } = {}) {
+function setup({ sharedBody = false, assetCatalogue = [], traderId = null } = {}) {
   const bodies = new Map([
     ['planet-a', new THREE.Vector3()],
     ['planet-b', new THREE.Vector3(5e9, 0, 0)],
@@ -70,7 +72,7 @@ function setup({ sharedBody = false } = {}) {
   const demo = {
     engine: { scene: new THREE.Scene() },
     travel: {
-      universe: { seed: 'seed' },
+      universe: { seed: 'seed', assetCatalogue },
       navigation: { currentSystemId: 'settled' },
       currentPresentation: {
         system: { id: 'settled' },
@@ -90,6 +92,7 @@ function setup({ sharedBody = false } = {}) {
     stationTradeRoute: new StationTradeRoute(market, route, {
       travelSeconds: 100,
       intervalSeconds: 10,
+      traderId,
       getReservations: (stationId) => reservations.get(stationId),
     }),
     getRenderBodyPosition: (bodyId) => bodies.get(bodyId)?.clone() ?? null,
@@ -118,6 +121,43 @@ function setup({ sharedBody = false } = {}) {
       );
   return { demo, market, bodies, radii, stations, visual, frame, holding };
 }
+
+test('authored AI haulers fit their reserved docking envelope and reproduce the dock pose after reload', () => {
+  const asset = authoredShip('hauler');
+  let id;
+  for (let i = 0; i < 100; i++) {
+    const candidate = `authored-trader-${i}`;
+    if (generateGameShipDesign(`seed:${candidate}`, { family: 'hauler', assetCatalogue: [asset] }).exterior) {
+      id = candidate;
+      break;
+    }
+  }
+  assert.ok(id);
+  const f = setup({ assetCatalogue: [asset], traderId: id });
+  const trader = f.demo.stationTradeRoute;
+  trader.dockingPhase = 'docked';
+  trader.bayId = f.stations[0].bays[0].id;
+  const reservations = trader.getReservations(f.stations[0].id);
+  assert.equal(reservations.reserve(trader.bayId, id, [24, 12, 24]), true);
+  f.frame();
+  assert.equal(f.visual.model.children.length, asset.document.parts.length);
+  const bounds = new THREE.Box3().setFromObject(f.visual.model);
+  const size = bounds.getSize(new THREE.Vector3());
+  assert.ok(size.x < 24 && size.y < 12 && size.z < 24);
+  const expectedPad = new THREE.Vector3(...f.stations[0].bays[0].position)
+    .applyQuaternion(f.stations[0].group.quaternion).add(f.stations[0].group.position);
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(f.stations[0].group.quaternion);
+  assert.ok(bounds.getCenter(new THREE.Vector3()).sub(expectedPad).dot(up) > 0);
+  const position = f.visual.model.position.clone();
+  let disposed = 0;
+  f.visual.model.traverse((mesh) => mesh.geometry?.addEventListener('dispose', () => disposed++));
+  f.visual.clear();
+  assert.equal(disposed, asset.document.parts.length);
+  f.frame();
+  assertNear(f.visual.model.position, position);
+  assert.equal(reservations.owner(trader.bayId), id);
+  f.visual.dispose();
+});
 
 function assertNear(actual, expected) {
   assert.ok(

@@ -62,9 +62,9 @@ same document with lighter side frames and panels) is approved for all seven
 ship families, and `cockpit-striker@1` is left out. New worlds therefore never
 use the built-in cockpit. Worlds saved on earlier catalogues are unchanged.
 
-Exterior ships are disabled: editor parts lack validated flight collision envelopes,
-seat and boarding locations, and compatibility with player and AI ship
-behavior. The old `cockpit-sample@1` remains disabled; only reviewed version-2
+New publications can enable bounded **ship exteriors** via `ship-exterior-v1`
+(see below). No existing release or sample is automatically enabled.
+The old `cockpit-sample@1` remains disabled; only reviewed version-2
 or version-3 cockpit designs with explicit compatibility can be enabled. Stations
 are disabled: abstract editor ports do not define physical doorways, stable
 bays, reservations, traversable routes, safe exits, services or colliders.
@@ -74,7 +74,7 @@ are not selected by generation; composition from catalogue parts is future work.
 ## Publish without editing project files
 
 Use **ASSET EDITOR → PUBLISH TO GAME** from `npm start` in the source checkout.
-Create/import a complete rock, flora or cockpit, choose its supported gameplay
+Create/import a complete ship, rock, flora or cockpit, choose its supported gameplay
 contract, validate and correct errors, then publish. Cockpit authors must
 explicitly select and acknowledge manual review of each compatible ship
 family. For an existing ID, confirm **This ID is mine** to publish a revision.
@@ -127,6 +127,7 @@ Focused verification:
 ```sh
 node --test test/asset-publishing.test.mjs test/asset-editor.test.mjs test/asset-catalogue.test.mjs test/asset-catalogue-rocks.test.mjs test/asset-catalogue-cockpits.test.mjs
 node --test test/asset-publishing-electron.test.mjs
+node --test test/asset-catalogue-ships.test.mjs test/station-docked-save.test.mjs test/station-trade-route-visual.test.mjs
 npx vite build --config vite.renderer.config.mjs
 ```
 
@@ -134,6 +135,74 @@ The Electron integration test exercises real editor DOM/preview,
 isolated preload IPC, import/export and trusted publishing using a temporary
 source catalogue. Native dialog choices are supplied by the harness; it does
 not automate manual appearance acceptance or a complete new-game flight.
+
+## Ship exteriors and color policy
+
+**Ship class / procedural family** uses the existing `interceptor`, `delta`,
+`twin-hull`, `hauler`, `swept-fighter`, `forked-interceptor` and
+`articulated-striker` families. The selected family is compatibility/selection
+metadata, not a flight-statistics or gameplay-role change.
+
+Ship publications have this compatibility shape:
+
+```json
+{
+  "usage": "ship-exterior-v1",
+  "floraAppearanceVersions": [],
+  "shipFamilies": ["articulated-striker"],
+  "preserveAuthoredColors": true
+}
+```
+
+The validator requires 1-64 parts, a hull and engine, exactly one cockpit,
+and complete transformed geometry within the small-ship envelope:
+12 × 5 × 20 metres, including 0.15 m collision padding per side. Geometry
+is vertically centred but never automatically reversed or resized.
+The cockpit's transformed bounds centre plus 0.2 m up anchors the pilot seat
+and camera; the chosen family's existing cockpit-selection contract remains
+unchanged. Landing footprint, swept box collision, surface exits, boarding
+distance and player station reservations use the complete collision bounds.
+This is a conservative box, not concave or per-part collision.
+Attachments do not prove physical contact or a usable interior.
+
+Player ships, visible background traffic and station-route/expanded AI traders
+use compatible exteriors. Each compatible pool retains a built-in alternative.
+The exterior RNG has its own versioned seed stream, so enabling exteriors
+does not change the original design's family, palette or parameters.
+Ship records are sorted by ID/version before seeded selection. AI selections
+use their existing stable identities and universe seed, independent of visit
+order. AI route simulation still reserves its conservative 24 × 12 × 24 m
+envelope; accepted exteriors fit inside it. AI remains a visual/simulation
+path, not a newly boardable or physically simulated player vehicle.
+
+The saved player design stores an optional `exterior: {id, version}` plus its
+original seed and generated palette. The universe's frozen catalogue selects
+the exact record, geometry and color policy. Saved designs without this field
+remain built-in; missing/incompatible explicit references are errors, never
+silent replacements. Returning AI ships reconstruct their selection from the
+same seed, stable ID and saved catalogue. No generated meshes or runtime IDs
+are saved. Existing snapshots, records and appearances are unchanged; adding
+ships or changing a color policy creates a normal new publication/revision.
+
+**Preserve authored colors** is supported for all currently publishable
+categories:
+
+| Category | On | Off | Old record without the flag |
+| --- | --- | --- | --- |
+| Ships | Part colors, lit normally | Seeded hull/accent palette; standard canopy color | No old enabled exteriors |
+| Multipart rocks v2 | Part vertex colors, no instance recoloring | Part colors × deterministic resource tint/variation | Existing resource tint multiplication |
+| Multipart flora v2 | Part vertex colors, no plant tint | Part colors × deterministic plant tint | Existing plant tint multiplication |
+| Cockpits | Authored interior colors | Deterministic family palette | Existing authored colors |
+
+Lighting remains active where the category already uses lit materials.
+Cockpit interiors retain their existing unlit rendering; live instrument
+screens retain their UI colors. Legacy rock/flora v1 contracts are not
+reinterpreted: publish an explicit v2 revision to use the option.
+Stations cannot yet support it because station gameplay publishing is disabled.
+
+See [ship publishing and Phantom Shard](./ASSET_EDITOR.md#ship-exterior-publishing-and-phantom-shard)
+for repeatable orientation and review steps. The local Phantom Shard was used
+only as a test fixture, not automatically published or certified gameplay-ready.
 
 ## Low-level catalogue reference (manual registration is no longer required)
 
@@ -179,8 +248,9 @@ necessary after automatic publishing checks.
    For multipart rocks use `surface-rock-v2` with an empty array, as above.
    For multipart flora use `category: "flora"` and
    `{"usage":"visual-flora-v2","floraAppearanceVersions":["3"]}`.
-   The loader rejects attempts to enable exterior ships, stations or parts.
-   Cockpits require the separate rules below.
+   The loader rejects attempts to enable stations or reusable parts.
+   Ships require `ship-exterior-v1` with the rules above; cockpits require
+   the separate rules below.
    Future compatibility rules require code and tests, not just metadata.
 4. An enabled flora design must be connected by its editor attachment graph,
    have 1–8 parts, positions within ±3, scales at most 1.5, dimensions at
@@ -293,7 +363,8 @@ compatibility/clearance contracts and the manual gameplay checks still needed.
    families you have tested. A cockpit can be shared across families only
    after each has been explicitly reviewed; a different family is never
    silently substituted. Unknown/duplicate/empty family lists are errors.
-   Exterior ships and stations are still separate disabled categories.
+   Exterior ships use their separate bounded publishing contract above;
+   stations remain disabled.
 
 3. Validate before registration:
 

@@ -116,6 +116,8 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
         world: this.engine.world,
         flight,
         document: cockpitAsset?.document,
+        preserveAuthoredColors:
+          cockpitAsset?.compatibility.preserveAuthoredColors ?? true,
         getStatus: () => this.travel.hud.getTravelStatus(),
         setVisible: (visible) =>
           this.setCockpitHudVisible(visible && !cockpitAsset),

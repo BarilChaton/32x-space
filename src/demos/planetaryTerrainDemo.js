@@ -2596,7 +2596,9 @@ export class PlanetaryTerrainDemo {
 
       rocks.setColorAt(
         index,
-        new THREE.Color(colour).multiplyScalar(colourVariation),
+        asset?.compatibility.preserveAuthoredColors === true
+          ? new THREE.Color(0xffffff)
+          : new THREE.Color(colour).multiplyScalar(colourVariation),
       );
 
       const surfacePosition = direction

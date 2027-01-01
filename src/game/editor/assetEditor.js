@@ -23,6 +23,7 @@ import {
   PUBLISH_CATEGORIES,
   REVIEWABLE_SHIP_FAMILIES,
 } from '../assets/assetPublishing.js';
+import { rotateShipExterior } from '../ships/shipExterior.js';
 
 /** Writes a preview mesh's transform back onto its part or the viewpoint. */
 export function applyMeshTransform(design, mesh) {
@@ -125,6 +126,15 @@ export class AssetEditor {
           <button data-action="check-publishing">CHECK PUBLISHING ACCESS</button>
           <p data-field="publish-id"></p>
           <label>Gameplay settings <select data-field="publish-usage"></select></label>
+          <div data-field="publish-ship">
+            <label>Ship class / procedural family <select data-field="publish-ship-family"></select></label>
+            <p>Family controls compatibility, cockpit choice and procedural selection. It does not change flight statistics or gameplay roles.</p>
+            <button data-action="rotate-ship">ROTATE WHOLE SHIP 180 Y</button>
+            <p>Explicitly turns every part about the origin. Use for a +Z-facing design; game forward is -Z. Nothing is reversed automatically. UNDO restores the previous orientation.</p>
+            <p>Automatic bounds checks do not certify visibility or gameplay readiness. Review cockpit/free look, landing, takeoff, boarding and station docking in game.</p>
+          </div>
+          <label data-field="publish-colors"><input type="checkbox" data-field="publish-preserve-colors" checked> Preserve authored colors</label>
+          <p>On: no procedural recoloring (lighting still applies). Off: deterministic procedural colors or tints. Publishing settings are not included in SAVE DESIGN; choose them again after import.</p>
           <div data-field="publish-cockpit">
             <p>Select only ship families manually reviewed in game. Automatic clearance checks do not certify visibility, free look, sway, HUD readability, boarding or flight.</p>
             <div data-field="publish-families"></div>
@@ -194,6 +204,9 @@ export class AssetEditor {
     );
     this.field('category').append(
       ...Object.keys(CATEGORIES).map((key) => option(key, key)),
+    );
+    this.field('publish-ship-family').append(
+      ...REVIEWABLE_SHIP_FAMILIES.map((family) => option(family, family)),
     );
     const numbers = this.field('numbers');
     this.value('instrument').append(
@@ -304,26 +317,31 @@ export class AssetEditor {
     const usage = {
       rocks: [
         'surface-rock-v2',
-        'Multipart surface rock v2 (authored colors × resource tint)',
+        'Multipart surface rock v2',
       ],
       flora: [
         'visual-flora-v2',
-        'Multipart flora v2 / appearance 3 (authored colors × plant tint)',
+        'Multipart flora v2 / appearance 3',
       ],
       cockpits: [
         'ship-cockpit-v1',
         'Cockpit for explicitly reviewed version-1 ship families',
       ],
+      ships: ['ship-exterior-v1', 'Ship exterior v1 / player and AI small ships'],
     }[category];
     this.field('publish-usage').replaceChildren(
       option(
         usage?.[0] ?? '',
         usage?.[1] ??
-          'Unsupported: ships need flight/boarding validation; stations need physical interiors, docking and services',
+          'Unsupported: stations need physical interiors, docking and services',
       ),
     );
     this.field('publish-id').textContent = `Stable asset ID: ${this.design.id}`;
     this.field('publish-cockpit').hidden = category !== 'cockpits';
+    this.field('publish-ship').hidden = category !== 'ships';
+    this.field('publish-colors').hidden = !supported;
+    this.container.querySelector('[data-action="validate-publish"]').disabled =
+      !supported || this.publishing;
     this.container.querySelector('[data-action="publish"]').disabled =
       !supported || !this.publishAvailable || this.publishing;
   }
@@ -331,6 +349,10 @@ export class AssetEditor {
     return {
       usage: this.field('publish-usage').value,
       updateExisting: this.field('publish-update').checked,
+      preserveAuthoredColors: this.field('publish-preserve-colors').checked,
+      ...(this.design.category === 'ships'
+        ? { shipFamily: this.field('publish-ship-family').value }
+        : {}),
       ...(this.design.category === 'cockpits'
         ? {
             reviewed: this.field('publish-reviewed').checked,
@@ -507,6 +529,8 @@ export class AssetEditor {
       if (
         target.closest('[data-field="publish-families"]') ||
         target === this.field('publish-usage') ||
+        target === this.field('publish-ship-family') ||
+        target === this.field('publish-preserve-colors') ||
         target === this.field('publish-update')
       ) {
         this.field('publish-reviewed').checked = false;
@@ -594,6 +618,11 @@ export class AssetEditor {
     try {
       if (action === 'check-publishing') {
         await this.checkPublishing();
+      } else if (action === 'rotate-ship') {
+        this.commit(rotateShipExterior);
+        this.status(
+          'Explicitly rotated the complete ship 180 degrees about Y. Validate again. UNDO restores its previous orientation.',
+        );
       } else if (action === 'publish' || action === 'validate-publish') {
         const design = structuredClone(this.design);
         const settings = this.publicationSettings();
@@ -607,7 +636,7 @@ export class AssetEditor {
         }
         if (action === 'validate-publish') {
           this.status(
-            'Passes game validation. Review appearance and grounding in game; cockpits require manual family review. Ready to publish in development.',
+            'Passes automatic game validation, not manual gameplay certification. Review appearance, cockpit view, landing/takeoff, boarding and docking in game.',
           );
           return;
         }

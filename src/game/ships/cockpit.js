@@ -35,6 +35,7 @@ export class AuthoredCockpit {
     getAltitude = () => null,
     setVisible = () => {},
     createCanvas,
+    preserveAuthoredColors = true,
   }) {
     if (renderer.cockpitScene)
       throw new Error('A cockpit scene is already active.');
@@ -51,7 +52,10 @@ export class AuthoredCockpit {
     this.getAltitude = getAltitude;
     this.inverseViewpoint = new THREE.Quaternion();
     this.scene = new THREE.Scene();
-    this.root = createCockpitDesignMeshes(document);
+    this.root = createCockpitDesignMeshes(
+      document,
+      preserveAuthoredColors ? null : cockpitPalette(flight.shipDesign.family),
+    );
     this.root.visible = false;
     this.screens = [];
     try {

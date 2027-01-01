@@ -10,9 +10,10 @@ import { build, createServer } from 'vite';
 import official from '../src/game/assets/officialAssets.json' with { type: 'json' };
 import initial from '../src/game/assets/officialCatalogue.json' with { type: 'json' };
 import { loadAssetCatalogue } from '../src/game/assets/assetCatalogue.js';
+import phantom from '../src/game/assets/Phantom-Shard.json' with { type: 'json' };
 
 test(
-  'Electron editor imports, validates, publishes three categories, revises and exports through isolated preload IPC',
+  'Electron editor imports, validates, publishes four categories, revises and exports through isolated preload IPC',
   { timeout: 60000 },
   async (t) => {
     const root = await fs.mkdtemp(
@@ -29,9 +30,9 @@ test(
       path.join(assets, 'officialCatalogue.json'),
       JSON.stringify(initial),
     );
-    const designs = ['rocks', 'flora', 'cockpits'].map((category) => {
+    const designs = ['rocks', 'flora', 'cockpits', 'ships'].map((category) => {
       const document = structuredClone(
-        official.find(
+        category === 'ships' ? phantom : official.find(
           (asset) =>
             asset.category === category &&
             asset.compatibility.usage ===
@@ -118,14 +119,14 @@ test(
         .find((item) => item.startsWith('ASSET_PUBLISHING='));
       assert.ok(line, output);
       const result = JSON.parse(line.slice('ASSET_PUBLISHING='.length));
-      assert.equal(result.messages.length, 4);
+      assert.equal(result.messages.length, 5);
       for (const message of result.messages)
         assert.match(
           message,
-          /^Published: electron-(rocks|flora|cockpits)@[12]; catalogue \d+; package 32x-space-official/,
+          /^Published: electron-(rocks|flora|cockpits|ships)@[12]; catalogue \d+; package 32x-space-official/,
         );
       assert.deepEqual(result.exports, designs);
-      assert.equal(result.catalogue.records.length, initial.records.length + 4);
+      assert.equal(result.catalogue.records.length, initial.records.length + 5);
       const current = loadAssetCatalogue(
         result.catalogue.currentVersion,
         [...official, ...result.catalogue.records],
@@ -142,6 +143,11 @@ test(
       assert.equal(
         current.find((asset) => asset.id === 'electron-cockpits').version,
         '1',
+      );
+      assert.deepEqual(
+        current.find((asset) => asset.id === 'electron-ships').compatibility,
+        { usage: 'ship-exterior-v1', floraAppearanceVersions: [],
+          shipFamilies: ['articulated-striker'], preserveAuthoredColors: true },
       );
       assert.deepEqual(
         loadAssetCatalogue(

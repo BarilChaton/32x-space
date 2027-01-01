@@ -487,3 +487,29 @@ test('Testanite retains every editor part transform and color in one bounded sha
   assert.ok(Math.abs(min.y + 0.25) < 1e-6);
   geometry.dispose();
 });
+
+test('new rock color policy bypasses resource tint only when explicitly enabled', () => {
+  const original = loadAssetCatalogue('3').find((asset) =>
+    asset.compatibility.usage === 'surface-rock-v2');
+  const colors = [];
+  let resourceState;
+  for (const preserve of [undefined, false, true]) {
+    const asset = structuredClone(original);
+    if (preserve !== undefined) asset.compatibility.preserveAuthoredColors = preserve;
+    const s = stream();
+    const mesh = PlanetaryTerrainDemo.prototype.createRockRegion.call(demo([asset]), region(64), s);
+    assert.ok(mesh.count > 0);
+    const color = new THREE.Color();
+    mesh.getColorAt(0, color);
+    colors.push(color.getHex());
+    if (resourceState) assert.deepEqual(mesh.userData.rockResources, resourceState);
+    resourceState = mesh.userData.rockResources;
+    const first = new THREE.Color().fromBufferAttribute(mesh.geometry.getAttribute('color'), 0);
+    assert.equal(first.getHex(), new THREE.Color(asset.document.parts[0].color).getHex());
+    mesh.dispose();
+    disposeStream(s);
+  }
+  assert.equal(colors[0], colors[1], 'missing flag retains old resource tint');
+  assert.notEqual(colors[1], colors[2]);
+  assert.equal(colors[2], 0xffffff);
+});

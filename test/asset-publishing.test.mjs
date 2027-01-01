@@ -18,8 +18,11 @@ import {
   validatePublishingCatalogue,
 } from '../src/main/assetPublisher.js';
 import { AssetEditor } from '../src/game/editor/assetEditor.js';
+import phantom from '../src/game/assets/Phantom-Shard.json' with { type: 'json' };
 
 function design(category) {
+  if (category === 'ships')
+    return { ...structuredClone(phantom), id: 'published-ships' };
   const record = official.find(
     (asset) =>
       asset.category === category &&
@@ -28,6 +31,7 @@ function design(category) {
           rocks: 'surface-rock-v2',
           flora: 'visual-flora-v2',
           cockpits: 'ship-cockpit-v1',
+          ships: 'ship-exterior-v1',
         }[category],
   );
   const document = structuredClone(record.document);
@@ -41,8 +45,12 @@ function settings(category, updateExisting = false) {
       rocks: 'surface-rock-v2',
       flora: 'visual-flora-v2',
       cockpits: 'ship-cockpit-v1',
+      ships: 'ship-exterior-v1',
     }[category],
     updateExisting,
+    ...(category === 'ships'
+      ? { shipFamily: 'articulated-striker', preserveAuthoredColors: true }
+      : {}),
     ...(category === 'cockpits'
       ? { reviewed: true, shipFamilies: ['articulated-striker'] }
       : {}),
@@ -69,7 +77,7 @@ async function fixture(t, io = fs) {
   return { root, filename, publisher, read };
 }
 
-for (const category of ['rocks', 'flora', 'cockpits']) {
+for (const category of ['ships', 'rocks', 'flora', 'cockpits']) {
   test(`publishes a ${category} design, retains IDs/colors and selects it deterministically`, async (t) => {
     const { publisher, read, root } = await fixture(t);
     const document = design(category);
@@ -195,6 +203,28 @@ test('revision appends a record and snapshot, while every old saved catalogue st
     () => validatePublishingCatalogue(corrupt, official),
     /released snapshot/,
   );
+});
+
+test('explicit color policies publish as append-only revisions for all supported categories', async (t) => {
+  const { publisher, read } = await fixture(t);
+  for (const category of ['ships', 'rocks', 'flora', 'cockpits']) {
+    const document = design(category);
+    const on = { ...settings(category), preserveAuthoredColors: true };
+    const first = await publisher.publish(document, on);
+    assert.equal(first.ok, true);
+    const before = await read();
+    const old = loadAssetCatalogue(first.catalogueVersion, [...official, ...before.records], before);
+    const second = await publisher.publish(document, {
+      ...on, preserveAuthoredColors: false, updateExisting: true,
+    });
+    assert.equal(second.recordVersion, '2');
+    const after = await read();
+    assert.deepEqual(loadAssetCatalogue(first.catalogueVersion, [...official, ...after.records], after), old);
+    assert.equal(after.records.at(-1).compatibility.preserveAuthoredColors, false);
+    const invalid = await publisher.publish(document, { ...on, preserveAuthoredColors: 1 });
+    assert.equal(invalid.ok, false);
+    assert.deepEqual(await read(), after);
+  }
 });
 
 test('duplicate IDs require explicit revision approval; wrong categories and invalid input never write', async (t) => {
@@ -445,6 +475,10 @@ test('editor disables unsupported publishing and collects only explicitly checke
       'publish-update',
       'publish-reviewed',
       'publish-families',
+      'publish-ship',
+      'publish-ship-family',
+      'publish-colors',
+      'publish-preserve-colors',
     ].map((key) => [
       key,
       {
@@ -472,6 +506,9 @@ test('editor disables unsupported publishing and collects only explicitly checke
     AssetEditor.prototype.refreshPublishing.call(editor);
     assert.equal(button.disabled, false);
     editor.design.category = 'ships';
+    AssetEditor.prototype.refreshPublishing.call(editor);
+    assert.equal(button.disabled, false);
+    editor.design.category = 'stations';
     AssetEditor.prototype.refreshPublishing.call(editor);
     assert.equal(button.disabled, true);
     editor.design.category = 'rocks';
