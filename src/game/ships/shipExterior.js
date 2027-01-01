@@ -5,7 +5,7 @@ import { createPartGeometry } from '../editor/partGeometry.js';
 /** Centred collision box including padding; metres, matching small-ship gameplay. */
 export const SHIP_EXTERIOR_LIMITS = Object.freeze({
   maxParts: 64,
-  maxHalfExtents: [6, 2.5, 10],
+  maxHalfExtents: [10, 6, 12],
   padding: 0.15,
 });
 
@@ -69,17 +69,17 @@ export function inspectShipExterior(document) {
       SHIP_EXTERIOR_LIMITS.padding;
     if (
       !Number.isFinite(halfExtents[axis]) ||
-      halfExtents[axis] > SHIP_EXTERIOR_LIMITS.maxHalfExtents[index]
+      halfExtents[axis] > SHIP_EXTERIOR_LIMITS.maxHalfExtents[index] + 1e-6
     ) {
       for (const part of parts) {
         const box = part.bounds.clone().translate(offset);
         if (
           Math.max(Math.abs(box.min[axis]), Math.abs(box.max[axis])) +
             SHIP_EXTERIOR_LIMITS.padding >
-          SHIP_EXTERIOR_LIMITS.maxHalfExtents[index]
+          SHIP_EXTERIOR_LIMITS.maxHalfExtents[index] + 1e-6
         )
           add(
-            `Reduce or move this part: complete ship collision ${axis.toUpperCase()} half-extent must be at most ${SHIP_EXTERIOR_LIMITS.maxHalfExtents[index]} m including 0.15 m padding.`,
+            `Complete ship collision ${axis.toUpperCase()} half-extent ${halfExtents[axis].toFixed(2)} m exceeds the supported small-ship gameplay envelope: at most ${SHIP_EXTERIOR_LIMITS.maxHalfExtents[index]} m including 0.15 m padding (20 x 12 x 24 m full padded box). Reduce or re-centre this part.`,
             part.id,
           );
       }

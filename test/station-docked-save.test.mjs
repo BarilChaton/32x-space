@@ -57,6 +57,10 @@ import { buildExpandedPopulationFleet, } from '../src/game/economy/expandedTrade
 import { authoredShip } from '../test-support/shipExterior.mjs';
 import { validateShipExterior } from '../src/game/ships/shipExterior.js';
 import { generateShipDesign } from '../src/game/ships/shipGenerator.js';
+import enlargedPhantom from '../src/game/assets/Phantom-Shard.json' with { type: 'json' };
+import { stationDockingClearanceIssue, stationShipMovementIsClear } from '../src/game/stations/stationShipClearance.js';
+
+const enlargedExterior = { ...authoredShip(), version: '2', document: structuredClone(enlargedPhantom) };
 
 async function fixture(layoutVersion = 4, floraAppearanceVersion = '2', exterior = null) {
   const world = new World();
@@ -916,11 +920,15 @@ test('generated on-foot loads reject unsupported interiors and unsupported or ob
   }
 });
 
-for (const exterior of [null, authoredShip()])
-test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: starter station still captures and undocks using its existing port`, async () => {
+for (const exterior of [null, authoredShip(), enlargedExterior])
+test(`${exterior === enlargedExterior ? 'Enlarged Phantom Shard' : exterior ? 'Phantom Shard' : 'Built-in ship'}: starter station still captures and undocks using its existing port`, async () => {
   const f = await fixture(4, '2', exterior);
   try {
     const station = f.demo.starterStation;
+    assert.equal(stationDockingClearanceIssue(station, f.demo.stationDocking.getPorts(station)[0],
+      new THREE.Vector3(12, 6, 12), {
+        dockHeight: 6.1, approachStart: new THREE.Vector3(0, 500, 0),
+      }), null, 'the entire AI reservation envelope must clear the real holding-to-pad path');
     let warning = '';
     f.demo.landing.notify = (value) => { warning = value; };
     const entry = station.dockingOffset.clone().add(
@@ -1053,9 +1061,9 @@ test('route service shares generated bays with player docking and survives visua
   }
 });
 
-for (const exterior of [null, authoredShip()])
-test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: each generated bay has collision clearance and supports docking and release`, async () => {
-  const f = await fixture(4, '2', exterior);
+for (const exterior of [null, authoredShip(), enlargedExterior])
+test(`${exterior === enlargedExterior ? 'Enlarged Phantom Shard' : exterior ? 'Phantom Shard' : 'Built-in ship'}: each generated bay has collision clearance and supports docking and release`, async () => {
+  const f = await fixture(exterior === enlargedExterior ? 5 : 4, '2', exterior);
   try {
     const station = f.demo.stationVisuals.visuals[0];
     const docking = f.demo.stationDocking;
@@ -1063,6 +1071,10 @@ test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: each generated bay has co
     let warning = '';
     f.demo.landing.notify = (value) => { warning = value; };
     for (const bay of station.bays) {
+      assert.equal(stationDockingClearanceIssue(station, bay, new THREE.Vector3(10, 6, 12)), null);
+      assert.equal(stationDockingClearanceIssue(station, bay, new THREE.Vector3(12, 6, 12), {
+        dockHeight: 6.1, approachStart: new THREE.Vector3(0, 500, 0),
+      }), null, 'the entire AI reservation envelope must clear the real holding-to-pad path');
       const rotation = station.group.quaternion;
       const centre = () => f.demo.getBodyPosition(station.bodyId).add(station.offset);
       const at = (local) => local.clone().applyQuaternion(rotation).add(centre());
@@ -1098,6 +1110,7 @@ test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: each generated bay has co
       docking.fixedUpdate(1 / 60, {
         getAction: (action) => ({ pressed: action === 'takeoff' }),
       });
+
       assert.equal(station.portReservations.owner(bay.id), String(f.ship));
       for (let tick = 0; tick < 2000 && docking.busy; tick++) {
         docking.fixedUpdate(1 / 60);
@@ -1112,8 +1125,52 @@ test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: each generated bay has co
   }
 });
 
-for (const exterior of [null, authoredShip()])
-test(`${exterior ? 'Phantom Shard' : 'Built-in ship'}: secondary bay save reloads the same reservation`, async () => {
+test('Enlarged Phantom Shard: compact station exit and boarding remain clear of the full ship bounds', async () => {
+  const f = await fixture(5, '2', enlargedExterior);
+  try {
+    const { station, bay } = dockGenerated(f, 2);
+    const collision = f.world.getComponent(f.ship, VehicleCollisionComponent);
+    assert.equal(stationDockingClearanceIssue(station, bay, new THREE.Vector3(10, 6, 12)), null);
+    f.demo.surface.requestStationExit();
+    assert.equal(f.controller.seat, null);
+    assert.equal(f.demo.surface.stationOnFoot, true);
+    const playerLocal = stationLocal(f, f.player, station);
+    assert.ok(Math.abs(playerLocal.x - bay.position[0]) > collision.halfExtents.x + 0.3);
+    f.demo.surface.enter();
+    assert.equal(f.controller.seat, f.ship);
+  } finally { f.close(); }
+});
+
+test('larger ship docking rejects undersized ports and solid shafts even without streamed colliders', async () => {
+  const f = await fixture(5, '2', enlargedExterior);
+  try {
+    const station = f.demo.stationVisuals.visuals[0];
+    const bay = station.bays[0];
+    const halfExtents = f.world.getComponent(f.ship, VehicleCollisionComponent).halfExtents;
+    const capacity = station.portReservations.ports.get(bay.id).maxSize;
+    station.portReservations.ports.get(bay.id).maxSize = [10, 5, 10];
+    assert.match(stationDockingClearanceIssue(station, bay, halfExtents), /SIZE LIMIT/);
+    assert.equal(station.portReservations.reserve(bay.id, 'ai', [24, 12, 24]), false);
+    station.portReservations.ports.get(bay.id).maxSize = capacity;
+    const obstacle = {
+      position: new THREE.Vector3(...bay.position).add(new THREE.Vector3(0, 35, 0)),
+      halfExtents: new THREE.Vector3(40, 1, 40),
+    };
+    station.solidParts.push(obstacle);
+    assert.match(stationDockingClearanceIssue(station, bay, halfExtents), /SHAFT BLOCKED/);
+    assert.equal(stationShipMovementIsClear(station,
+      obstacle.position.clone().add(new THREE.Vector3(0, 10, 0)),
+      obstacle.position.clone().sub(new THREE.Vector3(0, 10, 0)), halfExtents), false);
+    const relative = new THREE.Vector3(...bay.position)
+      .add(new THREE.Vector3(0, halfExtents.y + 2, 0))
+      .applyQuaternion(station.group.quaternion);
+    assert.throws(() => f.demo.stationDocking.restoreDocked(relative, station, bay.id), /unsafe.*SHAFT BLOCKED/);
+    assert.equal(station.portReservations.owner(bay.id), null);
+  } finally { f.close(); }
+});
+
+for (const exterior of [null, authoredShip(), enlargedExterior])
+test(`${exterior === enlargedExterior ? 'Enlarged Phantom Shard' : exterior ? 'Phantom Shard' : 'Built-in ship'}: secondary bay save reloads the same reservation`, async () => {
   const source = await fixture(4, '2', exterior);
   const target = await fixture(4, '2', exterior);
   try {

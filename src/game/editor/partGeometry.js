@@ -91,40 +91,45 @@ export function editablePartMesh(part) {
 function bakePrimitiveMesh(part, mirrorFaces) {
   const geometry = createPartGeometry(part);
   try {
-    const positions = geometry.getAttribute('position');
-    const indices = geometry.getIndex();
-    const count = indices ? indices.count : positions.count;
-    const vertices = [];
-    const triangles = [];
-    const byPosition = new Map();
-    const vertexIndex = (index) => {
-      const xyz = [positions.getX(index), positions.getY(index), positions.getZ(index)];
-      const key = xyz.map((value) => Math.round(value * 1e6)).join(',');
-      if (!byPosition.has(key)) {
-        byPosition.set(key, vertices.length);
-        vertices.push(xyz);
-      }
-      return byPosition.get(key);
-    };
-    for (let i = 0; i < count; i += 3) {
-      const triangle = [0, 1, 2].map((offset) =>
-        vertexIndex(indices ? indices.getX(i + offset) : i + offset));
-      const [a, b, c] = triangle.map((index) => new THREE.Vector3(...vertices[index]));
-      if (new THREE.Vector3().crossVectors(b.sub(a), c.sub(a)).lengthSq() >= 1e-16)
-        triangles.push(triangle);
-    }
-    const used = [...new Set(triangles.flat())].sort((a, b) => a - b);
-    const remap = new Map(used.map((old, index) => [old, index]));
-    const mesh = {
-      version: EDITED_MESH_VERSION,
-      vertices: used.map((index) => vertices[index]),
-      triangles: triangles.map((triangle) => triangle.map((index) => remap.get(index))),
-    };
+    const mesh = editableGeometryMesh(geometry);
     if (mirrorFaces) mirrorPrimitiveQuads(mesh.triangles, part.type);
     return validateMeshData(mesh);
   } finally {
     geometry.dispose();
   }
+}
+
+/** Bake triangle positions without taking ownership of the source geometry. */
+export function editableGeometryMesh(geometry) {
+  const positions = geometry.getAttribute('position');
+  const indices = geometry.getIndex();
+  const count = indices ? indices.count : positions.count;
+  const vertices = [];
+  const triangles = [];
+  const byPosition = new Map();
+  const vertexIndex = (index) => {
+    const xyz = [positions.getX(index), positions.getY(index), positions.getZ(index)];
+    const key = xyz.map((value) => Math.round(value * 1e6)).join(',');
+    if (!byPosition.has(key)) {
+      byPosition.set(key, vertices.length);
+      vertices.push(xyz);
+    }
+    return byPosition.get(key);
+  };
+  for (let i = 0; i < count; i += 3) {
+    const triangle = [0, 1, 2].map((offset) =>
+      vertexIndex(indices ? indices.getX(i + offset) : i + offset));
+    const [a, b, c] = triangle.map((index) => new THREE.Vector3(...vertices[index]));
+    if (new THREE.Vector3().crossVectors(b.sub(a), c.sub(a)).lengthSq() >= 1e-16)
+      triangles.push(triangle);
+  }
+  const used = [...new Set(triangles.flat())].sort((a, b) => a - b);
+  const remap = new Map(used.map((old, index) => [old, index]));
+  return validateMeshData({
+    version: EDITED_MESH_VERSION,
+    vertices: used.map((index) => vertices[index]),
+    triangles: triangles.map((triangle) => triangle.map((index) => remap.get(index))),
+  });
 }
 
 /** Explicitly updates a compatible legacy primitive mesh without moving vertices. */

@@ -504,6 +504,7 @@ export class FlightDemo {
             SpaceshipStateComponent.LANDED
           ? null
           : flight.steering,
+        this.world.getComponent(target, VehicleCollisionComponent)?.halfExtents,
       );
     else
       this.characterCamera.update(

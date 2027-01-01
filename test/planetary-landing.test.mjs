@@ -107,6 +107,33 @@ test('landing validates altitude, combined speed and terrain slope', () => {
   f.world.dispose();
 });
 
+test('larger ship landing samples interior terrain without stretching the legacy footprint gaps', () => {
+  const f = fixture();
+  try {
+    let samples = 0;
+    f.body.heightSampler = () => { samples++; return 0; };
+    evaluateLanding(f.body, f.transform, f.collision, new THREE.Vector3());
+    assert.equal(samples, 9);
+    f.collision.halfExtents.set(10, 6, 12);
+    const radius = f.body.descriptor.radiusMetres;
+    f.body.heightSampler = (direction) => {
+      const x = direction[0] * radius;
+      const z = direction[2] * radius;
+      return Math.abs(x - 20 / 3) < 0.1 && Math.abs(z) < 0.1 ? 1 : 0;
+    };
+    const result = evaluateLanding(f.body, f.transform, f.collision, new THREE.Vector3());
+    assert.equal(result.reason, undefined);
+    assert.ok(result.localPosition.length() >= radius + 6 + 1.3 - 0.001);
+    f.physics.boxClear = (_entity, _position, _rotation, halfExtents) => {
+      assert.deepEqual(halfExtents.toArray(), [10, 6, 12]);
+      return false;
+    };
+    f.step(0.01, 'landing');
+    assert.equal(f.state.state, SpaceshipStateComponent.IN_FLIGHT);
+    assert.equal(f.landing.message, 'LANDING SITE OBSTRUCTED');
+  } finally { f.world.dispose(); }
+});
+
 test('landing requires collision coverage and rejects obstruction and excessive gravity velocity', () => {
   const f = fixture();
   f.dynamics.gravityVelocity.y = -16;

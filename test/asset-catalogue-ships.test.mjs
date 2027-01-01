@@ -59,6 +59,8 @@ import {
   CharacterSystem,
 } from '../src/engine/controllers/characterSystem.js';
 import { createPlanetTerrainDescriptor } from '../src/game/planets/planetaryTerrain.js';
+import enlargedPhantom from '../src/game/assets/Phantom-Shard.json' with { type: 'json' };
+import { newDesign, newPart } from '../src/game/editor/design.js';
 
 function dispose(root) {
   root.traverse((mesh) => {
@@ -153,14 +155,14 @@ test('all transformed parts determine the bounded collision box and cockpit anch
     position: [0, 0, 0],
     rotation: [0, 0, 0],
     scale: [1, 1, 1],
-    shape: { width: 11.7, height: 1, length: 6, taper: 1, angle: 0 },
+    shape: { width: 19.7, height: 1, length: 6, taper: 1, angle: 0 },
   });
-  assert.ok(validateShipExterior(boundary).halfExtents.x <= 6);
+  assert.ok(validateShipExterior(boundary).halfExtents.x <= 10 + 1e-6);
   boundary.parts[0].shape.width += 0.0001;
   assert.throws(() => validateShipExterior(boundary), /X half-extent/);
   for (const mutate of [
     (part) => {
-      part.position[0] = 8;
+      part.position[0] = 12;
     },
     (part) => {
       part.shape.width = 20;
@@ -168,7 +170,7 @@ test('all transformed parts determine the bounded collision box and cockpit anch
     },
     (part) => {
       part.shape.angle = 80;
-      part.shape.height = 4;
+      part.shape.height = 12;
       part.rotation[2] = 90;
     },
   ]) {
@@ -473,8 +475,12 @@ test('player seat, compatible cockpit, chase and free look follow authored geome
   }
 });
 
-test('Phantom Shard can land and take off with its complete geometry collider in real physics', async () => {
-  const f = playerFixture(authoredShip());
+for (const asset of [
+  authoredShip(),
+  { ...authoredShip(), version: '2', document: structuredClone(enlargedPhantom) },
+])
+test(`${asset.version === '2' ? 'Enlarged ' : ''}Phantom Shard can land and take off with its complete geometry collider in real physics`, async () => {
+  const f = playerFixture(asset);
   const physics = await PhysicsSystem.create();
   try {
     const { world, flight } = f;
@@ -500,6 +506,7 @@ test('Phantom Shard can land and take off with its complete geometry collider in
       surfaceGravityMS2: 9.81,
       proceduralSeeds: { terrain: 2 },
     });
+
     Object.assign(descriptor.profile, {
       continentalAmplitudeMetres: 0,
       regionalAmplitudeMetres: 0,
@@ -624,8 +631,69 @@ test('Phantom Shard can land and take off with its complete geometry collider in
   }
 });
 
+test('larger ship envelope accepts the enlarged draft without changing released geometry or cockpit anchors', () => {
+  const before = structuredClone(enlargedPhantom);
+  const asset = { ...authoredShip(), version: '2', document: structuredClone(enlargedPhantom) };
+  const report = validateShipExterior(asset.document);
+  const f = playerFixture(asset);
+  try {
+    assert.deepEqual(enlargedPhantom, before);
+    assert.ok(report.halfExtents.x > 6 && report.halfExtents.y > 2.5);
+    assert.ok(f.world.getComponent(f.flight.entity, VehicleCollisionComponent)
+      .halfExtents.distanceTo(report.halfExtents) < 1e-6);
+    assert.ok(f.world.getComponent(f.flight.entity, PilotSeatComponent)
+      .position.distanceTo(report.seatPosition) < 1e-6);
+    const bounds = new THREE.Box3().setFromObject(f.flight.ship, true);
+    assert.ok(bounds.min.distanceTo(report.bounds.min) < 1e-6);
+    assert.ok(bounds.max.distanceTo(report.bounds.max) < 1e-6);
+    const old = authoredShip();
+    assert.ok(validateShipExterior(old.document).halfExtents.y < 2.5);
+    assert.notDeepEqual(asset.document, old.document);
+  } finally { f.close(); }
+});
+
+test('larger ship envelope checks each axis and frames the maximum supported collision box', () => {
+  const document = newDesign('ships');
+  const hull = newPart('hull');
+  hull.shape = { width: 19.7, height: 11.7, length: 23.7, taper: 1, angle: 0 };
+  const cockpit = newPart('cockpit');
+  cockpit.position = [0, 0, -6];
+  const engine = newPart('engine');
+  engine.position = [0, 0, 10];
+  document.parts.push(hull, cockpit, engine);
+  const report = validateShipExterior(document);
+  for (const [index, key] of ['width', 'height', 'length'].entries()) {
+    const invalid = structuredClone(document);
+    invalid.parts[0].shape[key] += 0.001;
+    assert.ok(inspectShipExterior(invalid).issues.some((issue) =>
+      issue.partId === hull.id && issue.message.includes(`${'XYZ'[index]} half-extent`) &&
+      issue.message.includes('supported small-ship gameplay envelope')));
+  }
+  const asset = { ...authoredShip(), id: document.id, document };
+  const f = playerFixture(asset);
+  try {
+    for (const aspect of [1, 0.5]) {
+      f.engine.camera.aspect = aspect;
+      f.engine.camera.updateProjectionMatrix();
+      f.flight.camera.initialized = false;
+      f.flight.update(0, f.input);
+      f.engine.camera.updateMatrixWorld(true);
+      assert.ok(f.engine.camera.position.length() >= f.flight.camera.chaseOffset.length());
+      const transform = f.world.getComponent(f.flight.entity, TransformComponent);
+      for (const x of [-report.halfExtents.x, report.halfExtents.x])
+        for (const y of [-report.halfExtents.y, report.halfExtents.y])
+          for (const z of [-report.halfExtents.z, report.halfExtents.z]) {
+            const projected = new THREE.Vector3(x, y, z).add(transform.position)
+              .project(f.engine.camera);
+            assert.ok(Math.abs(projected.x) < 1 && Math.abs(projected.y) < 1);
+          }
+    }
+  } finally { f.close(); }
+});
+
 test('ship revisions and save storage preserve selected exterior, color policy and old catalogue membership', async () => {
   const asset = authoredShip();
+  asset.id = asset.document.id = 'ship-revision-compatibility-test';
   const settings = {
     usage: 'ship-exterior-v1',
     updateExisting: false,
@@ -677,10 +745,12 @@ test('ship revisions and save storage preserve selected exterior, color policy a
     });
     const loaded = (await manager.load('ship', { restore: false })).save;
     assert.deepEqual(loaded.gameState.playerShip.design, design);
+    const enlargedRevision = structuredClone(enlargedPhantom);
+    enlargedRevision.id = asset.id;
     const revised = planAssetPublication(
       published.state,
       [...official, ...published.state.records],
-      asset.document,
+      enlargedRevision,
       { ...settings, updateExisting: true, preserveAuthoredColors: false },
     );
     assert.equal(revised.recordVersion, '2');

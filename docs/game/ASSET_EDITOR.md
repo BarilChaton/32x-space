@@ -91,6 +91,83 @@ Multipart flora publishing requires the lowest point to be within 0.15 units
 of this plane; gameplay then grounds that base at Y = 0. Other categories
 retain the normal editing grid.
 
+## Visual game catalogue browser (development only)
+
+Use **BROWSE GAME CATALOGUE** in Electron development (`npm start`).
+Filter by category, choose a named item to see its read-only, orbitable 3D preview,
+then **LOAD INTO EDITOR**. Loading asks before replacing unsaved work; browsing
+and loading do not write design files or catalogue data.
+
+Published entries show the latest released editor document per ID, including
+retired designs. Loading preserves asset/part IDs, authored triangles, transforms,
+colors, attachments and recorded publishing policies. Ownership confirmation
+is never preselected and cockpit manual review must be repeated. Edit, validate,
+confirm **This ID is mine**, and publish a new revision through the existing
+workflow. Retired IDs can be re-enabled by a valid revision; old snapshots and
+saved games keep their recorded versions. Library-only or legacy usages are
+labelled with publishing limitations; explicitly choose a supported usage to
+migrate, rather than silently changing its policy. Reusable parts are excluded
+from this complete-design browser and can still use the normal part import path.
+
+**Procedural entries** use the actual built-in generators, not approximate
+editor substitutes:
+
+- All seven ship families can be previewed with a seed. They are preview-only:
+  the editor format cannot preserve canopy/engine emissive materials and
+  different part roughness.
+- Five rock families expose the existing 50 shapes. A seed selects one of the
+  ten shapes in that family. The displayed local triangles can be loaded exactly
+  as a new, independent edited-mesh design, with the displayed neutral color.
+  World-instance scaling and resource tint are not part of this canonical preview.
+  Publishing still uses existing rock normalization and validation.
+- Expanded flora forms can be previewed with their actual vertex shading.
+  They have fixed shape geometry, not seeded shape variations. They are
+  preview-only because per-vertex shading and per-instance climate tint/scale
+  cannot be represented faithfully by the current part fields.
+
+Editing/publishing a converted variation does **not** modify its original
+procedural family, generator or all its instances. Once published, edits to that
+new design use ordinary ownership confirmation and append-only revisions.
+Runtime station layouts and live cockpit interiors need docking/services or
+ship telemetry; no standalone editable conversion is offered. Unsupported
+records are explained instead of being silently substituted.
+
+Browser previews use editor lighting; gameplay may use procedural tint/scale.
+Cockpit displays show sample values. This browser is not a mod manager.
+Packaged and browser-only builds cannot access this authoring browser.
+
+## Player size reference
+
+Ships, rocks, flora and stations show a gold standing figure beside the asset,
+labelled **Player 1.8 m**. Its height and 0.6 m width derive from the actual
+in-game character capsule (radius 0.3 m, standing half-height 0.6 m).
+One editor unit is one metre. Use **Player reference** to show or hide it;
+cockpits never show it. It is a local authoring comparison, not a promise of
+gameplay size for assets that use existing procedural scaling or normalization.
+
+The figure is separate from editable parts and asset bounds. It cannot be
+selected, saved, exported, published or included in collision. Existing designs,
+including Phantom Shard, are not resized or modified.
+
+## Retire published assets (development only)
+
+In a publishable category (ships, rocks, flora or cockpits), choose a named item
+under **RETIRE PUBLISHED ASSET**, then **RETIRE FROM FUTURE GAMES**.
+The confirmation names the asset and explains that new games after restart
+will no longer select it, while existing saves keep their recorded content.
+Your design file and current editor draft are untouched. Already-retired items
+are labelled and report their status without another write.
+
+Retirement uses the same development-only access, catalogue validation, lock
+and atomic persistence as publishing. It creates a new snapshot without that
+ID; all earlier snapshots and records remain available. It does not delete
+content files or add a mod manager. Removing the last compatible flora asset
+is blocked because current generation requires one; publish a replacement first.
+An explicit publication revision can re-enable a retired ID.
+
+Restart `npm start` before starting a **NEW GAME** to use the changed selection.
+Browser and packaged builds cannot retire official content.
+
 ## Publish to game (development only)
 
 1. Run `npm start` from the source checkout, open **ASSET EDITOR**, then
@@ -242,8 +319,11 @@ design-local, not relative to its attachment parent.
    scales, must span at least 0.3 m on every axis. Gameplay centres it vertically
    (including AI models), without changing X/Z or physical scale. Its symmetric
    collision box includes **0.15 m padding** on each side and must fit within
-   **12 m wide × 5 m high × 20 m long** about the ship origin.
+   **20 m wide × 12 m high × 24 m long** about the ship origin.
    Large numeric part scales can pass when the resulting geometry fits.
+   Oversized designs report the offending axis, measured half-extent and
+   supported gameplay envelope. This is a small-ship limit, not support for
+   arbitrary capital ships.
 5. The transformed cockpit geometry's bounding-box centre plus **0.2 m up**
    anchors the real pilot seat and camera. It must remain inside the padded
    ship bounds. Ship forward remains -Z; rotating an individual cockpit part
@@ -259,16 +339,33 @@ design-local, not relative to its attachment parent.
    docking, walking exit/re-entry and undocking. Automated checks cannot
    certify sightlines, visual gaps, comfort or performance.
 
-The local `src/game/assets/Phantom-Shard.json` found during this change already
-has its cockpit near **Z = -1.73 m** and engines near **Z = +1.59 m**. It is
-not the earlier +Z-facing export, and has **not** been rotated or published.
-Its padded box is approximately **7.05 × 4.50 × 7.63 m**; the centred eye anchor
-is approximately **[-0.0054, -0.1934, -1.7311] m**. Automated tests cover that
-file's geometry, camera anchoring, real-physics landing/takeoff and planetary
-boarding, all five generated station bays' approach/exit/re-entry/undocking,
-legacy starter-station docking/undocking, and docked save/load.
-Manual visual flight and cockpit review remains required;
-it is not certified gameplay-ready.
+The enlarged local `src/game/assets/Phantom-Shard.json` measures approximately
+**12.81 m wide × 8.00 m high × 13.15 m long** from its transformed geometry.
+Its symmetric padded collider is approximately **13.14 × 8.30 × 14.41 m**,
+and its centred eye anchor is **[-0.0102, -0.5487, -3.3707] m**.
+The editor does not resize or publish this draft automatically. Its original
+released revision remains unchanged; explicitly confirm a new revision to
+make the enlarged design eligible for future games. Existing saves retain
+their recorded revision and catalogue snapshot.
+
+Landing samples larger footprints at no more than 4 m spacing and retains
+the actual collider height for ground clearance, takeoff and surface exits.
+Chase framing increases only when the collision bounds and camera field of
+view require it; cockpit placement still follows the authored eye anchor.
+Station docking checks declared capacity and the actual solid shaft before
+reservation, then checks movement even when streamed colliders are absent.
+Unsafe ports are rejected, not enlarged. AI route visuals also check their
+actual model bounds and approach path, reporting and hiding unsafe paths.
+Their simulation still uses the existing conservative reservation envelope;
+this does not add physical AI collision bodies or dynamic traffic avoidance.
+
+Focused tests cover enlarged collision/seat geometry, envelope boundaries,
+chase framing, real-physics landing/takeoff and planetary boarding, all five
+compact generated bays' docking/undocking, legacy starter docking, station
+exit/re-entry, AI bounds and blocked paths, and revision/save compatibility.
+Manual visual flight, rough-terrain clearance, cockpit sightlines, moving
+station transitions and AI traffic review remain required. These checks do
+not certify arbitrary designs or replace in-game review.
 
 ## Cockpit validation overlay
 
@@ -378,7 +475,16 @@ The cyan arrow at the design origin points toward game forward (-Z). This
 editor-only helper is hidden in pilot preview and is not part of exported
 designs. Hold Shift and drag a rectangle with the left mouse button to select
 parts whose projected centers fall inside it, or use **SELECT ALL PARTS**.
-Use MOVE or ROTATE on the shared handle to transform the selection around its
-center while preserving relative positions and orientations. Each drag is one
-undo step. Group scaling is disabled; scale individual parts instead. The pilot
-viewpoint is not selected by the rectangle or Select All.
+Use MOVE, ROTATE or SCALE on the shared handle to transform the selection around
+the average of its part positions. Group SCALE is uniform: every handle scales
+all three axes together, multiplying both part sizes and offsets from the shared
+center by the same factor. Plane handles use whichever axis changes most.
+Part rotations, authored geometry and attachment relationships remain unchanged
+by scaling. Single-part SCALE still supports independent axes.
+
+Each drag is one undo step; UNDO and REDO restore the complete selection edit.
+Group scaling must be positive and stay within existing document position/scale
+limits; invalid edits are reported and reverted. Non-uniform group scaling is
+not supported. The pilot viewpoint and player reference figure are never part
+of group selection or its center/bounds and are not scaled. Changes remain in
+the editor until you explicitly SAVE DESIGN.

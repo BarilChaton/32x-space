@@ -101,9 +101,17 @@ app
       requireAssetWindow(event);
       return assetPublisher.status();
     });
+    ipcMain.handle('assets:catalogue', (event) => {
+      requireAssetWindow(event);
+      return assetPublisher.browse();
+    });
     ipcMain.handle('assets:publish', (event, document, settings) => {
       requireAssetWindow(event);
       return assetPublisher.publish(document, settings);
+    });
+    ipcMain.handle('assets:retire', (event, request) => {
+      requireAssetWindow(event);
+      return assetPublisher.retire(request);
     });
     ipcMain.on('app:quit', () => app.quit());
     createWindow();

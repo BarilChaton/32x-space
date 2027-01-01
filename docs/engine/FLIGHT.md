@@ -81,6 +81,13 @@ target. `FlightCamera` accepts the current seat pose for cockpit view;
 character controller consumes its own context and updates its local frame
 without changing the flight system.
 
+`FlightCamera.update(delta, transform, cockpitPose, steering, halfExtents)`
+optionally accepts positive local collision half-extents. In chase mode it
+keeps the configured offset when sufficient, otherwise increases its distance
+to frame the bounding sphere using the perspective camera's FOV and aspect.
+Omitting bounds preserves the original behavior. Cockpit offsets, free look
+and smoothing are unchanged; eye anchoring does not depend on ship size.
+
 `SpaceshipFlightComponent` holds device-independent controls and configurable
 `maxSpeed`, `boostSpeed`, `acceleration`, `deceleration`, `braking`,
 `maneuverability`, `steeringSmoothing`, `steeringLimit`, `steeringCurve`, and

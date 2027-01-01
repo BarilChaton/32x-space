@@ -103,6 +103,25 @@ remain accidental-edit detectors, not cryptographic signatures. Selection
 retains the existing sorted, seeded algorithm and generator versions.
 No asset code is executed.
 
+The editor's development-only **BROWSE GAME CATALOGUE** reads the same validated
+package and latest released complete editor documents, without changing data.
+It previews active/retired records and restores their authored design and
+publishing policies before the existing ownership/revision workflow. Earlier
+snapshots remain immutable. It also previews actual built-in ship, rock and
+expanded flora generators, separately labelled procedural. Only canonical rock
+variations currently convert faithfully into independent editor designs;
+material-dependent ships/flora are preview-only. Conversion does not change a
+procedural family. See [browser limitations](./ASSET_EDITOR.md#visual-game-catalogue-browser-development-only).
+
+**Retirement** is available from the editor for the four publishable categories,
+under the same development-only restrictions. It appends a snapshot omitting
+the selected ID, without changing or deleting any record or earlier snapshot.
+After restart, new games use that selection; saved catalogue versions still
+resolve their original content. Already-absent IDs are reported as retired and
+are a no-op. The user's design file is untouched. The last compatible flora
+asset cannot be retired: current flora generation requires at least one;
+publish a replacement first. An explicit publishing revision can re-enable an ID.
+
 A fixed exclusive lock prevents concurrent authors from losing updates.
 Writes go to a temporary file, flush, then atomically rename over the manifest,
 so records/current version/snapshot cannot be partially committed separately.
@@ -156,7 +175,7 @@ Ship publications have this compatibility shape:
 
 The validator requires 1-64 parts, a hull and engine, exactly one cockpit,
 and complete transformed geometry within the small-ship envelope:
-12 × 5 × 20 metres, including 0.15 m collision padding per side. Geometry
+20 × 12 × 24 metres, including 0.15 m collision padding per side. Geometry
 is vertically centred but never automatically reversed or resized.
 The cockpit's transformed bounds centre plus 0.2 m up anchors the pilot seat
 and camera; the chosen family's existing cockpit-selection contract remains
@@ -164,6 +183,18 @@ unchanged. Landing footprint, swept box collision, surface exits, boarding
 distance and player station reservations use the complete collision bounds.
 This is a conservative box, not concave or per-part collision.
 Attachments do not prove physical contact or a usable interior.
+Validation reports the measured offending axis when this envelope is exceeded.
+Relaxing this limit does not resize designs, alter released records or
+republish an existing asset. Enlarged revisions require the normal explicit
+revision confirmation.
+
+Larger landing footprints receive denser terrain sampling. Player docking
+checks real station solid geometry as well as port capacity before reserving
+a bay, and sweeps station-local bounds independently of streamed colliders.
+AI route previews check their actual model bounds, shaft and approach path;
+an unsafe visual is reported and hidden rather than drawn through the station.
+Static checks are conservative: a geometrically possible tight passage may
+still be rejected.
 
 Player ships, visible background traffic and station-route/expanded AI traders
 use compatible exteriors. Each compatible pool retains a built-in alternative.

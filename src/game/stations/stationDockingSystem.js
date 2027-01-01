@@ -18,6 +18,7 @@ import {
 import {
   surfaceVelocity,
 } from '../planets/planetaryFlightDynamics.js';
+import { stationDockingClearanceIssue, stationShipMovementIsClear } from './stationShipClearance.js';
 
 /**
  * Automatic docking at station ports.
@@ -49,6 +50,11 @@ export class StationDockingSystem {
       VehicleCollisionComponent,
     );
     const shipId = String(ship);
+    const port = this.getPort(station, portId);
+    const issue = collider && port
+      ? stationDockingClearanceIssue(station, port, collider.halfExtents)
+      : 'SAVED DOCKING PORT UNAVAILABLE';
+    if (issue) throw new Error(`The saved docking port is unsafe: ${issue}.`);
     if (
       this.busy ||
       !collider ||
@@ -354,6 +360,12 @@ export class StationDockingSystem {
         .toArray()
         .map((value) => value * 2);
 
+      const issue = stationDockingClearanceIssue(station, port, collider.halfExtents);
+      if (issue) {
+        d.landing.notify(issue);
+        return;
+      }
+
       if (
         !station.portReservations.reserve(
           port.id,
@@ -398,6 +410,8 @@ export class StationDockingSystem {
         .multiplyScalar(delta);
       const carriedPosition = transform.position.clone().add(carry);
       if (
+        !this.stationMovementIsClear(station, centre, carriedPosition, carriedPosition,
+          transform.rotation, collider.halfExtents) ||
         !d.physics.boxClear(
           ship,
           carriedPosition,
@@ -475,6 +489,12 @@ export class StationDockingSystem {
         return;
       }
 
+      if (!this.stationMovementIsClear(station, centre, transform.position, desired,
+        transform.rotation, collider.halfExtents)) {
+        this.release(flight, stationVelocity);
+        d.landing.notify('DOCKING PATH BLOCKED');
+        return;
+      }
       const result = d.physics.resolveBoxMovement(
         ship,
         transform.position,
@@ -519,6 +539,8 @@ export class StationDockingSystem {
 
       // Check that rotating the ship at its current position is clear.
       if (
+        !this.stationMovementIsClear(station, centre, transform.position, transform.position,
+          nextRotation, new THREE.Vector3(radius, radius, radius)) ||
         !d.physics.boxClear(
           ship,
           transform.position,
@@ -569,6 +591,12 @@ export class StationDockingSystem {
       return;
     }
 
+    if (!this.stationMovementIsClear(station, centre, transform.position, desired,
+      transform.rotation, collider.halfExtents)) {
+      this.release(flight, stationVelocity);
+      d.landing.notify('DOCKING PATH BLOCKED');
+      return;
+    }
     const result = d.physics.resolveBoxMovement(
       ship,
       transform.position,
@@ -641,6 +669,17 @@ export class StationDockingSystem {
 
   getPort(station, portId) {
     return this.getPorts(station).find((port) => port.id === portId);
+  }
+
+  stationMovementIsClear(station, centre, from, to, rotation, halfExtents) {
+    const inverse = (station.group?.quaternion ?? new THREE.Quaternion()).clone().invert();
+    return stationShipMovementIsClear(
+      station,
+      from.clone().sub(centre).applyQuaternion(inverse),
+      to.clone().sub(centre).applyQuaternion(inverse),
+      halfExtents,
+      inverse.multiply(rotation),
+    );
   }
 
   dispose() {

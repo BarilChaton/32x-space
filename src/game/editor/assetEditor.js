@@ -21,7 +21,7 @@ import {
   withVertexSelectionCoordinate,
 } from './meshData.js';
 import { mirrorPartFaceTriangles } from './partGeometry.js';
-import { AssetPreview } from './preview.js';
+import { AssetPreview, PLAYER_REFERENCE_HEIGHT } from './preview.js';
 import { DISPLAY_PURPOSES, screenFacesAway } from '../ships/cockpitDisplays.js';
 import {
   COCKPIT_LIMITS,
@@ -31,12 +31,18 @@ import {
   inspectAssetPublication,
   PUBLISH_CATEGORIES,
   REVIEWABLE_SHIP_FAMILIES,
+  cataloguePublicationSettings,
 } from '../assets/assetPublishing.js';
 import { rotateShipExterior } from '../ships/shipExterior.js';
+import { PROCEDURAL_CATALOGUE_ENTRIES, createProceduralCatalogueVariation } from './proceduralCatalogue.js';
 
 /** Writes a preview mesh's transform back onto its part or the viewpoint. */
 export function applyMeshTransform(design, mesh) {
   if (mesh.userData.multiSelection) {
+    if (
+      !Number.isFinite(mesh.scale.x) || mesh.scale.x <= 0 ||
+      mesh.scale.x !== mesh.scale.y || mesh.scale.x !== mesh.scale.z
+    ) throw new TypeError('Group scaling must be uniform and positive.');
     mesh.updateMatrix();
     for (const child of mesh.children) {
       child.updateMatrix();
@@ -49,12 +55,13 @@ export function applyMeshTransform(design, mesh) {
       const part = design.parts.find((p) => p.id === child.userData.partId);
       if (!part) throw new Error('Selected part no longer exists.');
       part.position = position.toArray();
-      part.rotation = new THREE.Euler()
-        .setFromQuaternion(rotation)
-        .toArray()
-        .slice(0, 3)
-        .map(THREE.MathUtils.radToDeg);
-      part.scale = scale.toArray();
+      if (!mesh.quaternion.equals(new THREE.Quaternion()))
+        part.rotation = new THREE.Euler()
+          .setFromQuaternion(rotation)
+          .toArray()
+          .slice(0, 3)
+          .map(THREE.MathUtils.radToDeg);
+      part.scale = child.scale.clone().multiplyScalar(mesh.scale.x).toArray();
     }
     return;
   }
@@ -130,16 +137,45 @@ export class AssetEditor {
     this.selectedIds = [];
     this.publishAvailable = false;
     this.publishing = false;
+    this.publishedAssets = [];
+    this.catalogueEntries = [];
+    this.loadedPublication = null;
+    this.publicationUsage = null;
     container.innerHTML = `
       <header><h1>ASSET EDITOR / FOUNDATION</h1><button data-action="close">RETURN TO MENU</button></header>
       <p>Publish supported designs as official bundled content in development. Attachments are logical links, not verified fits.</p>
       <div class="asset-toolbar">
         <label>New category <select data-field="category"></select></label>
         <button data-action="new">NEW DESIGN</button><button data-action="open">IMPORT</button>
+        <button data-action="browse-catalogue" disabled>BROWSE GAME CATALOGUE</button>
         <button data-action="save">SAVE DESIGN</button><button data-action="save-part">SAVE PART</button>
         <button data-action="undo">UNDO</button><button data-action="redo">REDO</button>
       </div>
-      <div class="asset-workspace">
+      <div class="asset-workspace" data-field="catalogue-browser" hidden>
+        <aside>
+          <h2>GAME CATALOGUE</h2>
+          <button data-action="catalogue-back">BACK TO DESIGN</button>
+          <label>Category <select data-field="catalogue-category"></select></label>
+          <label>Catalogue assets <select data-field="catalogue-items" size="12" aria-label="Catalogue assets"></select></label>
+          <label>Procedural seed <input data-field="catalogue-seed" value="1" maxlength="64"></label>
+          <button data-action="catalogue-regenerate">PREVIEW SEED</button>
+          <p>Choose a named item to preview it, then LOAD INTO EDITOR. Browsing does not change your draft or any design file.</p>
+        </aside>
+        <div class="asset-viewport">
+          <canvas data-field="catalogue-canvas" tabindex="0" aria-label="Read-only catalogue asset preview"></canvas>
+          <p>Authored editor geometry and colors; gameplay may apply procedural scaling or tinting. Cockpit displays show sample values. Drag to orbit, right-drag to pan, wheel to zoom.</p>
+        </div>
+        <aside>
+          <h2 data-field="catalogue-name"></h2>
+          <output data-field="catalogue-details" aria-live="polite"></output>
+          <button data-action="catalogue-load" disabled>LOAD INTO EDITOR</button>
+          <p>Loading retains IDs, geometry, colors and publishing policies. Publishing a revision still requires ownership confirmation; cockpit changes require fresh manual review. Retired IDs can be re-enabled by a valid revision.</p>
+          <p>Published entries contain released, complete editor documents. Procedural entries use the existing built-in generators; only faithful conversions can be loaded. A converted variation is a new independent design, not an edit to the whole procedural family.</p>
+          <p>Generated station layouts and live cockpit interiors need runtime docking, services or ship telemetry; standalone editable conversions are not available here. This is not a mod manager.</p>
+          <output data-field="catalogue-unsupported"></output>
+        </aside>
+      </div>
+      <div class="asset-workspace" data-field="editor-workspace">
         <aside>
           <strong data-field="current-category"></strong>
           <label>Design name <input data-field="name" maxlength="100"></label>
@@ -167,6 +203,12 @@ export class AssetEditor {
           <button data-action="publish">PUBLISH TO GAME</button>
           <p>New games only, after restarting the application. Existing saves retain their recorded catalogue. SAVE DESIGN before restarting.</p>
           <div data-field="publish-issues" class="asset-conflicts" aria-live="polite"></div>
+          <div data-field="retirement-tools">
+            <h2>RETIRE PUBLISHED ASSET</h2>
+            <label>Published item <select data-field="retire-asset"></select></label>
+            <button data-action="retire">RETIRE FROM FUTURE GAMES</button>
+            <p>Removes selection from new games after restart. Existing saves keep their recorded content. Your design file is not deleted.</p>
+          </div>
           <label>Part type <select data-field="type"></select></label>
           <button data-action="add">ADD PART</button><button data-action="duplicate">DUPLICATE</button>
           <label><input type="checkbox" data-field="mirror"> Mirror duplicate across X</label>
@@ -197,9 +239,10 @@ export class AssetEditor {
           <div class="asset-modes"><button data-mode="translate">MOVE</button><button data-mode="rotate">ROTATE</button><button data-mode="scale">SCALE</button>
             <button data-action="vertex-mode" aria-pressed="false">EDIT VERTICES</button><button data-action="part-mode">EDIT PART</button>
             <label data-field="overlay-toggle"><input type="checkbox" data-field="overlay" checked> Cockpit validation overlay</label></div>
+          <label data-field="player-reference-toggle"><input type="checkbox" data-field="player-reference" checked> Player reference: ${PLAYER_REFERENCE_HEIGHT.toFixed(1)} m tall (1 editor unit = 1 metre)</label>
           <p data-field="vertex-state"></p>
           <p data-field="flora-ground-hint">Flora ground: gold/cyan wireframe = Y = 0, with 1-unit squares across X/Z +/-3. Place the base on this plane. Editor-only; not exported.</p>
-          <p>Left drag: orbit / handles. Shift + left drag: box-select part centers. Right drag: pan. Cyan arrow: forward (-Z). Group move/rotate preserves relative placement.</p>
+          <p>Left drag: orbit / handles. Shift + left drag: box-select part centers. Right drag: pan. Cyan arrow: forward (-Z). Group MOVE / ROTATE preserves relative placement; group SCALE uniformly scales sizes and spacing about the selection center.</p>
         </div>
         <aside data-field="inspector">
           <h2>SELECTED PART</h2>
@@ -235,6 +278,10 @@ export class AssetEditor {
       }),
     );
     this.field('category').append(
+      ...Object.keys(CATEGORIES).map((key) => option(key, key)),
+    );
+    this.field('catalogue-category').append(
+      option('', 'All categories'),
       ...Object.keys(CATEGORIES).map((key) => option(key, key)),
     );
     this.field('publish-ship-family').append(
@@ -329,6 +376,7 @@ export class AssetEditor {
       const result = await window.assetFiles.publishStatus();
       if (this.abort.signal.aborted) return;
       this.publishAvailable = result.available;
+      this.publishedAssets = result.assets ?? [];
       this.field('publish-availability').textContent = [
         result.message,
         result.catalogueVersion
@@ -339,10 +387,108 @@ export class AssetEditor {
     } catch (error) {
       if (this.abort.signal.aborted) return;
       this.publishAvailable = false;
+      this.publishedAssets = [];
       this.field('publish-availability').textContent =
         `Publishing unavailable: ${error.message}`;
     }
     this.refreshPublishing();
+    this.container.querySelector('[data-action="browse-catalogue"]').disabled = !this.publishAvailable;
+  }
+  async browseCatalogue() {
+    if (!this.publishAvailable || !window.assetFiles?.browse)
+      throw new Error('Catalogue browsing requires Electron development (npm start).');
+    if (this.publishing) throw new Error('Wait for the current catalogue operation to finish.');
+    const result = await window.assetFiles.browse();
+    if (this.abort.signal.aborted) return;
+    this.catalogueEntries = [...result.entries, ...PROCEDURAL_CATALOGUE_ENTRIES];
+    this.field('catalogue-unsupported').textContent = result.unsupported
+      .map((item) => `${item.name}: ${item.reason}`).join('\n');
+    this.setCatalogueVisible(true);
+    if (!this.cataloguePreview) {
+      this.cataloguePreview = new AssetPreview(this.field('catalogue-canvas'), () => {}, () => {});
+      this.cataloguePreview.transform.enabled = false;
+      this.cataloguePreview.helper.visible = false;
+      this.cataloguePreview.setPlayerReference(false);
+    }
+    this.refreshCatalogue();
+    this.status(`Browsing catalogue ${result.catalogueVersion}. ${(result.warnings ?? []).join(' ')} Your draft and files are unchanged.`);
+  }
+  setCatalogueVisible(visible) {
+    this.field('catalogue-browser').hidden = !visible;
+    this.field('editor-workspace').hidden = visible;
+    if (!visible && this.cataloguePreview) {
+      this.cataloguePreview.dispose();
+      this.cataloguePreview = null;
+      this.catalogueVariation = null;
+    }
+  }
+  refreshCatalogue() {
+    const list = this.field('catalogue-items');
+    const previous = list.value;
+    const category = this.field('catalogue-category').value;
+    const entries = this.catalogueEntries.filter((entry) =>
+      !category || entry.category === category);
+    list.replaceChildren(...entries.map((entry) =>
+      option(entry.id, `${entry.name} / ${entry.category}${entry.kind === 'procedural' ? ' / PROCEDURAL' : ` @${entry.record.version}${entry.retired ? ' / RETIRED' : !entry.record.procedural ? ' / LIBRARY ONLY' : ''}`}`)));
+    if (entries.some((entry) => entry.id === previous)) list.value = previous;
+    this.previewCatalogue();
+  }
+  previewCatalogue() {
+    const entry = this.catalogueEntries.find((item) =>
+      item.id === this.field('catalogue-items').value);
+    this.catalogueVariation = null;
+    const load = this.container.querySelector('[data-action="catalogue-load"]');
+    load.disabled = true;
+    this.field('catalogue-seed').disabled = !entry?.seeded;
+    this.container.querySelector('[data-action="catalogue-regenerate"]').disabled = !entry?.seeded;
+    this.field('catalogue-canvas').hidden = !entry;
+    this.field('catalogue-name').textContent = entry?.name ?? 'No standalone previews in this category';
+    if (entry?.kind === 'procedural') {
+      const seed = this.field('catalogue-seed').value;
+      // Clear the old visual before generating so failed seeds cannot look successful.
+      this.cataloguePreview.show({ category: entry.category, parts: [] }, null);
+      this.field('catalogue-details').textContent = 'Procedural preview unavailable until this seed generates successfully. Errors are reported below.';
+      const variation = createProceduralCatalogueVariation(entry, seed);
+      this.catalogueVariation = { ...variation, id: entry.id, seed };
+      this.cataloguePreview.showObject(variation.object, entry.category);
+      this.cataloguePreview.resizeCanvas();
+      this.cataloguePreview.frameAsset();
+      this.field('catalogue-details').textContent = `PROCEDURAL. ${variation.detail} ${variation.reason}`;
+      load.disabled = !variation.document;
+      return;
+    }
+    this.field('catalogue-details').textContent = entry
+      ? `${entry.record.id}@${entry.record.version}. ${entry.retired ? 'Retired: absent from new-game selection; can still be loaded.' : entry.record.procedural ? 'In current catalogue selection.' : 'Library only: not selected for gameplay.'} ${entry.canRepublish ? 'Eligible for revision validation and ownership confirmation.' : `Not currently republishable: ${entry.issues.map((issue) => issue.message).join(' ')}`}`
+      : 'Choose another category.';
+    if (entry) {
+      load.disabled = false;
+      this.cataloguePreview.show(structuredClone(entry.record.document), null);
+      this.cataloguePreview.resizeCanvas();
+      this.cataloguePreview.frameAsset();
+    }
+  }
+  replaceDesign(document, settings = null) {
+    validateDocument(document);
+    if (!confirm(`Replace the current design with "${document.name}"? Unsaved editor work will be lost. No design file will be overwritten.`))
+      return false;
+    this.history = new DesignHistory(document);
+    this.loadedPublication = settings ? structuredClone(settings) : null;
+    this.publicationUsage = settings?.usage ?? null;
+    this.selectedId = null;
+    this.selectedIds = [];
+    this.field('category').value = document.category;
+    this.field('publish-reviewed').checked = false;
+    this.field('publish-update').checked = false;
+    this.field('publish-preserve-colors').checked = settings
+      ? settings.preserveAuthoredColors ?? false : true;
+    this.field('publish-ship-family').value = settings?.shipFamily ?? REVIEWABLE_SHIP_FAMILIES[0];
+    this.field('publish-families').querySelectorAll('input').forEach((input) => {
+      input.checked = settings?.shipFamilies?.includes(input.dataset.shipFamily) ?? false;
+    });
+    this.showPublicationIssues([]);
+    this.setCatalogueVisible(false);
+    this.refresh();
+    return true;
   }
   refreshPublishing() {
     const category = this.design.category;
@@ -368,7 +514,10 @@ export class AssetEditor {
         usage?.[1] ??
           'Unsupported: stations need physical interiors, docking and services',
       ),
+      ...(this.publicationUsage && this.publicationUsage !== usage?.[0]
+        ? [option(this.publicationUsage, `${this.publicationUsage} / recorded policy; choose a supported usage to migrate`)] : []),
     );
+    if (this.publicationUsage) this.field('publish-usage').value = this.publicationUsage;
     this.field('publish-id').textContent = `Stable asset ID: ${this.design.id}`;
     this.field('publish-cockpit').hidden = category !== 'cockpits';
     this.field('publish-ship').hidden = category !== 'ships';
@@ -377,12 +526,29 @@ export class AssetEditor {
       !supported || this.publishing;
     this.container.querySelector('[data-action="publish"]').disabled =
       !supported || !this.publishAvailable || this.publishing;
+    this.refreshRetirement();
+  }
+  refreshRetirement() {
+    const supported = PUBLISH_CATEGORIES.includes(this.design.category);
+    const list = this.field('retire-asset');
+    const previous = list.value;
+    const assets = this.publishedAssets.filter((asset) => asset.category === this.design.category);
+    this.field('retirement-tools').hidden = !supported;
+    list.replaceChildren(...(assets.length
+      ? assets.map((asset) => option(asset.id, `${asset.name} (${asset.id})${asset.retired ? ' — already retired / not selected' : ''}`))
+      : [option('', 'No published items in this category')]));
+    if (assets.some((asset) => asset.id === previous)) list.value = previous;
+    list.disabled = !this.publishAvailable || this.publishing || !assets.length;
+    this.container.querySelector('[data-action="retire"]').disabled =
+      !supported || list.disabled;
   }
   publicationSettings() {
     return {
       usage: this.field('publish-usage').value,
       updateExisting: this.field('publish-update').checked,
-      preserveAuthoredColors: this.field('publish-preserve-colors').checked,
+      ...(!this.loadedPublication || Object.hasOwn(this.loadedPublication, 'preserveAuthoredColors') ||
+        this.field('publish-preserve-colors').checked
+        ? { preserveAuthoredColors: this.field('publish-preserve-colors').checked } : {}),
       ...(this.design.category === 'ships'
         ? { shipFamily: this.field('publish-ship-family').value }
         : {}),
@@ -504,6 +670,7 @@ export class AssetEditor {
   refresh() {
     const design = this.design;
     this.field('flora-ground-hint').hidden = design.category !== 'flora';
+    this.field('player-reference-toggle').hidden = design.category === 'cockpits';
     this.refreshPublishing();
     this.selectedIds = this.selectedIds.filter((id) =>
       design.parts.some((p) => p.id === id),
@@ -602,6 +769,18 @@ export class AssetEditor {
   change(event) {
     const target = event.target;
     try {
+      if (target === this.field('catalogue-category')) {
+        this.refreshCatalogue();
+        return;
+      }
+      if (target === this.field('catalogue-items')) {
+        this.previewCatalogue();
+        return;
+      }
+      if (target === this.field('catalogue-seed')) {
+        this.previewCatalogue();
+        return;
+      }
       if (
         target.closest('[data-field="publish-families"]') ||
         target === this.field('publish-usage') ||
@@ -609,11 +788,17 @@ export class AssetEditor {
         target === this.field('publish-preserve-colors') ||
         target === this.field('publish-update')
       ) {
+        if (target === this.field('publish-usage')) this.publicationUsage = target.value;
         this.field('publish-reviewed').checked = false;
         this.showPublicationIssues([]);
         return;
       }
       if (target === this.field('publish-reviewed')) return;
+      if (target === this.field('retire-asset')) return;
+      if (target === this.field('player-reference')) {
+        this.preview.setPlayerReference(target.checked);
+        return;
+      }
       if (target === this.field('overlay')) {
         this.preview.setOverlay(target.checked);
         return;
@@ -715,8 +900,55 @@ export class AssetEditor {
     }
     const action = button.dataset.action;
     try {
-      if (action === 'check-publishing') {
+      if (action === 'browse-catalogue') {
+        await this.browseCatalogue();
+      } else if (action === 'catalogue-back') {
+        this.setCatalogueVisible(false);
+      } else if (action === 'catalogue-regenerate') {
+        this.previewCatalogue();
+      } else if (action === 'catalogue-load') {
+        if (!this.publishAvailable)
+          throw new Error('Catalogue loading requires Electron development (npm start).');
+        const entry = this.catalogueEntries.find((item) =>
+          item.id === this.field('catalogue-items').value);
+        if (!entry) throw new Error('Choose a catalogue design to load.');
+        if (entry.kind === 'procedural') {
+          const variation = this.catalogueVariation;
+          if (variation?.id !== entry.id || variation.seed !== this.field('catalogue-seed').value)
+            throw new Error('Preview the current seed before loading.');
+          if (!variation.document) throw new Error(variation.reason);
+          if (this.replaceDesign(variation.document, variation.settings))
+            this.status(`Loaded an independent procedural variation. ${variation.reason} Your design file is unchanged.`);
+        } else if (this.replaceDesign(entry.record.document, cataloguePublicationSettings(entry.record)))
+          this.status(`Loaded "${entry.record.document.name}" @${entry.record.version}${entry.retired ? ' (retired)' : ''}. IDs and publishing policies retained; confirm ownership before publishing a revision. Your design file is unchanged.`);
+      } else if (action === 'check-publishing') {
         await this.checkPublishing();
+      } else if (action === 'retire') {
+        if (!this.publishAvailable)
+          throw new Error('Official retirement is available only in Electron development.');
+        if (this.publishing) return;
+        const asset = this.publishedAssets.find((item) =>
+          item.id === this.field('retire-asset').value && item.category === this.design.category);
+        if (!asset) throw new Error('Choose a published item in this category.');
+        if (asset.retired) {
+          this.status(`"${asset.name}" is already retired / absent from current selection. Existing saves and your design file are unchanged.`);
+          return;
+        }
+        if (!confirm(`Retire "${asset.name}" (${asset.id})?\n\nAfter restarting, future NEW GAMES will no longer select this item. Released records and snapshots are retained so existing saves keep their recorded content. Your design file and current editor draft will not be deleted or changed.`)) return;
+        this.publishing = true;
+        this.refreshPublishing();
+        try {
+          const result = await window.assetFiles.retire({ id: asset.id, category: asset.category });
+          if (this.abort.signal.aborted) return;
+          this.showPublicationIssues(result.issues ?? []);
+          this.status(result.ok
+            ? `${result.unchanged ? 'Already retired' : 'Retired'}: "${asset.name}"; catalogue ${result.catalogueVersion}. ${(result.warnings ?? []).join(' ')} Restart npm start before starting a NEW GAME. Existing saves and your design file are unchanged.`
+            : 'Not retired. See the reported issue; no catalogue content was deleted.');
+          await this.checkPublishing();
+        } finally {
+          this.publishing = false;
+          if (!this.abort.signal.aborted) this.refreshPublishing();
+        }
       } else if (action === 'vertex-mode' || action === 'part-mode') {
         this.preview.setVertexMode(action === 'vertex-mode');
         this.refresh();
@@ -772,6 +1004,7 @@ export class AssetEditor {
             this.status(
               `${result.unchanged ? 'Already published (unchanged)' : 'Published'}: ${result.assetId}@${result.recordVersion}; catalogue ${result.catalogueVersion}; package ${result.packageId}. ${(result.warnings ?? []).join(' ')} SAVE DESIGN, restart npm start, then start a NEW GAME. Existing saves are unchanged.`,
             );
+            await this.checkPublishing();
           }
         } finally {
           this.publishing = false;
@@ -817,6 +1050,9 @@ export class AssetEditor {
         this.history = new DesignHistory(
           newDesign(this.field('category').value),
         );
+        this.loadedPublication = null;
+        this.publicationUsage = null;
+        this.setCatalogueVisible(false);
         this.field('publish-reviewed').checked = false;
         this.field('publish-update').checked = false;
         this.field('publish-families')
@@ -922,25 +1158,7 @@ export class AssetEditor {
           this.refresh();
           this.status('Part imported disconnected; attach it as needed.');
         } else {
-          if (
-            !confirm(
-              'Replace the current design? Unsaved changes will be lost.',
-            )
-          )
-            return;
-          this.history = new DesignHistory(document);
-          this.field('publish-reviewed').checked = false;
-          this.field('publish-update').checked = false;
-          this.field('publish-families')
-            .querySelectorAll('input')
-            .forEach((input) => {
-              input.checked = false;
-            });
-          this.showPublicationIssues([]);
-          this.selectedId = null;
-          this.field('category').value = document.category;
-          this.refresh();
-          this.status('Design imported.');
+          if (this.replaceDesign(document)) this.status('Design imported.');
         }
       } else if (action === 'save' || action === 'save-part') {
         if (!window.assetFiles)
@@ -965,6 +1183,7 @@ export class AssetEditor {
   dispose() {
     this.abort.abort();
     this.preview.dispose();
+    this.cataloguePreview?.dispose();
     this.container.replaceChildren();
   }
 }

@@ -23,6 +23,7 @@ const DEFAULTS = {
   rotationSpeed: 1,
   takeoffHeight: 30,
   takeoffSpeed: 8,
+  maxFootprintSampleSpacing: 4,
 };
 
 /** Evaluates the sampled terrain beneath the ship's complete landing footprint. */
@@ -68,8 +69,17 @@ export function evaluateLanding(
     new THREE.Matrix4().makeBasis(right, up, forward.clone().negate()),
   );
   let highest = radius + centerHeight;
-  for (const x of [-collision.halfExtents.x, 0, collision.halfExtents.x]) {
-    for (const z of [-collision.halfExtents.z, 0, collision.halfExtents.z]) {
+  const largerShip = collision.halfExtents.x > 6 ||
+    collision.halfExtents.y > 2.5 || collision.halfExtents.z > 10;
+  const offsets = (extent) => {
+    if (!largerShip) return [-extent, 0, extent];
+    const intervals = Math.max(2, 2 * Math.ceil(extent / config.maxFootprintSampleSpacing));
+    return Array.from({ length: intervals + 1 }, (_, index) =>
+      -extent + index * 2 * extent / intervals);
+  };
+  // Keep legacy sampling unchanged, but do not stretch its gaps for larger ships.
+  for (const x of offsets(collision.halfExtents.x)) {
+    for (const z of offsets(collision.halfExtents.z)) {
       if (x === 0 && z === 0) continue;
       const direction = up
         .clone()

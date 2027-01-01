@@ -7,6 +7,50 @@ import { validateMeshData } from './meshData.js';
 import { createValidationOverlay } from './validationOverlay.js';
 import { createDisplayScreen } from '../ships/cockpitDisplays.js';
 import { cockpitReadouts } from '../ships/cockpit.js';
+import { CharacterComponent } from '../../engine/controllers/characterSystem.js';
+
+const characterConfig = new CharacterComponent().config;
+export const PLAYER_REFERENCE_HEIGHT =
+  2 * (characterConfig.standingHalfHeight + characterConfig.radius);
+export const PLAYER_REFERENCE_RADIUS = characterConfig.radius;
+
+/** Standing character silhouette in local metres, owned only by the editor. */
+export function createPlayerReference() {
+  const figure = new THREE.Group();
+  const height = PLAYER_REFERENCE_HEIGHT;
+  const radius = PLAYER_REFERENCE_RADIUS;
+  const material = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+  const box = (width, length, depth, x, y) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, length, depth), material);
+    mesh.position.set(x, y, 0);
+    figure.add(mesh);
+  };
+  box(radius, height * 0.35, radius * 0.7, 0, height * 0.625);
+  for (const side of [-1, 1]) {
+    box(radius * 0.35, height * 0.45, radius * 0.5, side * radius * 0.3, height * 0.225);
+    box(radius * 0.3, height * 0.35, radius * 0.5, side * radius * 0.85, height * 0.625);
+  }
+  box(radius * 0.7, height * 0.2, radius * 0.7, 0, height * 0.9);
+  return figure;
+}
+
+function createPlayerReferenceLabel() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Cannot create player reference label.');
+  context.fillStyle = '#ffd166';
+  context.font = 'bold 28px sans-serif';
+  context.textAlign = 'center';
+  context.fillText(`Player ${PLAYER_REFERENCE_HEIGHT.toFixed(1)} m`, 128, 42);
+  const label = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(canvas), depthTest: false, depthWrite: false,
+  }));
+  label.scale.set(1.6, 0.4, 1);
+  label.position.y = PLAYER_REFERENCE_HEIGHT + 0.3;
+  return label;
+}
 
 /** Representative values only; gameplay screens read the live telemetry. */
 const SAMPLE_READOUTS = cockpitReadouts(
@@ -106,6 +150,10 @@ export class AssetPreview {
     this.scene.add(this.grid);
     this.floraGround = createFloraGroundGuide();
     this.scene.add(this.floraGround);
+    this.playerReferenceEnabled = true;
+    this.playerReference = createPlayerReference();
+    this.playerReference.add(createPlayerReferenceLabel());
+    this.scene.add(this.playerReference);
     // The game flies along -Z. This helper is editor-only and never exported.
     this.forward = new THREE.ArrowHelper(
       new THREE.Vector3(0, 0, -1),
@@ -133,6 +181,7 @@ export class AssetPreview {
     });
     this.transform.addEventListener('objectChange', () => {
       if (this.transform.dragging && this.transform.object) {
+        this.updateGroupScale();
         if (this.transform.object.userData.vertexEdit) this.updateVertexDrag();
         onDrag?.(this.transform.object);
       }
@@ -273,6 +322,30 @@ export class AssetPreview {
     this.renderer.setSize(width, height, false);
   }
 
+  /** Fit only the authored preview root, never scene guides or the player reference. */
+  frameAsset() {
+    const bounds = new THREE.Box3().setFromObject(this.root);
+    if (bounds.isEmpty()) throw new Error('This design has no geometry to preview.');
+    const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+    const vertical = THREE.MathUtils.degToRad(this.camera.fov) / 2;
+    const horizontal = Math.atan(Math.tan(vertical) * this.camera.aspect);
+    const distance = sphere.radius / Math.sin(Math.min(vertical, horizontal)) * 1.2;
+    this.orbit.target.copy(sphere.center);
+    this.camera.position.copy(sphere.center).add(
+      new THREE.Vector3(1, 0.7, 1.5).normalize().multiplyScalar(distance),
+    );
+    this.camera.near = Math.max(0.001, (distance - sphere.radius) * 0.1);
+    this.camera.far = Math.max(50000, distance + sphere.radius * 2);
+    this.camera.updateProjectionMatrix();
+    this.orbit.update();
+  }
+
+  /** Takes ownership of a raw procedural visual for a read-only browser preview. */
+  showObject(object, category) {
+    this.show({ category, parts: [] }, null);
+    this.root.add(object);
+  }
+
   show(design, selectedId, selectedIds = []) {
     if (this.pilotPreview && !design.pilotViewpoint)
       this.setPilotPreview(false);
@@ -332,7 +405,6 @@ export class AssetPreview {
       else if (!group && part.id === selectedId) this.transform.attach(mesh);
     }
     if (group) {
-      if (this.transform.mode === 'scale') this.transform.setMode('translate');
       this.transform.attach(group);
     }
     if (design.pilotViewpoint) {
@@ -344,7 +416,22 @@ export class AssetPreview {
         this.transform.attach(this.marker);
       }
     } else this.marker = null;
+    if (this.playerReference) {
+      const bounds = new THREE.Box3().setFromObject(this.root);
+      this.playerReference.position.set(
+        bounds.isEmpty() ? 2 : bounds.max.x + PLAYER_REFERENCE_RADIUS * 3,
+        0,
+        bounds.isEmpty() ? 0 : (bounds.min.z + bounds.max.z) / 2,
+      );
+      this.setPlayerReference(this.playerReferenceEnabled);
+    }
     if (this.pilotPreview) this.updatePilotPreview();
+  }
+
+  setPlayerReference(enabled) {
+    this.playerReferenceEnabled = enabled;
+    this.playerReference.visible =
+      enabled && this.design?.category !== 'cockpits' && !this.pilotPreview;
   }
 
   setVertexMode(enabled) {
@@ -466,8 +553,6 @@ export class AssetPreview {
   setMode(mode) {
     if (this.pilotPreview) return;
     if (this.vertexMode) mode = 'translate';
-    if (this.transform.object?.userData.multiSelection && mode === 'scale')
-      mode = 'translate';
     if (
       this.transform.object?.userData.partId === PILOT_VIEWPOINT_ID &&
       mode === 'scale'
@@ -475,6 +560,20 @@ export class AssetPreview {
       mode = 'translate';
     this.transform.setMode(mode);
   }
+
+  updateGroupScale() {
+    const { object, axis, mode } = this.transform;
+    if (!object?.userData.multiSelection || mode !== 'scale' || !axis) return;
+    // Plane handles use the most-changed axis; all handles preserve proportions.
+    const factors = [...axis].map((name) =>
+      object.scale.getComponent('XYZ'.indexOf(name)),
+    );
+    const factor = factors.reduce((previous, value) =>
+      Math.abs(value - 1) > Math.abs(previous - 1) ? value : previous,
+    );
+    object.scale.setScalar(factor);
+  }
+
   setPilotPreview(enabled) {
     if (enabled === Boolean(this.pilotPreview)) return;
     if (enabled) {
@@ -540,6 +639,7 @@ export class AssetPreview {
     this.orbit.dispose();
     disposePartMeshes(this.root);
     disposePartMeshes(this.overlayRoot);
+    disposePartMeshes(this.playerReference);
     if (this.forward) disposePartMeshes(this.forward);
     this.grid.geometry.dispose();
     this.grid.material.dispose();

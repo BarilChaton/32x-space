@@ -8,6 +8,9 @@ import {
 import {
   OFFICIAL_PACKAGE_ID,
   planAssetPublication,
+  planAssetRetirement,
+  PUBLISH_CATEGORIES,
+  inspectCatalogueBrowser,
 } from '../game/assets/assetPublishing.js';
 
 const DEVELOPMENT_ONLY =
@@ -93,6 +96,38 @@ export function createAssetPublisher({ sourceRoot, isPackaged, io = fs }) {
       effective: validatePublishingCatalogue(data, released),
     };
   };
+  const commit = async (result, released, warnings, action) => {
+    if (!result.ok) return result;
+    if (!result.unchanged) {
+      const next = {
+        ...result.state,
+        snapshots: Object.fromEntries(
+          Object.entries(result.state.snapshots).filter(
+            ([version]) => !Object.hasOwn(RELEASED_ASSET_SNAPSHOTS, version),
+          ),
+        ),
+      };
+      validatePublishingCatalogue(next, released);
+      let handle;
+      try {
+        handle = await io.open(pending, 'wx', 0o600);
+        await handle.writeFile(`${JSON.stringify(next, null, 2)}\n`, 'utf8');
+        await handle.sync();
+        await handle.close();
+        handle = null;
+        await io.rename(pending, filename);
+      } catch (error) {
+        if (handle) await handle.close();
+        await io.rm(pending, { force: true });
+        throw new Error(
+          `${action} failed; the previous catalogue is unchanged. ${error.message}`,
+          { cause: error },
+        );
+      }
+    }
+    const { state: _state, ...response } = result;
+    return { ...response, packageId: OFFICIAL_PACKAGE_ID, warnings };
+  };
   const withLock = async (operation) => {
     requireDevelopment();
     if (busy)
@@ -167,15 +202,32 @@ export function createAssetPublisher({ sourceRoot, isPackaged, io = fs }) {
     }
   };
   return {
+    async browse() {
+      requireDevelopment();
+      return withLock(async ({ data, released, effective }, warnings) => ({
+        ...inspectCatalogueBrowser(effective, [...released, ...data.records]),
+        catalogueVersion: data.currentVersion,
+        warnings,
+      }));
+    },
     async status() {
       if (isPackaged) return { available: false, message: DEVELOPMENT_ONLY };
-      return withLock(async ({ data }, warnings) => ({
+      return withLock(async ({ data, released, effective }, warnings) => ({
         available: true,
         packageId: OFFICIAL_PACKAGE_ID,
         catalogueVersion: data.currentVersion,
         message:
           'Development official-content authoring. Output is bundled by future builds. Existing saves do not change.',
         warnings,
+        assets: [...new Map([...released, ...data.records]
+          .filter((record) => record.document && PUBLISH_CATEGORIES.includes(record.category))
+          .map((record) => [record.id, record])).values()].map((record) => ({
+            id: record.id,
+            name: record.document.name,
+            category: record.category,
+            retired: !Object.keys(effective.snapshots[effective.currentVersion])
+              .some((key) => key.startsWith(`${record.id}@`)),
+          })),
       }));
     },
     async publish(document, settings) {
@@ -192,41 +244,17 @@ export function createAssetPublisher({ sourceRoot, isPackaged, io = fs }) {
           document,
           settings,
         );
-        if (!result.ok) return result;
-        if (!result.unchanged) {
-          const next = {
-            ...result.state,
-            snapshots: Object.fromEntries(
-              Object.entries(result.state.snapshots).filter(
-                ([version]) =>
-                  !Object.hasOwn(RELEASED_ASSET_SNAPSHOTS, version),
-              ),
-            ),
-          };
-          validatePublishingCatalogue(next, released);
-          let handle;
-          try {
-            handle = await io.open(pending, 'wx', 0o600);
-            await handle.writeFile(
-              `${JSON.stringify(next, null, 2)}\n`,
-              'utf8',
-            );
-            await handle.sync();
-            await handle.close();
-            handle = null;
-            await io.rename(pending, filename);
-          } catch (error) {
-            if (handle) await handle.close();
-            await io.rm(pending, { force: true });
-            throw new Error(
-              `Publish failed; the previous catalogue is unchanged. ${error.message}`,
-              { cause: error },
-            );
-          }
-        }
-        const { state: _state, ...response } = result;
-        return { ...response, packageId: OFFICIAL_PACKAGE_ID, warnings };
+        return commit(result, released, warnings, 'Publish');
       });
+    },
+    async retire(request) {
+      requireDevelopment();
+      return withLock(async ({ released, data, effective }, warnings) =>
+        commit(
+          planAssetRetirement(effective, [...released, ...data.records], request),
+          released, warnings, 'Retirement',
+        ),
+      );
     },
   };
 }

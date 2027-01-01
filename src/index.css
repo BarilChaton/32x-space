@@ -1199,6 +1199,8 @@ button:focus-visible {
 .asset-viewport { display: flex; flex-direction: column; min-height: 0; gap: 6px; }
 .asset-viewport canvas { display: block; width: 100%; min-height: 0; flex: 1; touch-action: none; image-rendering: pixelated; }
 .asset-status { min-height: 1.5em; color: #ffce8b; }
+.asset-editor [data-field="catalogue-details"],
+.asset-editor [data-field="catalogue-unsupported"] { white-space: pre-line; }
 
 #main-menu-canvas {
   position: absolute;

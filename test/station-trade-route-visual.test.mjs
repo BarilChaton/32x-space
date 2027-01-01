@@ -23,6 +23,7 @@ import {
 } from '../src/game/simulation/stationTradeRoutePath.js';
 import { authoredShip } from '../test-support/shipExterior.mjs';
 import { generateGameShipDesign } from '../src/game/ships/gameShip.js';
+import enlargedPhantom from '../src/game/assets/Phantom-Shard.json' with { type: 'json' };
 
 const route = {
   systemId: 'settled',
@@ -45,6 +46,7 @@ function setup({ sharedBody = false, assetCatalogue = [], traderId = null } = {}
     bodyId,
     offset,
     group: new THREE.Group(),
+    solidParts: [],
   });
   const stations = [
     station('source', 'planet-a', new THREE.Vector3(0, RADIUS + 100_000, 0)),
@@ -122,8 +124,13 @@ function setup({ sharedBody = false, assetCatalogue = [], traderId = null } = {}
   return { demo, market, bodies, radii, stations, visual, frame, holding };
 }
 
-test('authored AI haulers fit their reserved docking envelope and reproduce the dock pose after reload', () => {
+for (const enlarged of [false, true])
+test(`${enlarged ? 'larger ship: ' : ''}authored AI haulers fit their reserved docking envelope and reproduce the dock pose after reload`, () => {
   const asset = authoredShip('hauler');
+  if (enlarged) {
+    asset.document = structuredClone(enlargedPhantom);
+    asset.version = '2';
+  }
   let id;
   for (let i = 0; i < 100; i++) {
     const candidate = `authored-trader-${i}`;
@@ -157,6 +164,41 @@ test('authored AI haulers fit their reserved docking envelope and reproduce the 
   assertNear(f.visual.model.position, position);
   assert.equal(reservations.owner(trader.bayId), id);
   f.visual.dispose();
+});
+
+test('larger ship AI docking reports undersized and obstructed ports instead of displaying unsafe entry', () => {
+  const f = setup();
+  const trader = f.demo.stationTradeRoute;
+  trader.dockingPhase = 'docked';
+  const station = f.stations[0];
+  const bay = station.bays[0];
+  trader.bayId = bay.id;
+  const maxSize = bay.maxSize;
+  const warnings = [];
+  const warn = console.warn;
+  try {
+    console.warn = (message) => warnings.push(message);
+    bay.maxSize = [1, 1, 1];
+    f.frame();
+    f.frame();
+    assert.equal(f.visual.model.visible, false);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /PORT SIZE LIMIT/);
+    bay.maxSize = maxSize;
+    station.solidParts.push({
+      position: new THREE.Vector3(...bay.position).add(new THREE.Vector3(0, 35, 0)),
+      halfExtents: new THREE.Vector3(40, 1, 40),
+    });
+    f.frame();
+    assert.equal(f.visual.model.visible, false);
+    assert.match(warnings[1], /SHAFT BLOCKED/);
+    station.solidParts.pop();
+    f.frame();
+    assert.equal(f.visual.model.visible, true);
+  } finally {
+    console.warn = warn;
+    f.visual.dispose();
+  }
 });
 
 function assertNear(actual, expected) {

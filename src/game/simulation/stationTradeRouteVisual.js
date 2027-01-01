@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createGameShipMesh, generateGameShipDesign } from '../ships/gameShip.js';
 import { ROUTE_DOCKING_SECONDS } from '../economy/stationTradeRoute.js';
+import { stationDockingClearanceIssue } from '../stations/stationShipClearance.js';
 import {
   planStationTradeRoute,
   sampleStationTradeRoute,
@@ -102,6 +103,15 @@ export class StationTradeRouteVisual {
           station.layout?.ports.find((item) => item.id === trader.bayId);
         if (!bay)
           throw new Error('Route trader bay is unavailable for rendering');
+        const issue = stationDockingClearanceIssue(station, {
+          ...bay, gateHeight: bay.gateHeight ?? station.dockingGateHeight,
+        }, this.modelHalfExtents, {
+          dockHeight: this.dockHeight,
+          offset: this.modelOffset,
+          approachStart: start.clone().sub(station.group.position)
+            .applyQuaternion(station.group.quaternion.clone().invert()),
+        });
+        if (issue) throw new StationTradeRoutePathError(issue);
         const pad = new THREE.Vector3(...bay.position);
         const entry = pad
           .clone()
@@ -220,7 +230,10 @@ export class StationTradeRouteVisual {
       assetCatalogue: catalogue,
     });
     this.model = createGameShipMesh(design, catalogue);
-    this.dockHeight = -new THREE.Box3().setFromObject(this.model, Boolean(design.exterior)).min.y + 0.1;
+    const bounds = new THREE.Box3().setFromObject(this.model, Boolean(design.exterior));
+    this.dockHeight = -bounds.min.y + 0.1;
+    this.modelHalfExtents = bounds.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    this.modelOffset = bounds.getCenter(new THREE.Vector3());
     this.model.name = id;
     this.scene.add(this.model);
   }

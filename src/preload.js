@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('assetFiles', {
   open: () => ipcRenderer.invoke('assets:open'),
   save: (document) => ipcRenderer.invoke('assets:save', document),
   publishStatus: () => ipcRenderer.invoke('assets:publish-status'),
+  browse: () => ipcRenderer.invoke('assets:catalogue'),
   publish: (document, settings) =>
     ipcRenderer.invoke('assets:publish', document, settings),
+  retire: (request) => ipcRenderer.invoke('assets:retire', request),
 });

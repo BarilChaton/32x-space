@@ -12,7 +12,7 @@ import {
   selectCatalogueAsset,
   selectShipCockpit,
 } from '../src/game/assets/assetCatalogue.js';
-import { inspectAssetPublication } from '../src/game/assets/assetPublishing.js';
+import { inspectAssetPublication, planAssetRetirement, cataloguePublicationSettings } from '../src/game/assets/assetPublishing.js';
 import {
   createAssetPublisher,
   validatePublishingCatalogue,
@@ -78,6 +78,37 @@ async function fixture(t, io = fs) {
 }
 
 for (const category of ['ships', 'rocks', 'flora', 'cockpits']) {
+  test(`retiring ${category} preserves saved releases and records and survives restart`, async (t) => {
+    const { publisher, read, root } = await fixture(t);
+    const document = design(category);
+    const published = await publisher.publish(document, settings(category));
+    const before = await read();
+    const source = [...official, ...before.records];
+    const old = loadAssetCatalogue(published.catalogueVersion, source, before);
+    const status = await publisher.status();
+    assert.equal(status.assets.find((asset) => asset.id === document.id).retired, false);
+    const request = { id: document.id, category };
+    const result = await publisher.retire(request);
+    assert.equal(result.ok, true);
+    assert.equal(result.unchanged, false);
+    const after = await read();
+    assert.equal(after.currentVersion, String(BigInt(before.currentVersion) + 1n));
+    assert.deepEqual(after.records, before.records);
+    for (const [version, snapshot] of Object.entries(before.snapshots))
+      assert.deepEqual(after.snapshots[version], snapshot);
+    assert.deepEqual(loadAssetCatalogue(before.currentVersion, source, after), old);
+    assert.ok(!loadAssetCatalogue(after.currentVersion, source, after).some((record) => record.id === document.id));
+    for (const version of Object.keys(RELEASED_ASSET_SNAPSHOTS))
+      assert.deepEqual(loadAssetCatalogue(version, source, after), loadAssetCatalogue(version));
+    const restarted = createAssetPublisher({ sourceRoot: root, isPackaged: false });
+    assert.equal((await restarted.status()).assets.find((asset) => asset.id === document.id).retired, true);
+    assert.equal((await restarted.retire(request)).unchanged, true);
+    assert.deepEqual(await read(), after);
+    assert.deepEqual(document, design(category));
+    // The existing explicit revision path is also the deliberate way to re-enable.
+    assert.equal((await restarted.publish(document, settings(category, true))).recordVersion, '2');
+  });
+
   test(`publishes a ${category} design, retains IDs/colors and selects it deterministically`, async (t) => {
     const { publisher, read, root } = await fixture(t);
     const document = design(category);
@@ -146,6 +177,68 @@ for (const category of ['ships', 'rocks', 'flora', 'cockpits']) {
     assert.deepEqual(await read(), data);
   });
 }
+
+test('retirement validates identity and category and refuses to remove the last compatible flora', async (t) => {
+  const { publisher, read } = await fixture(t);
+  const before = await read();
+  for (const request of [null, {}, { id: 'missing', category: 'rocks' },
+    { id: 'rock-fieldstone', category: 'flora' },
+    { id: 'station-sample', category: 'stations' },
+    { id: 'rock-fieldstone', category: 'rocks', path: 'elsewhere' }]) {
+    assert.equal((await publisher.retire(request)).ok, false);
+  }
+  assert.deepEqual(await read(), before);
+  const effective = validatePublishingCatalogue(before, official);
+  const source = [...official, ...before.records];
+  const flora = loadAssetCatalogue(effective.currentVersion, source, effective)
+    .filter((record) => record.category === 'flora' && record.procedural);
+  for (const record of flora.slice(0, -1)) {
+    const result = planAssetRetirement(effective, source, { id: record.id, category: 'flora' });
+    assert.equal(result.ok, true);
+    Object.assign(effective, result.state);
+  }
+  const result = planAssetRetirement(effective, source, { id: flora.at(-1).id, category: 'flora' });
+  assert.equal(result.ok, false);
+  assert.match(result.issues[0].message, /Publish a replacement first/);
+});
+
+test('released assets retire only from the new snapshot and already-retired releases are no-ops', async (t) => {
+  const { publisher, read } = await fixture(t);
+  const before = await read();
+  const already = await publisher.retire({ id: 'cockpit-striker', category: 'cockpits' });
+  assert.equal(already.unchanged, true);
+  assert.deepEqual(await read(), before);
+  const result = await publisher.retire({ id: 'rock-fieldstone', category: 'rocks' });
+  assert.equal(result.ok, true);
+  const after = await read();
+  assert.deepEqual(after.records, before.records);
+  assert.ok(!loadAssetCatalogue(after.currentVersion, [...official, ...after.records], after)
+    .some((record) => record.id === 'rock-fieldstone'));
+  for (const version of Object.keys(RELEASED_ASSET_SNAPSHOTS))
+    assert.deepEqual(loadAssetCatalogue(version, [...official, ...after.records], after), loadAssetCatalogue(version));
+});
+
+test('failed retirement write preserves the catalogue and releases the shared lock for retry', async (t) => {
+  let fail = false;
+  const io = {
+    ...fs,
+    rename: (...args) => {
+      if (fail) throw new Error('Injected retirement failure');
+      return fs.rename(...args);
+    },
+  };
+  const { publisher, read, filename } = await fixture(t, io);
+  const document = design('rocks');
+  await publisher.publish(document, settings('rocks'));
+  const before = await read();
+  fail = true;
+  await assert.rejects(publisher.retire({ id: document.id, category: 'rocks' }), /previous catalogue is unchanged/);
+  assert.deepEqual(await read(), before);
+  await assert.rejects(fs.stat(`${filename}.pending`), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(`${filename}.lock`), { code: 'ENOENT' });
+  fail = false;
+  assert.equal((await publisher.retire({ id: document.id, category: 'rocks' })).ok, true);
+});
 
 test('revision appends a record and snapshot, while every old saved catalogue stays identical', async (t) => {
   const { publisher, read } = await fixture(t);
@@ -449,6 +542,7 @@ test('packaged restriction precedes filesystem access and renderer exposes only 
     publisher.publish(design('rocks'), settings('rocks')),
     /only in development/,
   );
+  await assert.rejects(publisher.retire({ id: 'rock-fieldstone', category: 'rocks' }), /only in development/);
   const main = await fs.readFile(
     new URL('../src/main.js', import.meta.url),
     'utf8',
@@ -463,6 +557,8 @@ test('packaged restriction precedes filesystem access and renderer exposes only 
     preload,
     /publish: \(document, settings\) =>\s+ipcRenderer.invoke\('assets:publish', document, settings\)/,
   );
+  assert.match(main, /ipcMain.handle\('assets:retire',[\s\S]*?requireAssetWindow\(event\)/);
+  assert.match(preload, /retire: \(request\) => ipcRenderer.invoke\('assets:retire', request\)/);
 });
 
 test('editor disables unsupported publishing and collects only explicitly checked ship families', () => {
@@ -493,6 +589,7 @@ test('editor disables unsupported publishing and collects only explicitly checke
     design: design('cockpits'),
     publishAvailable: true,
     publishing: false,
+    refreshRetirement() {},
     field: (name) => fields[name],
     container: { querySelector: () => button },
   };
@@ -518,4 +615,120 @@ test('editor disables unsupported publishing and collects only explicitly checke
   } finally {
     globalThis.document = original;
   }
+});
+
+test('editor retirement names the item, honors cancellation and reports already-retired items without IPC', async () => {
+  const previousWindow = globalThis.window;
+  const previousConfirm = globalThis.confirm;
+  const asset = { id: 'retire-rock', category: 'rocks', name: 'Named Rock', retired: false };
+  const calls = [];
+  const messages = [];
+  let prompt;
+  globalThis.confirm = (text) => { prompt = text; return false; };
+  globalThis.window = { assetFiles: { retire: async (request) => {
+    calls.push(request);
+    return { ok: true, catalogueVersion: '9' };
+  } } };
+  const editor = {
+    design: design('rocks'), publishAvailable: true, publishing: false,
+    publishedAssets: [asset], field: () => ({ value: asset.id }),
+    status: (text) => messages.push(text), refreshPublishing() {},
+    showPublicationIssues() {}, checkPublishing: async () => {},
+    abort: { signal: { aborted: false } },
+  };
+  const event = { target: { closest: () => ({ dataset: { action: 'retire' } }) } };
+  const before = structuredClone(editor.design);
+  try {
+    await AssetEditor.prototype.click.call(editor, event);
+    assert.match(prompt, /Named Rock/);
+    assert.match(prompt, /future NEW GAMES/);
+    assert.match(prompt, /existing saves/);
+    assert.match(prompt, /design file/);
+    assert.equal(calls.length, 0);
+    globalThis.confirm = () => true;
+    await AssetEditor.prototype.click.call(editor, event);
+    assert.deepEqual(calls, [{ id: asset.id, category: 'rocks' }]);
+    assert.match(messages.at(-1), /Retired.*Named Rock/);
+    asset.retired = true;
+    await AssetEditor.prototype.click.call(editor, event);
+    assert.equal(calls.length, 1);
+    assert.match(messages.at(-1), /already retired/);
+    assert.deepEqual(editor.design, before);
+    editor.publishAvailable = false;
+    await AssetEditor.prototype.click.call(editor, event);
+    assert.equal(calls.length, 1);
+    assert.match(messages.at(-1), /only in Electron development/);
+  } finally {
+    globalThis.window = previousWindow;
+    globalThis.confirm = previousConfirm;
+  }
+});
+
+test('catalogue browser returns latest released complete designs and retired records without writing', async (t) => {
+  const { publisher, read, filename } = await fixture(t);
+  const document = design('rocks');
+  await publisher.publish(document, { ...settings('rocks'), preserveAuthoredColors: false });
+  document.parts[0].color = '#123456';
+  await publisher.publish(document, { ...settings('rocks', true), preserveAuthoredColors: false });
+  await publisher.retire({ id: document.id, category: 'rocks' });
+  const before = await read();
+  const bytes = await fs.readFile(filename, 'utf8');
+  const result = await publisher.browse();
+  const entries = result.entries.filter((entry) => entry.id === document.id);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].record.version, '2');
+  assert.deepEqual(entries[0].record.document, document);
+  assert.equal(entries[0].retired, true);
+  assert.equal(entries[0].canRepublish, true);
+  assert.equal(entries[0].record.compatibility.preserveAuthoredColors, false);
+  assert.ok(result.entries.every((entry) => entry.record.document.kind === 'design'));
+  assert.ok(result.unsupported.some((entry) => /Reusable part/.test(entry.reason)));
+  assert.ok(result.unsupported.some((entry) => /No released editor document/.test(entry.reason)));
+  assert.deepEqual(await read(), before);
+  assert.equal(await fs.readFile(filename, 'utf8'), bytes);
+  entries[0].record.document.name = 'Changed browser copy';
+  assert.deepEqual(await read(), before);
+});
+
+for (const category of ['ships', 'rocks', 'flora', 'cockpits']) {
+  test(`catalogue browser ${category} revisions preserve old snapshots and require explicit ownership`, async (t) => {
+    const { publisher, read } = await fixture(t);
+    const document = design(category);
+    const published = await publisher.publish(document, {
+      ...settings(category), preserveAuthoredColors: false,
+    });
+    const before = await read();
+    const entry = (await publisher.browse()).entries.find((item) => item.id === document.id);
+    const loaded = structuredClone(entry.record.document);
+    const restored = cataloguePublicationSettings(entry.record);
+    assert.equal(restored.updateExisting, false);
+    assert.equal(restored.preserveAuthoredColors, false);
+    if (category === 'cockpits') {
+      assert.equal(restored.reviewed, false);
+      assert.deepEqual(restored.shipFamilies, ['articulated-striker']);
+    }
+    loaded.parts[0].color = '#123456';
+    const reviewed = { ...restored, ...(category === 'cockpits' ? { reviewed: true } : {}) };
+    assert.equal((await publisher.publish(loaded, reviewed)).ok, false);
+    assert.deepEqual(await read(), before);
+    const revised = await publisher.publish(loaded, { ...reviewed, updateExisting: true });
+    assert.equal(revised.recordVersion, '2');
+    const after = await read();
+    assert.deepEqual(after.records.at(-1).document, loaded);
+    assert.deepEqual(loadAssetCatalogue(published.catalogueVersion, [...official, ...after.records], after),
+      loadAssetCatalogue(published.catalogueVersion, [...official, ...before.records], before));
+    assert.deepEqual(after.snapshots[published.catalogueVersion], before.snapshots[published.catalogueVersion]);
+  });
+}
+
+test('catalogue browser rejects packaged access before filesystem use and uses window-guarded IPC', async () => {
+  const publisher = createAssetPublisher({
+    sourceRoot: 'Z:\\unwritable', isPackaged: true,
+    io: new Proxy({}, { get() { throw new Error('Filesystem touched'); } }),
+  });
+  await assert.rejects(publisher.browse(), /only in development/);
+  const main = await fs.readFile(new URL('../src/main.js', import.meta.url), 'utf8');
+  const preload = await fs.readFile(new URL('../src/preload.js', import.meta.url), 'utf8');
+  assert.match(main, /ipcMain.handle\('assets:catalogue',[\s\S]*?requireAssetWindow\(event\)/);
+  assert.match(preload, /browse: \(\) => ipcRenderer.invoke\('assets:catalogue'\)/);
 });

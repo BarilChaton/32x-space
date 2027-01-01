@@ -1,5 +1,6 @@
 import {
   assetFingerprint,
+  loadAssetCatalogue,
   inspectMultipartAsset,
   validateAssetRecord,
 } from './assetCatalogue.js';
@@ -13,6 +14,100 @@ import { inspectShipExterior } from '../ships/shipExterior.js';
 export const OFFICIAL_PACKAGE_ID = '32x-space-official';
 export const PUBLISH_CATEGORIES = ['ships', 'rocks', 'flora', 'cockpits'];
 export const REVIEWABLE_SHIP_FAMILIES = SHIP_FAMILIES;
+
+/** Restore authored policies without granting ownership or a fresh manual review. */
+export function cataloguePublicationSettings(record) {
+  const compatibility = record.compatibility;
+  return {
+    usage: compatibility.usage,
+    updateExisting: false,
+    ...(Object.hasOwn(compatibility, 'preserveAuthoredColors')
+      ? { preserveAuthoredColors: compatibility.preserveAuthoredColors } : {}),
+    ...(record.category === 'ships'
+      ? { shipFamily: compatibility.shipFamilies?.[0] ?? '' } : {}),
+    ...(record.category === 'cockpits'
+      ? { reviewed: false, shipFamilies: [...(compatibility.shipFamilies ?? [])] } : {}),
+  };
+}
+
+/** Latest released editor documents only; legacy procedural data is not a design. */
+export function inspectCatalogueBrowser(state, source) {
+  const released = new Set(Object.values(state.snapshots).flatMap(Object.keys));
+  const active = state.snapshots[state.currentVersion];
+  const latest = new Map();
+  const unsupported = [];
+  for (const record of source) {
+    const name = record.document?.name ?? record.name ?? record.id;
+    if (!released.has(`${record.id}@${record.version}`) || !record.document) {
+      unsupported.push({ name, category: record.category, reason: 'No released editor document; built-in or procedural data cannot be reconstructed here.' });
+      continue;
+    }
+    if (record.document.kind !== 'design') {
+      unsupported.push({ name, category: record.category, reason: 'Reusable part, not a complete design. Use the existing part import workflow.' });
+      continue;
+    }
+    validateDocument(record.document);
+    const previous = latest.get(record.id);
+    if (!previous || BigInt(record.version) > BigInt(previous.version))
+      latest.set(record.id, record);
+  }
+  const entries = [...latest.values()].map((record) => {
+    const settings = cataloguePublicationSettings(record);
+    const report = inspectAssetPublication(record.document, {
+      ...settings, ...(record.category === 'cockpits' ? { reviewed: true } : {}),
+    });
+    return {
+      id: record.id,
+      name: record.document.name,
+      category: record.category,
+      kind: 'published',
+      record: structuredClone(record),
+      retired: !Object.keys(active).some((key) => key.startsWith(`${record.id}@`)),
+      canRepublish: !report.issues.length,
+      issues: report.issues,
+    };
+  }).sort((a, b) => a.record.document.name.localeCompare(b.record.document.name) ||
+    a.record.id.localeCompare(b.record.id));
+  return { entries, unsupported };
+}
+
+/** Remove only current membership; saved catalogue versions remain immutable. */
+export function planAssetRetirement(state, source, request) {
+  const fail = (message) => ({ ok: false, issues: [{ message, partId: null }] });
+  if (
+    !request || typeof request !== 'object' || Array.isArray(request) ||
+    Object.keys(request).sort().join(',') !== 'category,id' ||
+    typeof request.id !== 'string' ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(request.id) ||
+    !PUBLISH_CATEGORIES.includes(request.category)
+  ) return fail('Invalid retirement request. Choose a published ship, rock, flora or cockpit.');
+  const matches = source.filter((record) => record.id === request.id);
+  if (!matches.length) return fail('This asset ID has never been published.');
+  if (matches.some((record) => record.category !== request.category))
+    return fail('This ID belongs to a different asset category.');
+  const current = loadAssetCatalogue(state.currentVersion, source, state);
+  const asset = current.find((record) => record.id === request.id);
+  if (!asset) return {
+    ok: true, unchanged: true, assetId: request.id,
+    catalogueVersion: state.currentVersion, state,
+  };
+  const remaining = current.filter((record) => record.id !== request.id);
+  if (request.category === 'flora' && !remaining.some((record) =>
+    record.category === 'flora' && record.procedural &&
+    ['visual-flora-v1', 'visual-flora-v2'].includes(record.compatibility.usage) &&
+    record.compatibility.floraAppearanceVersions.includes('3')
+  )) return fail('Cannot retire this item: generation requires at least one compatible flora asset. Publish a replacement first.');
+  const version = String(BigInt(state.currentVersion) + 1n);
+  const snapshot = { ...state.snapshots[state.currentVersion] };
+  delete snapshot[`${asset.id}@${asset.version}`];
+  return {
+    ok: true, unchanged: false, assetId: asset.id, catalogueVersion: version,
+    state: {
+      ...state, currentVersion: version,
+      snapshots: { ...state.snapshots, [version]: snapshot },
+    },
+  };
+}
 
 /** Only supported gameplay contracts are offered; stations remain library-only. */
 export function inspectAssetPublication(document, settings) {

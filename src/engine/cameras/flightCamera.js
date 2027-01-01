@@ -48,11 +48,12 @@ export class FlightCamera {
   /**
    * Follows a transform without mutating it. Look angles are in radians;
    * optional steering is a ship-local vector with pitch and yaw in x and y.
+   * Optional local collision half-extents keep chase framing outside the ship.
    */
-  update(delta, transform, cockpitPose, steering) {
+  update(delta, transform, cockpitPose, steering, halfExtents) {
     const offset =
       this.mode === 'chase'
-        ? this.chaseOffset
+        ? this.getChaseOffset(halfExtents)
         : (cockpitPose?.position ?? this.cockpitOffset);
     const targetOffset = offset.clone().applyQuaternion(transform.rotation);
     const look = new THREE.Quaternion().setFromEuler(
@@ -114,5 +115,22 @@ export class FlightCamera {
     } else {
       this.sway.set(0, 0);
     }
+  }
+
+  getChaseOffset(halfExtents) {
+    if (!halfExtents) return this.chaseOffset;
+    if (
+      ![halfExtents.x, halfExtents.y, halfExtents.z].every((value) =>
+        Number.isFinite(value) && value > 0) ||
+      !Number.isFinite(this.camera.fov) || this.camera.fov <= 0 || this.camera.fov >= 180 ||
+      !Number.isFinite(this.camera.aspect) || this.camera.aspect <= 0 ||
+      !Number.isFinite(this.chaseOffset.length()) || this.chaseOffset.length() === 0
+    ) throw new TypeError('Chase framing requires positive bounds, a chase offset and a perspective camera.');
+    const vertical = THREE.MathUtils.degToRad(this.camera.fov) / 2;
+    const horizontal = Math.atan(Math.tan(vertical) * this.camera.aspect);
+    const distance = Math.hypot(halfExtents.x, halfExtents.y, halfExtents.z) /
+      Math.sin(Math.min(vertical, horizontal)) * 1.1;
+    if (distance <= this.chaseOffset.length()) return this.chaseOffset;
+    return this.chaseOffset.clone().setLength(distance);
   }
 }
