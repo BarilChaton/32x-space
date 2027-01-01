@@ -16,4 +16,7 @@ contextBridge.exposeInMainWorld('appControls', {
 contextBridge.exposeInMainWorld('assetFiles', {
   open: () => ipcRenderer.invoke('assets:open'),
   save: (document) => ipcRenderer.invoke('assets:save', document),
+  publishStatus: () => ipcRenderer.invoke('assets:publish-status'),
+  publish: (document, settings) =>
+    ipcRenderer.invoke('assets:publish', document, settings),
 });

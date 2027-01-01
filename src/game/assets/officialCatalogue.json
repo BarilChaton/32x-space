@@ -1,0 +1,167 @@
+{
+  "packageId": "32x-space-official",
+  "currentVersion": "8",
+  "records": [
+    {
+      "id": "9c472ccd-c9e4-456e-bfb2-364e7e80f560",
+      "version": "1",
+      "category": "flora",
+      "procedural": true,
+      "compatibility": {
+        "usage": "visual-flora-v2",
+        "floraAppearanceVersions": [
+          "3"
+        ]
+      },
+      "document": {
+        "schema": "32x-space-asset",
+        "version": 1,
+        "kind": "design",
+        "id": "9c472ccd-c9e4-456e-bfb2-364e7e80f560",
+        "name": "TestFlora1",
+        "category": "flora",
+        "parts": [
+          {
+            "id": "0c4999bd-d172-45c7-97c7-f5a9c50acd70",
+            "type": "stem",
+            "position": [
+              0.011982411216808764,
+              0.92594141572091,
+              -0.07763255064303709
+            ],
+            "rotation": [
+              0,
+              0,
+              0
+            ],
+            "scale": [
+              1.3410381922251382,
+              0.5909378301977865,
+              1.2463182027355224
+            ],
+            "shape": {
+              "width": 0.5,
+              "height": 3,
+              "length": 0.5,
+              "taper": 1,
+              "angle": 0
+            },
+            "color": "#567b51",
+            "attachment": null
+          },
+          {
+            "id": "15baa6b8-3000-484a-9e77-5980d10b5ecf",
+            "type": "stem",
+            "position": [
+              -0.26648229503623266,
+              2.5432001379008096,
+              -0.4353540551828463
+            ],
+            "rotation": [
+              46.08313232292984,
+              -70.22289728173634,
+              -106.84603904388746
+            ],
+            "scale": [
+              1.3410381922251409,
+              0.603830798880474,
+              1.2463182027355242
+            ],
+            "shape": {
+              "width": 0.5,
+              "height": 3,
+              "length": 0.5,
+              "taper": 1,
+              "angle": 0
+            },
+            "color": "#567b51",
+            "attachment": {
+              "parentId": "0c4999bd-d172-45c7-97c7-f5a9c50acd70",
+              "parentPort": "left",
+              "port": "left"
+            }
+          },
+          {
+            "id": "0bf7d07e-81ba-411e-918e-f1636b08c0ad",
+            "type": "bulb",
+            "position": [
+              -1.9063704334885152,
+              1.7637842493999405,
+              -0.8838068475750235
+            ],
+            "rotation": [
+              180,
+              -81.08771577820714,
+              180
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ],
+            "shape": {
+              "width": 2,
+              "height": 2,
+              "length": 2,
+              "taper": 1,
+              "angle": 0
+            },
+            "color": "#a97b9d",
+            "attachment": {
+              "parentId": "18fcd373-47b8-4864-bcc1-80cd2c57c91b",
+              "parentPort": "right",
+              "port": "left"
+            }
+          },
+          {
+            "id": "18fcd373-47b8-4864-bcc1-80cd2c57c91b",
+            "type": "stem",
+            "position": [
+              -1.1375061682097114,
+              2.7181879561733377,
+              -0.8469650911586679
+            ],
+            "rotation": [
+              74.19340372353811,
+              46.05427102880248,
+              102.54573150057293
+            ],
+            "scale": [
+              1.2522786574465836,
+              0.6646712562677307,
+              0.9130476625044343
+            ],
+            "shape": {
+              "width": 0.5,
+              "height": 3,
+              "length": 0.5,
+              "taper": 1,
+              "angle": 0
+            },
+            "color": "#567b51",
+            "attachment": {
+              "parentId": "0c4999bd-d172-45c7-97c7-f5a9c50acd70",
+              "parentPort": "right",
+              "port": "left"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "snapshots": {
+    "8": {
+      "flora-stemleaf@1": "a7518c82",
+      "flora-part-sample@1": "83e48313",
+      "ship-sample@1": "a94f3e00",
+      "rock-sample@1": "42ba2b5e",
+      "station-sample@1": "e255c8a1",
+      "cockpit-sample@1": "4010ca39",
+      "rock-fieldstone@1": "c9867c0c",
+      "62776532-4658-4979-a3c3-8cd7b0a87881@1": "80ad91d5",
+      "flora-sprig@1": "b40b0e0c",
+      "0296a58e-c31a-4cfc-b1e3-abec6216bcf5@3": "1cc13621",
+      "9c472ccd-c9e4-456e-bfb2-364e7e80f560@1": "911bdf95"
+    }
+  }
+}

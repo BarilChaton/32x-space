@@ -1,0 +1,484 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import official from '../src/game/assets/officialAssets.json' with { type: 'json' };
+import initial from '../src/game/assets/officialCatalogue.json' with { type: 'json' };
+import {
+  loadAssetCatalogue,
+  RELEASED_ASSET_SNAPSHOTS,
+  selectCatalogueAsset,
+  selectShipCockpit,
+} from '../src/game/assets/assetCatalogue.js';
+import { inspectAssetPublication } from '../src/game/assets/assetPublishing.js';
+import {
+  createAssetPublisher,
+  validatePublishingCatalogue,
+} from '../src/main/assetPublisher.js';
+import { AssetEditor } from '../src/game/editor/assetEditor.js';
+
+function design(category) {
+  const record = official.find(
+    (asset) =>
+      asset.category === category &&
+      asset.compatibility.usage ===
+        {
+          rocks: 'surface-rock-v2',
+          flora: 'visual-flora-v2',
+          cockpits: 'ship-cockpit-v1',
+        }[category],
+  );
+  const document = structuredClone(record.document);
+  document.id = `published-${category}`;
+  return document;
+}
+
+function settings(category, updateExisting = false) {
+  return {
+    usage: {
+      rocks: 'surface-rock-v2',
+      flora: 'visual-flora-v2',
+      cockpits: 'ship-cockpit-v1',
+    }[category],
+    updateExisting,
+    ...(category === 'cockpits'
+      ? { reviewed: true, shipFamilies: ['articulated-striker'] }
+      : {}),
+  };
+}
+
+async function fixture(t, io = fs) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), '32x-publish-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, 'src', 'game', 'assets');
+  await fs.mkdir(directory, { recursive: true });
+  const filename = path.join(directory, 'officialCatalogue.json');
+  await fs.writeFile(
+    path.join(directory, 'officialAssets.json'),
+    JSON.stringify(official),
+  );
+  await fs.writeFile(filename, JSON.stringify(initial));
+  const publisher = createAssetPublisher({
+    sourceRoot: root,
+    isPackaged: false,
+    io,
+  });
+  const read = async () => JSON.parse(await fs.readFile(filename, 'utf8'));
+  return { root, filename, publisher, read };
+}
+
+for (const category of ['rocks', 'flora', 'cockpits']) {
+  test(`publishes a ${category} design, retains IDs/colors and selects it deterministically`, async (t) => {
+    const { publisher, read, root } = await fixture(t);
+    const document = design(category);
+    const result = await publisher.publish(document, settings(category));
+    assert.equal(result.ok, true);
+    assert.equal(result.assetId, document.id);
+    assert.equal(result.recordVersion, '1');
+    assert.equal(
+      result.catalogueVersion,
+      String(BigInt(initial.currentVersion) + 1n),
+    );
+    const data = await read();
+    assert.deepEqual(data.records.at(-1).document, document);
+    assert.deepEqual(document, design(category));
+    const catalogue = loadAssetCatalogue(
+      data.currentVersion,
+      [...official, ...data.records],
+      data,
+    );
+    const context = {
+      surfaceRockVersion: '2',
+      floraAppearanceVersion: '3',
+      shipFamily: 'articulated-striker',
+    };
+    const choices = Array.from({ length: 100 }, (_, i) =>
+      selectCatalogueAsset(catalogue, category, 'seed', `object-${i}`, context),
+    );
+    assert.ok(choices.some((asset) => asset.id === document.id));
+    assert.deepEqual(
+      choices,
+      Array.from({ length: 100 }, (_, i) =>
+        selectCatalogueAsset(
+          catalogue.toReversed(),
+          category,
+          'seed',
+          `object-${i}`,
+          context,
+        ),
+      ),
+    );
+    if (category === 'cockpits') {
+      const ships = Array.from({ length: 100 }, (_, seed) => ({
+        seed,
+        family: 'articulated-striker',
+        version: 1,
+      }));
+      const selected = ships.map((ship) => selectShipCockpit(catalogue, ship));
+      assert.ok(selected.some((asset) => asset.id === document.id));
+      assert.deepEqual(
+        selected,
+        ships.map((ship) => selectShipCockpit(catalogue.toReversed(), ship)),
+      );
+    }
+    const restarted = createAssetPublisher({
+      sourceRoot: root,
+      isPackaged: false,
+    });
+    assert.equal(
+      (await restarted.status()).catalogueVersion,
+      data.currentVersion,
+    );
+    assert.equal(
+      (await restarted.publish(document, settings(category, true))).unchanged,
+      true,
+    );
+    assert.deepEqual(await read(), data);
+  });
+}
+
+test('revision appends a record and snapshot, while every old saved catalogue stays identical', async (t) => {
+  const { publisher, read } = await fixture(t);
+  const document = design('rocks');
+  await publisher.publish(document, settings('rocks'));
+  const before = await read();
+  const oldCatalogue = loadAssetCatalogue(
+    before.currentVersion,
+    [...official, ...before.records],
+    before,
+  );
+  document.parts[0].color = '#123456';
+  const result = await publisher.publish(document, settings('rocks', true));
+  const after = await read();
+  assert.equal(result.recordVersion, '2');
+  assert.deepEqual(
+    after.records.slice(0, before.records.length),
+    before.records,
+  );
+  assert.deepEqual(
+    after.snapshots[before.currentVersion],
+    before.snapshots[before.currentVersion],
+  );
+  assert.deepEqual(
+    loadAssetCatalogue(
+      before.currentVersion,
+      [...official, ...after.records],
+      after,
+    ),
+    oldCatalogue,
+  );
+  assert.ok(
+    Object.hasOwn(after.snapshots[after.currentVersion], `${document.id}@2`),
+  );
+  assert.ok(
+    !Object.hasOwn(after.snapshots[after.currentVersion], `${document.id}@1`),
+  );
+  for (const version of Object.keys(RELEASED_ASSET_SNAPSHOTS))
+    assert.deepEqual(
+      loadAssetCatalogue(version, [...official, ...after.records], after),
+      loadAssetCatalogue(version),
+    );
+  assert.deepEqual(
+    loadAssetCatalogue('0', [...official, ...after.records], after),
+    [],
+  );
+  const corrupt = structuredClone(after);
+  corrupt.records[0].document.parts[0].color = '#ffffff';
+  assert.throws(
+    () => validatePublishingCatalogue(corrupt, official),
+    /changed or is incompatible/,
+  );
+  corrupt.snapshots['7'] = {};
+  assert.throws(
+    () => validatePublishingCatalogue(corrupt, official),
+    /released snapshot/,
+  );
+});
+
+test('duplicate IDs require explicit revision approval; wrong categories and invalid input never write', async (t) => {
+  const { publisher, read } = await fixture(t);
+  const document = design('rocks');
+  await publisher.publish(document, settings('rocks'));
+  const before = await read();
+  assert.match(
+    (await publisher.publish(document, settings('rocks'))).issues[0].message,
+    /already registered/,
+  );
+  const collision = design('flora');
+  collision.id = document.id;
+  assert.match(
+    (await publisher.publish(collision, settings('flora', true))).issues[0]
+      .message,
+    /different asset category/,
+  );
+  document.parts[0].color = 'execute()';
+  assert.equal(
+    (await publisher.publish(document, settings('rocks', true))).ok,
+    false,
+  );
+  assert.equal((await publisher.publish(null, {})).ok, false);
+  assert.equal(
+    (
+      await publisher.publish(design('flora'), {
+        ...settings('flora'),
+        path: 'elsewhere',
+      })
+    ).ok,
+    false,
+  );
+  assert.deepEqual(await read(), before);
+});
+
+test('all actionable multipart errors identify their parts and geometry uses game bounds', () => {
+  const rock = design('rocks');
+  rock.parts[0].position = [6, 7, 8];
+  rock.parts[0].scale = [3, 4, 5];
+  const report = inspectAssetPublication(rock, settings('rocks'));
+  assert.ok(report.issues.length >= 6);
+  assert.ok(report.issues.every((issue) => issue.partId === rock.parts[0].id));
+  const flora = design('flora');
+  for (const part of flora.parts) part.position[1] += 1;
+  assert.match(
+    inspectAssetPublication(flora, settings('flora')).issues[0].message,
+    /ground plane/,
+  );
+  const thin = design('rocks');
+  thin.parts = [thin.parts.find((part) => part.type === 'rock')];
+  Object.assign(thin.parts[0], {
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [0.01, 1, 1],
+    attachment: null,
+  });
+  assert.equal(inspectAssetPublication(thin, settings('rocks')).record, null);
+});
+
+test('cockpits require manual family review, reject unsupported families and list clearance conflicts', () => {
+  const cockpit = design('cockpits');
+  for (const change of [
+    { reviewed: false },
+    { shipFamilies: [] },
+    { shipFamilies: ['unknown'] },
+    { shipFamilies: ['articulated-striker', 'articulated-striker'] },
+  ])
+    assert.equal(
+      inspectAssetPublication(cockpit, { ...settings('cockpits'), ...change })
+        .record,
+      null,
+    );
+  cockpit.parts[0].position = [0, 0, -1];
+  const report = inspectAssetPublication(cockpit, settings('cockpits'));
+  assert.ok(
+    report.issues.some((issue) => issue.partId === cockpit.parts[0].id),
+  );
+  for (const category of ['ships', 'stations']) {
+    const document = structuredClone(
+      official.find((asset) => asset.category === category).document,
+    );
+    assert.equal(
+      inspectAssetPublication(document, { usage: '', updateExisting: false })
+        .record,
+      null,
+    );
+  }
+});
+
+for (const stage of ['write', 'sync', 'rename']) {
+  test(`failed ${stage} preserves committed data and permits retry`, async (t) => {
+    let fail = true;
+    const io = {
+      ...fs,
+      async open(filename, ...args) {
+        const handle = await fs.open(filename, ...args);
+        if (!filename.endsWith('.pending')) return handle;
+        return {
+          close: () => handle.close(),
+          writeFile: (...values) => {
+            if (fail && stage === 'write')
+              throw new Error('Injected write failure');
+            return handle.writeFile(...values);
+          },
+          sync: () => {
+            if (fail && stage === 'sync')
+              throw new Error('Injected sync failure');
+            return handle.sync();
+          },
+        };
+      },
+      rename: (...args) => {
+        if (fail && stage === 'rename')
+          throw new Error('Injected rename failure');
+        return fs.rename(...args);
+      },
+    };
+    const { publisher, read, filename } = await fixture(t, io);
+    await assert.rejects(
+      publisher.publish(design('rocks'), settings('rocks')),
+      /previous catalogue is unchanged/,
+    );
+    assert.deepEqual(await read(), initial);
+    await assert.rejects(fs.stat(`${filename}.pending`), { code: 'ENOENT' });
+    await assert.rejects(fs.stat(`${filename}.lock`), { code: 'ENOENT' });
+    fail = false;
+    assert.equal(
+      (await publisher.publish(design('rocks'), settings('rocks'))).ok,
+      true,
+    );
+  });
+}
+
+test('recovery discards uncommitted data, rejects a live lock and never repairs a corrupt committed catalogue silently', async (t) => {
+  const { publisher, read, filename } = await fixture(t);
+  await fs.writeFile(`${filename}.pending`, '{"interrupted":');
+  const status = await publisher.status();
+  assert.match(status.warnings.join(' '), /uncommitted interrupted write/);
+  assert.deepEqual(await read(), initial);
+  await fs.writeFile(`${filename}.lock`, String(process.pid));
+  await assert.rejects(publisher.status(), /holds the catalogue lock/);
+  await fs.unlink(`${filename}.lock`);
+  await fs.writeFile(filename, '{broken');
+  await fs.writeFile(`${filename}.pending`, '{}');
+  await assert.rejects(publisher.status(), SyntaxError);
+  assert.equal(await fs.readFile(`${filename}.pending`, 'utf8'), '{}');
+});
+
+test('dead-process recovery preserves committed snapshots and retries an interrupted publication', async (t) => {
+  const { publisher, read, filename } = await fixture(t);
+  const owner = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', 'process.exit(0)'], {
+      windowsHide: true,
+    });
+    child.on('error', reject);
+    child.on('exit', () => resolve(child.pid));
+  });
+  await fs.writeFile(`${filename}.lock`, String(owner));
+  await fs.writeFile(`${filename}.pending`, '{"incomplete":');
+  const result = await publisher.publish(design('flora'), settings('flora'));
+  assert.equal(result.ok, true);
+  assert.match(
+    result.warnings.join(' '),
+    /Recovered an interrupted publishing session/,
+  );
+  assert.match(result.warnings.join(' '), /uncommitted interrupted write/);
+  assert.equal((await read()).records.length, initial.records.length + 1);
+  await assert.rejects(fs.stat(`${filename}.lock.recovery`), {
+    code: 'ENOENT',
+  });
+});
+
+test('incomplete recovery metadata blocks writes with explicit recovery instructions', async (t) => {
+  const { publisher, read, filename } = await fixture(t);
+  await fs.writeFile(`${filename}.lock`, '');
+  await assert.rejects(publisher.status(), /lock is incomplete/);
+  assert.deepEqual(await read(), initial);
+  await fs.writeFile(`${filename}.lock.recovery`, '');
+  await assert.rejects(
+    publisher.publish(design('rocks'), settings('rocks')),
+    /removing officialCatalogue.json.lock.recovery/,
+  );
+  assert.deepEqual(await read(), initial);
+});
+
+test('separate publisher instances cannot race or lose an update', async (t) => {
+  const { root, publisher, read } = await fixture(t);
+  const other = createAssetPublisher({ sourceRoot: root, isPackaged: false });
+  const results = await Promise.allSettled([
+    publisher.publish(design('rocks'), settings('rocks')),
+    other.publish(design('flora'), settings('flora')),
+  ]);
+  assert.equal(
+    results.filter((result) => result.status === 'fulfilled').length,
+    1,
+  );
+  const failedCategory = results[0].status === 'rejected' ? 'rocks' : 'flora';
+  assert.equal(
+    (await publisher.publish(design(failedCategory), settings(failedCategory)))
+      .ok,
+    true,
+  );
+  assert.equal((await read()).records.length, initial.records.length + 2);
+});
+
+test('packaged restriction precedes filesystem access and renderer exposes only narrow publish IPC', async () => {
+  const publisher = createAssetPublisher({
+    sourceRoot: 'Z:\\unwritable',
+    isPackaged: true,
+    io: new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('Filesystem touched');
+        },
+      },
+    ),
+  });
+  assert.equal((await publisher.status()).available, false);
+  await assert.rejects(
+    publisher.publish(design('rocks'), settings('rocks')),
+    /only in development/,
+  );
+  const main = await fs.readFile(
+    new URL('../src/main.js', import.meta.url),
+    'utf8',
+  );
+  const preload = await fs.readFile(
+    new URL('../src/preload.js', import.meta.url),
+    'utf8',
+  );
+  assert.match(main, /contextIsolation: true/);
+  assert.match(main, /senderFrame !== assetWindow.webContents.mainFrame/);
+  assert.match(
+    preload,
+    /publish: \(document, settings\) =>\s+ipcRenderer.invoke\('assets:publish', document, settings\)/,
+  );
+});
+
+test('editor disables unsupported publishing and collects only explicitly checked ship families', () => {
+  const button = {};
+  const fields = Object.fromEntries(
+    [
+      'publish-usage',
+      'publish-id',
+      'publish-cockpit',
+      'publish-update',
+      'publish-reviewed',
+      'publish-families',
+    ].map((key) => [
+      key,
+      {
+        value: 'ship-cockpit-v1',
+        checked: true,
+        replaceChildren() {},
+        querySelectorAll: () => [{ dataset: { shipFamily: 'delta' } }],
+      },
+    ]),
+  );
+  const editor = {
+    design: design('cockpits'),
+    publishAvailable: true,
+    publishing: false,
+    field: (name) => fields[name],
+    container: { querySelector: () => button },
+  };
+  assert.deepEqual(
+    AssetEditor.prototype.publicationSettings.call(editor).shipFamilies,
+    ['delta'],
+  );
+  const original = globalThis.document;
+  globalThis.document = { createElement: () => ({}) };
+  try {
+    AssetEditor.prototype.refreshPublishing.call(editor);
+    assert.equal(button.disabled, false);
+    editor.design.category = 'ships';
+    AssetEditor.prototype.refreshPublishing.call(editor);
+    assert.equal(button.disabled, true);
+    editor.design.category = 'rocks';
+    editor.publishAvailable = false;
+    AssetEditor.prototype.refreshPublishing.call(editor);
+    assert.equal(button.disabled, true);
+  } finally {
+    globalThis.document = original;
+  }
+});

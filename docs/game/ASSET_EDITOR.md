@@ -1,8 +1,9 @@
 # Asset editor foundation
 
 From the main menu choose **ASSET EDITOR**. It is an offline visual authoring
-tool, separate from game saves. Editor exports are not automatically loaded
-into gameplay, even if basic warnings are clear. Reviewed official flora and
+tool, separate from game saves. Import/export alone does not register gameplay
+content. **PUBLISH TO GAME** registers supported official designs in development.
+Reviewed official flora and
 rock and cockpit samples are bundled through the [asset catalogue](./ASSET_CATALOGUE.md).
 
 ## Try it
@@ -29,6 +30,68 @@ rock and cockpit samples are bundled through the [asset catalogue](./ASSET_CATAL
    after confirmation. Files are chosen through native Electron dialogs.
 6. Reopen each saved file, verify shape and transforms, try undo/redo and
    return to the menu. Unsaved work is lost on return or new design.
+
+For **flora**, the preview shows a gold/cyan wireframe ground plane at
+**Y = 0**, with one-unit squares spanning X/Z -3..3. It stays fixed while
+parts move, so you can align the asset's base with the ground. The guide is
+visible through parts and is not selectable, exported or rendered in game.
+Multipart flora publishing requires the lowest point to be within 0.15 units
+of this plane; gameplay then grounds that base at Y = 0. Other categories
+retain the normal editing grid.
+
+## Publish to game (development only)
+
+1. Run `npm start` from the source checkout, open **ASSET EDITOR**, then
+   create or **IMPORT** a complete **rocks**, **flora** or **cockpits** design.
+   Keep its document and part IDs: importing a complete design preserves them.
+2. Choose the displayed **Gameplay settings**. Rocks use multipart
+   `surface-rock-v2`; flora uses multipart `visual-flora-v2`, appearance `3`.
+   These are the existing generator contracts, not new gameplay behaviors.
+   Authored colors are preserved; rocks are multiplied by resource tint,
+   flora by plant tint. There is no automatic color conversion.
+3. For cockpits, select **only** generated version-1 ship families you have
+   manually reviewed. Check visibility, free look, extreme sway, HUD/display
+   readability at game resolution, boarding, docking and flight for each
+   family; then acknowledge the review. Automatic checks cannot certify this.
+   Design edits, undo/redo and changes to the family list clear acknowledgement.
+4. Click **VALIDATE FOR GAME** or **PUBLISH TO GAME**. Correct the listed
+   problems; click a part-specific error to select that part. Validation uses
+   the game's document, compatibility, clearance and actual-geometry rules.
+   Structural errors can prevent further inspection; correct them and retry.
+5. To revise an already registered ID, explicitly check **This ID is mine**.
+   A changed design creates a new record version and a new catalogue snapshot,
+   never replaces the released record. Re-publishing the active record
+   unchanged is a no-op. An ID from another category cannot be reused.
+6. Read the success message: it identifies the asset, record version, package
+   and catalogue version. **SAVE DESIGN** before restarting. Restart `npm start`
+   and choose **NEW GAME** to use the new catalogue. Development hot reload is
+   deliberately suppressed for this file so publishing does not discard your
+   draft. Selection is deterministic, not guaranteed in every small patch.
+
+Existing saves never gain these changes: they keep their recorded catalogue,
+including previously released record versions. Legacy saves retain catalogue
+`0`. A future build includes published official content automatically through
+the data import. Keep the resulting catalogue source file with the project.
+Do not manually edit released records or snapshots.
+
+Publishing is disabled in packaged apps and browser-only development.
+Packaged installation files are not assumed writable; import/export remains
+available through Electron's existing native dialogs. Ships and stations
+remain unsupported for publishing: exterior ships need validated flight,
+collision and boarding integration; stations need physical interiors,
+doorways, stable docking bays/reservations, navigation, services and colliders.
+Reusable part exports are not directly selected by gameplay generation.
+
+Failures leave the committed catalogue intact. A stale incomplete temporary
+write is discarded on the next successful status check/publish, with a
+recovery warning; retry the design to publish it. Another live authoring
+process blocks writes. An incomplete lock or interrupted lock recovery
+requires closing **all** authoring instances and removing only the lock file
+named in the error before retrying. A corrupt committed catalogue is reported,
+not repaired or silently replaced; restore the known-good project file.
+Use **CHECK PUBLISHING ACCESS** after correcting an access or recovery problem.
+See [catalogue publishing](./ASSET_CATALOGUE.md#publish-without-editing-project-files)
+for storage and future package boundaries.
 
 The editor uses two abstract ports (`left`, `right`) per part. Station warnings
 count unused ports as doorways, but these are logical markers rather than
@@ -163,10 +226,10 @@ peripheral visibility or instrument readability.
    **SELECT / ADD PILOT VIEWPOINT** to explicitly upgrade one. Other categories
    and reusable part exports remain version 1.
 
-5. Register the reviewed design using the
-   [cockpit catalogue steps](./ASSET_CATALOGUE.md#registering-and-testing-a-cockpit).
-   Editor exports are not mods and are not auto-loaded. Basic editor warnings
-   are not gameplay certification.
+5. Register the reviewed design using **PUBLISH TO GAME** as described above.
+   The [cockpit catalogue reference](./ASSET_CATALOGUE.md#registering-and-testing-a-cockpit)
+   explains the compatibility and manual acceptance rules. Editor exports are
+   not mods and are not auto-loaded. Basic warnings are not gameplay certification.
 
 ### Live cockpit displays (version 3)
 

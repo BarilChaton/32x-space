@@ -3,6 +3,7 @@ import path from 'node:path';
 import started from 'electron-squirrel-startup';
 import { createSaveStorage } from './main/saveStorage.js';
 import { createAssetFiles } from './main/assetFiles.js';
+import { createAssetPublisher } from './main/assetPublisher.js';
 import { revealWhenReady } from './main/startupWindow.js';
 
 const failStartup = (message) => {
@@ -31,7 +32,7 @@ const createWindow = () => {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      devTools: !app.isPackaged && process.env.SPACE_DEBUG === '1'
+      devTools: !app.isPackaged && process.env.SPACE_DEBUG === '1',
     },
   });
 
@@ -47,8 +48,8 @@ const createWindow = () => {
   const loading = MAIN_WINDOW_VITE_DEV_SERVER_URL
     ? mainWindow.loadURL(MAIN_WINDOW_VITE_DEV_SERVER_URL)
     : mainWindow.loadFile(
-      path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
-    );
+        path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
+      );
   // Load failures are reported through did-fail-load.
   loading.catch(() => {});
 };
@@ -70,34 +71,52 @@ const registerSaveHandlers = () => {
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
-app.whenReady().then(() => {
-  registerSaveHandlers();
-  const assetFiles = createAssetFiles(dialog, () => assetWindow);
-  const requireAssetWindow = (event) => {
-    if (!assetWindow || event.sender !== assetWindow.webContents ||
-        event.senderFrame !== assetWindow.webContents.mainFrame) {
-      throw new Error('Asset file access denied.');
-    }
-  };
-  ipcMain.handle('assets:open', (event) => {
-    requireAssetWindow(event);
-    return assetFiles.open();
-  });
-  ipcMain.handle('assets:save', (event, document) => {
-    requireAssetWindow(event);
-    return assetFiles.save(document);
-  });
-  ipcMain.on('app:quit', () => app.quit());
-  createWindow();
+app
+  .whenReady()
+  .then(() => {
+    registerSaveHandlers();
+    const assetFiles = createAssetFiles(dialog, () => assetWindow);
+    const assetPublisher = createAssetPublisher({
+      sourceRoot: app.getAppPath(),
+      isPackaged: app.isPackaged,
+    });
+    const requireAssetWindow = (event) => {
+      if (
+        !assetWindow ||
+        event.sender !== assetWindow.webContents ||
+        event.senderFrame !== assetWindow.webContents.mainFrame
+      ) {
+        throw new Error('Asset file access denied.');
+      }
+    };
+    ipcMain.handle('assets:open', (event) => {
+      requireAssetWindow(event);
+      return assetFiles.open();
+    });
+    ipcMain.handle('assets:save', (event, document) => {
+      requireAssetWindow(event);
+      return assetFiles.save(document);
+    });
+    ipcMain.handle('assets:publish-status', (event) => {
+      requireAssetWindow(event);
+      return assetPublisher.status();
+    });
+    ipcMain.handle('assets:publish', (event, document, settings) => {
+      requireAssetWindow(event);
+      return assetPublisher.publish(document, settings);
+    });
+    ipcMain.on('app:quit', () => app.quit());
+    createWindow();
 
-  // On OS X it's common to re-create a window in the app when the
-  // dock icon is clicked and there are no other windows open.
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
-  });
-}).catch((error) => failStartup(error.message));
+    // On OS X it's common to re-create a window in the app when the
+    // dock icon is clicked and there are no other windows open.
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow();
+      }
+    });
+  })
+  .catch((error) => failStartup(error.message));
 
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits

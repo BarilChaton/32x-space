@@ -18,6 +18,7 @@ import {
 } from '../src/game/editor/design.js';
 import {
   AssetPreview,
+  createFloraGroundGuide,
   createPilotMarker,
   disposePartMeshes,
 } from '../src/game/editor/preview.js';
@@ -167,6 +168,42 @@ test('preview part cleanup disposes each owned geometry and material', () => {
   assert.equal(materialDisposed, 1);
 });
 
+test('flora ground wireframe stays at Y=0 across edits and is absent from other categories and exports', () => {
+  const preview = Object.create(AssetPreview.prototype);
+  preview.root = new THREE.Group();
+  preview.grid = new THREE.GridHelper();
+  preview.floraGround = createFloraGroundGuide();
+  preview.transform = { detach() {} };
+  const design = newDesign('flora');
+  design.parts.push(newPart('stem'));
+  const before = structuredClone(design);
+  preview.show(design, null);
+  assert.equal(preview.floraGround.visible, true);
+  assert.equal(preview.grid.visible, false);
+  assert.equal(preview.floraGround.parent, null);
+  assert.equal(preview.floraGround.material.depthTest, false);
+  const positions = preview.floraGround.geometry.getAttribute('position');
+  for (let index = 0; index < positions.count; index++) {
+    assert.equal(positions.getY(index), 0);
+    assert.ok(Math.abs(positions.getX(index)) <= 3);
+    assert.ok(Math.abs(positions.getZ(index)) <= 3);
+  }
+  assert.deepEqual(design, before);
+  assert.deepEqual(parseDocument(serializeDocument(design)), before);
+  design.parts[0].position[1] = 5;
+  preview.show(design, null);
+  assert.equal(preview.floraGround.position.y, 0);
+  assert.equal(preview.root.children[0].position.y, 5);
+  for (const category of ['rocks', 'ships', 'stations', 'cockpits']) {
+    preview.show(newDesign(category), null);
+    assert.equal(preview.floraGround.visible, false);
+    assert.equal(preview.grid.visible, true);
+  }
+  disposePartMeshes(preview.root);
+  preview.grid.dispose();
+  preview.floraGround.dispose();
+});
+
 test('closing a preview stops rendering and releases controls and GPU resources', () => {
   const calls = [];
   const previousCancel = globalThis.cancelAnimationFrame;
@@ -194,6 +231,10 @@ test('closing a preview stops rendering and releases controls and GPU resources'
     geometry: disposable('grid geometry'),
     material: disposable('grid material'),
   };
+  preview.floraGround = {
+    geometry: disposable('flora ground geometry'),
+    material: disposable('flora ground material'),
+  };
   preview.renderer = disposable('renderer');
   try {
     preview.dispose();
@@ -209,6 +250,8 @@ test('closing a preview stops rendering and releases controls and GPU resources'
       'overlay',
       'grid geometry',
       'grid material',
+      'flora ground geometry',
+      'flora ground material',
       'renderer',
     ]);
   } finally {
@@ -262,6 +305,7 @@ test('pilot marker transform edits use history without creating a runtime part',
   const editor = Object.create(AssetEditor.prototype);
   editor.history = new DesignHistory(newDesign('cockpits'));
   editor.refresh = () => {};
+  editor.field = () => ({ checked: false });
   const marker = createPilotMarker(editor.design.pilotViewpoint);
   assert.equal(marker.userData.partId, PILOT_VIEWPOINT_ID);
   marker.position.set(1, 0.5, -1);
@@ -319,6 +363,7 @@ test('pilot preview places and rotates the camera, hides editor helpers, and res
   preview.transform = { enabled: true };
   preview.helper = { visible: true };
   preview.grid = { visible: true };
+  preview.floraGround = { visible: false };
   preview.overlayRoot = new THREE.Group();
   preview.design = newDesign('cockpits');
   preview.design.pilotViewpoint = {

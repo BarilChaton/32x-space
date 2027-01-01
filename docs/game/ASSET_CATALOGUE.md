@@ -8,7 +8,8 @@ changing plant IDs, positions, eligibility, scale, climate, streaming or game
 state. Its editor colors are multiplied by the existing planet/instance tint.
 It does not add harvesting. Existing saves without a catalogue version
 continue using the original flora; version `1` retains its existing appearance.
-New worlds record catalogue version `4`.
+New worlds record the current bundled catalogue version (`7` before additional
+editor publications).
 
 Version `2` adds the editor-format `rock-fieldstone@1` surface-rock design.
 One seeded compatible shape is shared by all rocks in a region. Positions,
@@ -70,7 +71,76 @@ bays, reservations, traversable routes, safe exits, services or colliders.
 Their sample records are concepts, not usable gameplay assets. Library parts
 are not selected by generation; composition from catalogue parts is future work.
 
-## Contributing an official asset
+## Publish without editing project files
+
+Use **ASSET EDITOR → PUBLISH TO GAME** from `npm start` in the source checkout.
+Create/import a complete rock, flora or cockpit, choose its supported gameplay
+contract, validate and correct errors, then publish. Cockpit authors must
+explicitly select and acknowledge manual review of each compatible ship
+family. For an existing ID, confirm **This ID is mine** to publish a revision.
+**SAVE DESIGN**, restart the application, then start a **NEW GAME**.
+See the [repeatable editor workflow](./ASSET_EDITOR.md#publish-to-game-development-only).
+No manual JSON editing, fingerprint calculation or snapshot registration is
+required. The success message gives the exact asset ID, record version and
+resulting catalogue version.
+
+The trusted Electron main process reads and validates the source checkout,
+revalidates the submitted document and settings using the game validators,
+and writes `src/game/assets/officialCatalogue.json`. This single data-only
+package manifest stores `packageId: "32x-space-official"`, the current version,
+all newly published records, and additional immutable snapshots. Original
+records in `officialAssets.json` and release snapshots 1–7 are unchanged.
+The manifest is imported by the renderer and included in future builds.
+Publishing never writes into a packaged installation or a game save.
+Renderer IPC accepts documents/settings only, never destination paths.
+
+Each publication appends a record and creates the next snapshot, copying
+current membership and replacing only that asset ID's membership in the new
+snapshot. Old records and snapshots remain available to saves. An unchanged
+re-publication of an active record is a no-op; duplicate IDs require explicit
+revision confirmation, and category collisions are rejected. Fingerprints
+remain accidental-edit detectors, not cryptographic signatures. Selection
+retains the existing sorted, seeded algorithm and generator versions.
+No asset code is executed.
+
+A fixed exclusive lock prevents concurrent authors from losing updates.
+Writes go to a temporary file, flush, then atomically rename over the manifest,
+so records/current version/snapshot cannot be partially committed separately.
+Status checks validate every saved snapshot before recovering an uncommitted
+temporary file. Dead-process locks are recovered with an exclusive recovery
+guard. Incomplete lock metadata or interrupted recovery is reported with
+explicit instructions; close all instances before removing the named lock.
+Corrupt committed data requires restoring a known-good source file, not
+automatic regeneration. This is process-interruption recovery, not a guarantee
+against disk failure or external edits.
+
+**Official content versus future mods:** this workflow authors the bundled
+`32x-space-official` data package for the next build. The package ID, record
+versions, immutable snapshots and pure registration planner form an intended
+boundary for future data-only packages with stable package IDs and versions.
+Player mod loading, a mod manager, package precedence/conflict resolution and
+Steam Workshop are **not implemented**. Exported designs are not installed
+mods. No code-executing mod system is included.
+
+Focused verification:
+
+```sh
+node --test test/asset-publishing.test.mjs test/asset-editor.test.mjs test/asset-catalogue.test.mjs test/asset-catalogue-rocks.test.mjs test/asset-catalogue-cockpits.test.mjs
+node --test test/asset-publishing-electron.test.mjs
+npx vite build --config vite.renderer.config.mjs
+```
+
+The Electron integration test exercises real editor DOM/preview,
+isolated preload IPC, import/export and trusted publishing using a temporary
+source catalogue. Native dialog choices are supplied by the harness; it does
+not automate manual appearance acceptance or a complete new-game flight.
+
+## Low-level catalogue reference (manual registration is no longer required)
+
+The following older manual steps describe the record format and gameplay
+acceptance limits. Prefer the publishing workflow above for all new designs;
+do not edit existing releases. Manual in-game visual acceptance remains
+necessary after automatic publishing checks.
 
 1. In **ASSET EDITOR**, create and reshape a design, then **SAVE DESIGN** or
    **SAVE PART**. Export uses the [editor JSON format](./ASSET_EDITOR.md).
@@ -183,7 +253,9 @@ the selection, placement and instance resource ownership remain stable.
 
 ## Registering and testing a cockpit
 
-These steps require only the editor, a text editor and a terminal, not Copilot.
+Use **PUBLISH TO GAME** above instead of manually adding a record, calculating
+a fingerprint or updating snapshots. The reference below documents the same
+compatibility/clearance contracts and the manual gameplay checks still needed.
 
 1. Create, preview, save and re-import a cockpit following the
    [editor guide](./ASSET_EDITOR.md#cockpit-authoring-and-pilot-preview-version-2).

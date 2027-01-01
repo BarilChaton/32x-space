@@ -156,7 +156,11 @@
         "angle": 0
       },
       "color": "#47576b",
-      "attachment": null
+      "attachment": {
+        "parentId": "101fa79c-c524-4f05-baa4-4404bb1c9f06",
+        "parentPort": "right",
+        "port": "right"
+      }
     },
     {
       "id": "ce76a863-5617-48cd-a42e-25cd52b9965e",
@@ -184,7 +188,11 @@
         "angle": 0
       },
       "color": "#47576b",
-      "attachment": null
+      "attachment": {
+        "parentId": "ee141c21-2983-4516-b058-7d942dbbd658",
+        "parentPort": "right",
+        "port": "right"
+      }
     },
     {
       "id": "0c05f8bc-b537-4e04-9d0e-a9f434406000",
@@ -286,7 +294,7 @@
       "id": "101fa79c-c524-4f05-baa4-4404bb1c9f06",
       "type": "engine",
       "position": [
-        -0.5753559999128413,
+        -0.5762237005060167,
         0,
         1.5968430123455903
       ],
@@ -340,7 +348,11 @@
         "angle": 0
       },
       "color": "#4d6971",
-      "attachment": null
+      "attachment": {
+        "parentId": "e1cec524-45ab-454f-9256-95072b7f59e6",
+        "parentPort": "left",
+        "port": "left"
+      }
     }
   ]
 }

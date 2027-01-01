@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Asset publishing integration</title>
+    <link rel="stylesheet" href="../src/index.css" />
+  </head>
+  <body>
+    <section class="asset-editor"></section>
+    <script type="module">
+      import { AssetEditor } from '../src/game/editor/assetEditor.js';
+      const editor = new AssetEditor(
+        document.querySelector('section'),
+        () => {},
+      );
+      window.confirm = () => true;
+      const press = (action) =>
+        editor.click({
+          target: editor.container.querySelector(`[data-action="${action}"]`),
+        });
+      window.runPublishing = async () => {
+        const deadline = performance.now() + 10000;
+        while (!editor.publishAvailable) {
+          if (performance.now() > deadline)
+            throw new Error(editor.field('publish-availability').textContent);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        const messages = [];
+        for (const category of ['rocks', 'flora', 'cockpits']) {
+          await press('open');
+          if (editor.design.category !== category)
+            throw new Error('Import category mismatch');
+          if (category === 'cockpits') {
+            editor
+              .field('publish-families')
+              .querySelector(
+                '[data-ship-family="articulated-striker"]',
+              ).checked = true;
+            editor.field('publish-reviewed').checked = true;
+          }
+          await press('validate-publish');
+          if (editor.field('publish-issues').children.length)
+            throw new Error(editor.field('publish-issues').textContent);
+          if (
+            editor.container.querySelector('[data-action="publish"]').disabled
+          )
+            throw new Error('Publishing unexpectedly disabled');
+          await press('publish');
+          messages.push(editor.field('status').textContent);
+          await press('save');
+          if (category === 'rocks') {
+            editor.selectedId = editor.design.parts[0].id;
+            editor.refresh();
+            editor.value('color').value = '#123456';
+            editor
+              .value('color')
+              .dispatchEvent(new Event('change', { bubbles: true }));
+            editor.field('publish-update').checked = true;
+            await press('publish');
+            messages.push(editor.field('status').textContent);
+          }
+        }
+        editor.dispose();
+        return messages;
+      };
+    </script>
+  </body>
+</html>

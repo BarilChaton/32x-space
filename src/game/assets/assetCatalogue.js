@@ -1,4 +1,5 @@
 import records from './officialAssets.json' with { type: 'json' };
+import catalogue from './officialCatalogue.json' with { type: 'json' };
 import {
   deriveSeed,
   hashSeed,
@@ -8,10 +9,10 @@ import { CATEGORIES, validateDocument } from '../editor/design.js';
 import { SHIP_FAMILIES } from '../ships/shipGenerator.js';
 import { validateCockpitDesign } from '../ships/cockpitDesign.js';
 
-export const CURRENT_ASSET_CATALOGUE_VERSION = '7';
+export const CURRENT_ASSET_CATALOGUE_VERSION = catalogue.currentVersion;
 
 // Immutable release snapshots. Never edit an existing snapshot; create a new one.
-const SNAPSHOTS = {
+export const RELEASED_ASSET_SNAPSHOTS = {
   1: {
     'flora-stemleaf@1': 'a7518c82',
     'flora-part-sample@1': '83e48313',
@@ -110,13 +111,42 @@ export function assetFingerprint(record) {
     .padStart(8, '0');
 }
 
+/** Per-part diagnostics for the existing v2 multipart gameplay contract. */
+export function inspectMultipartAsset(document) {
+  const issues = [];
+  const add = (message, partId = null) => issues.push({ message, partId });
+  if (document.kind !== 'design')
+    add('Publish a complete design, not a reusable part.');
+  if (document.parts.length < 1 || document.parts.length > 8)
+    add('Gameplay multipart designs require 1–8 parts.');
+  if (
+    document.category === 'rocks' &&
+    !document.parts.some((part) => part.type === 'rock')
+  )
+    add('Rock designs require a rock base part.');
+  for (const part of document.parts) {
+    for (const [index, axis] of ['X', 'Y', 'Z'].entries()) {
+      if (Math.abs(part.position[index]) > 5)
+        add(`Position ${axis} must be within -5..5.`, part.id);
+      if (part.scale[index] > 2)
+        add(`Scale ${axis} must be at most 2.`, part.id);
+    }
+    for (const key of ['width', 'height', 'length'])
+      if (part.shape[key] > 5) add(`Shape ${key} must be at most 5.`, part.id);
+    if (part.shape.taper > 2) add('Taper must be at most 2.', part.id);
+    if (Math.abs(part.shape.angle) > 45)
+      add('Shear angle must be within -45..45 degrees.', part.id);
+  }
+  return issues;
+}
+
 export function validateAssetRecord(record) {
   if (
     !record ||
     typeof record !== 'object' ||
     Array.isArray(record) ||
     Object.keys(record).sort().join(',') !==
-    'category,compatibility,document,id,procedural,version' ||
+      'category,compatibility,document,id,procedural,version' ||
     typeof record.id !== 'string' ||
     !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(record.id) ||
     typeof record.version !== 'string' ||
@@ -133,9 +163,9 @@ export function validateAssetRecord(record) {
     typeof compatibility !== 'object' ||
     Array.isArray(compatibility) ||
     Object.keys(compatibility).sort().join(',') !==
-    (cockpitUsage
-      ? 'floraAppearanceVersions,shipFamilies,usage'
-      : 'floraAppearanceVersions,usage') ||
+      (cockpitUsage
+        ? 'floraAppearanceVersions,shipFamilies,usage'
+        : 'floraAppearanceVersions,usage') ||
     ![
       'library-only',
       'visual-flora-v1',
@@ -147,7 +177,7 @@ export function validateAssetRecord(record) {
     !Array.isArray(compatibility.floraAppearanceVersions) ||
     compatibility.floraAppearanceVersions.some((version) => version !== '3') ||
     new Set(compatibility.floraAppearanceVersions).size !==
-    compatibility.floraAppearanceVersions.length
+      compatibility.floraAppearanceVersions.length
   ) {
     throw new TypeError(`Invalid compatibility rules for ${record.id}.`);
   }
@@ -168,7 +198,7 @@ export function validateAssetRecord(record) {
         !Array.isArray(compatibility.shipFamilies) ||
         !compatibility.shipFamilies.length ||
         new Set(compatibility.shipFamilies).size !==
-        compatibility.shipFamilies.length ||
+          compatibility.shipFamilies.length ||
         compatibility.shipFamilies.some(
           (family) => !SHIP_FAMILIES.includes(family),
         )
@@ -187,22 +217,7 @@ export function validateAssetRecord(record) {
         compatibility.usage === 'visual-flora-v2' &&
         compatibility.floraAppearanceVersions.length > 0)
     ) {
-      const parts = record.document.parts;
-      if (
-        record.document.kind !== 'design' ||
-        parts.length < 1 ||
-        parts.length > 8 ||
-        (record.category === 'rocks' &&
-          !parts.some((part) => part.type === 'rock')) ||
-        parts.some(
-          (part) =>
-            part.position.some((value) => Math.abs(value) > 5) ||
-            part.scale.some((value) => value > 2) ||
-            ['width', 'height', 'length'].some((key) => part.shape[key] > 5) ||
-            part.shape.taper > 2 ||
-            Math.abs(part.shape.angle) > 45,
-        )
-      ) {
+      if (inspectMultipartAsset(record.document).length) {
         throw new RangeError(
           `Multipart asset ${record.id} exceeds design limits or lacks a rock base.`,
         );
@@ -269,8 +284,13 @@ export function validateAssetRecord(record) {
 }
 
 /** Resolve and verify a frozen release. Extra records cannot alter an old release. */
-export function loadAssetCatalogue(version, source = records) {
+export function loadAssetCatalogue(
+  version,
+  source = [...records, ...catalogue.records],
+  extensions = catalogue,
+) {
   if (version === '0') return [];
+  const SNAPSHOTS = { ...extensions.snapshots, ...RELEASED_ASSET_SNAPSHOTS };
   if (!Object.hasOwn(SNAPSHOTS, version))
     throw new RangeError(
       `Unsupported official asset catalogue version: ${version}.`,

@@ -18,6 +18,11 @@ import {
   COCKPIT_LIMITS,
   inspectCockpitDesign,
 } from '../ships/cockpitDesign.js';
+import {
+  inspectAssetPublication,
+  PUBLISH_CATEGORIES,
+  REVIEWABLE_SHIP_FAMILIES,
+} from '../assets/assetPublishing.js';
 
 /** Writes a preview mesh's transform back onto its part or the viewpoint. */
 export function applyMeshTransform(design, mesh) {
@@ -100,9 +105,11 @@ export class AssetEditor {
     this.history = new DesignHistory(newDesign());
     this.selectedId = null;
     this.selectedIds = [];
+    this.publishAvailable = false;
+    this.publishing = false;
     container.innerHTML = `
       <header><h1>ASSET EDITOR / FOUNDATION</h1><button data-action="close">RETURN TO MENU</button></header>
-      <p>Exports require reviewed catalogue registration for gameplay. Attachments are logical links, not verified fits.</p>
+      <p>Publish supported designs as official bundled content in development. Attachments are logical links, not verified fits.</p>
       <div class="asset-toolbar">
         <label>New category <select data-field="category"></select></label>
         <button data-action="new">NEW DESIGN</button><button data-action="open">IMPORT</button>
@@ -113,6 +120,21 @@ export class AssetEditor {
         <aside>
           <strong data-field="current-category"></strong>
           <label>Design name <input data-field="name" maxlength="100"></label>
+          <h2>PUBLISH TO GAME</h2>
+          <output data-field="publish-availability" aria-live="polite">Checking official publishing availability...</output>
+          <button data-action="check-publishing">CHECK PUBLISHING ACCESS</button>
+          <p data-field="publish-id"></p>
+          <label>Gameplay settings <select data-field="publish-usage"></select></label>
+          <div data-field="publish-cockpit">
+            <p>Select only ship families manually reviewed in game. Automatic clearance checks do not certify visibility, free look, sway, HUD readability, boarding or flight.</p>
+            <div data-field="publish-families"></div>
+            <label><input type="checkbox" data-field="publish-reviewed"> I completed the required manual review for every selected family.</label>
+          </div>
+          <label><input type="checkbox" data-field="publish-update"> This ID is mine: publish a new revision if already registered.</label>
+          <button data-action="validate-publish">VALIDATE FOR GAME</button>
+          <button data-action="publish">PUBLISH TO GAME</button>
+          <p>New games only, after restarting the application. Existing saves retain their recorded catalogue. SAVE DESIGN before restarting.</p>
+          <div data-field="publish-issues" class="asset-conflicts" aria-live="polite"></div>
           <label>Part type <select data-field="type"></select></label>
           <button data-action="add">ADD PART</button><button data-action="duplicate">DUPLICATE</button>
           <label><input type="checkbox" data-field="mirror"> Mirror duplicate across X</label>
@@ -142,6 +164,7 @@ export class AssetEditor {
           <canvas data-field="canvas" tabindex="0" aria-label="3D asset preview"></canvas>
           <div class="asset-modes"><button data-mode="translate">MOVE</button><button data-mode="rotate">ROTATE</button><button data-mode="scale">SCALE</button>
             <label data-field="overlay-toggle"><input type="checkbox" data-field="overlay" checked> Cockpit validation overlay</label></div>
+          <p data-field="flora-ground-hint">Flora ground: gold/cyan wireframe = Y = 0, with 1-unit squares across X/Z +/-3. Place the base on this plane. Editor-only; not exported.</p>
           <p>Left drag: orbit / handles. Shift + left drag: box-select part centers. Right drag: pan. Cyan arrow: forward (-Z). Group move/rotate preserves relative placement.</p>
         </div>
         <aside data-field="inspector">
@@ -159,6 +182,16 @@ export class AssetEditor {
       <output class="asset-status" data-field="status" role="status" aria-live="polite"></output>`;
     this.field = (name) => container.querySelector(`[data-field="${name}"]`);
     this.value = (name) => container.querySelector(`[data-value="${name}"]`);
+    this.field('publish-families').append(
+      ...REVIEWABLE_SHIP_FAMILIES.map((family) => {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.dataset.shipFamily = family;
+        label.append(input, document.createTextNode(family));
+        return label;
+      }),
+    );
     this.field('category').append(
       ...Object.keys(CATEGORIES).map((key) => option(key, key)),
     );
@@ -220,6 +253,7 @@ export class AssetEditor {
     });
     this.refresh();
     this.field('name').focus();
+    this.checkPublishing();
   }
 
   get design() {
@@ -237,7 +271,91 @@ export class AssetEditor {
     const next = structuredClone(this.design);
     change(next);
     this.history.commit(next);
+    this.field('publish-reviewed').checked = false;
     this.refresh();
+  }
+  async checkPublishing() {
+    try {
+      if (!window.assetFiles?.publishStatus)
+        throw new Error(
+          'Official publishing requires Electron development (npm start). Browser and packaged builds cannot publish official content.',
+        );
+      const result = await window.assetFiles.publishStatus();
+      if (this.abort.signal.aborted) return;
+      this.publishAvailable = result.available;
+      this.field('publish-availability').textContent = [
+        result.message,
+        result.catalogueVersion
+          ? `Current catalogue: ${result.catalogueVersion}.`
+          : '',
+        ...(result.warnings ?? []),
+      ].join(' ');
+    } catch (error) {
+      if (this.abort.signal.aborted) return;
+      this.publishAvailable = false;
+      this.field('publish-availability').textContent =
+        `Publishing unavailable: ${error.message}`;
+    }
+    this.refreshPublishing();
+  }
+  refreshPublishing() {
+    const category = this.design.category;
+    const supported = PUBLISH_CATEGORIES.includes(category);
+    const usage = {
+      rocks: [
+        'surface-rock-v2',
+        'Multipart surface rock v2 (authored colors × resource tint)',
+      ],
+      flora: [
+        'visual-flora-v2',
+        'Multipart flora v2 / appearance 3 (authored colors × plant tint)',
+      ],
+      cockpits: [
+        'ship-cockpit-v1',
+        'Cockpit for explicitly reviewed version-1 ship families',
+      ],
+    }[category];
+    this.field('publish-usage').replaceChildren(
+      option(
+        usage?.[0] ?? '',
+        usage?.[1] ??
+          'Unsupported: ships need flight/boarding validation; stations need physical interiors, docking and services',
+      ),
+    );
+    this.field('publish-id').textContent = `Stable asset ID: ${this.design.id}`;
+    this.field('publish-cockpit').hidden = category !== 'cockpits';
+    this.container.querySelector('[data-action="publish"]').disabled =
+      !supported || !this.publishAvailable || this.publishing;
+  }
+  publicationSettings() {
+    return {
+      usage: this.field('publish-usage').value,
+      updateExisting: this.field('publish-update').checked,
+      ...(this.design.category === 'cockpits'
+        ? {
+            reviewed: this.field('publish-reviewed').checked,
+            shipFamilies: [
+              ...this.field('publish-families').querySelectorAll(
+                'input:checked',
+              ),
+            ].map((input) => input.dataset.shipFamily),
+          }
+        : {}),
+    };
+  }
+  showPublicationIssues(issues) {
+    this.field('publish-issues').replaceChildren(
+      ...issues.map(({ message, partId }) => {
+        const element = document.createElement(partId ? 'button' : 'p');
+        if (partId) {
+          element.type = 'button';
+          element.dataset.conflictPart = partId;
+        }
+        const index = this.design.parts.findIndex((part) => part.id === partId);
+        element.textContent = `${partId ? `${index < 0 ? 'PILOT VIEWPOINT' : `Part ${index + 1} (${partId})`}: ` : ''}${message}`;
+        return element;
+      }),
+    );
   }
   applyTransform(mesh) {
     try {
@@ -295,6 +413,8 @@ export class AssetEditor {
   }
   refresh() {
     const design = this.design;
+    this.field('flora-ground-hint').hidden = design.category !== 'flora';
+    this.refreshPublishing();
     this.selectedIds = this.selectedIds.filter((id) =>
       design.parts.some((p) => p.id === id),
     );
@@ -384,6 +504,16 @@ export class AssetEditor {
   change(event) {
     const target = event.target;
     try {
+      if (
+        target.closest('[data-field="publish-families"]') ||
+        target === this.field('publish-usage') ||
+        target === this.field('publish-update')
+      ) {
+        this.field('publish-reviewed').checked = false;
+        this.showPublicationIssues([]);
+        return;
+      }
+      if (target === this.field('publish-reviewed')) return;
       if (target === this.field('overlay')) {
         this.preview.setOverlay(target.checked);
         return;
@@ -462,7 +592,48 @@ export class AssetEditor {
     }
     const action = button.dataset.action;
     try {
-      if (action === 'select-all') {
+      if (action === 'check-publishing') {
+        await this.checkPublishing();
+      } else if (action === 'publish' || action === 'validate-publish') {
+        const design = structuredClone(this.design);
+        const settings = this.publicationSettings();
+        const report = inspectAssetPublication(design, settings);
+        this.showPublicationIssues(report.issues);
+        if (report.issues.length) {
+          this.status(
+            `Not published: ${report.issues.length} actionable validation issue(s). Select a listed part to correct it.`,
+          );
+          return;
+        }
+        if (action === 'validate-publish') {
+          this.status(
+            'Passes game validation. Review appearance and grounding in game; cockpits require manual family review. Ready to publish in development.',
+          );
+          return;
+        }
+        if (!this.publishAvailable)
+          throw new Error(
+            'Official publishing is unavailable in this application.',
+          );
+        if (this.publishing) return;
+        this.publishing = true;
+        this.refreshPublishing();
+        try {
+          const result = await window.assetFiles.publish(design, settings);
+          if (this.abort.signal.aborted) return;
+          if (!result.ok) {
+            this.showPublicationIssues(result.issues);
+            this.status('Not published. Correct the listed issues and retry.');
+          } else {
+            this.status(
+              `${result.unchanged ? 'Already published (unchanged)' : 'Published'}: ${result.assetId}@${result.recordVersion}; catalogue ${result.catalogueVersion}; package ${result.packageId}. ${(result.warnings ?? []).join(' ')} SAVE DESIGN, restart npm start, then start a NEW GAME. Existing saves are unchanged.`,
+            );
+          }
+        } finally {
+          this.publishing = false;
+          if (!this.abort.signal.aborted) this.refreshPublishing();
+        }
+      } else if (action === 'select-all') {
         this.selectedIds = this.design.parts.map((part) => part.id);
         this.selectedId =
           this.selectedIds.length === 1 ? this.selectedIds[0] : null;
@@ -501,11 +672,20 @@ export class AssetEditor {
         this.history = new DesignHistory(
           newDesign(this.field('category').value),
         );
+        this.field('publish-reviewed').checked = false;
+        this.field('publish-update').checked = false;
+        this.field('publish-families')
+          .querySelectorAll('input')
+          .forEach((input) => {
+            input.checked = false;
+          });
+        this.showPublicationIssues([]);
         this.selectedId = null;
         this.selectedIds = [];
         this.refresh();
       } else if (action === 'undo' || action === 'redo') {
         this.history[action]();
+        this.field('publish-reviewed').checked = false;
         this.refresh();
       } else if (action === 'add' || action === 'duplicate') {
         this.selectedIds = [];
@@ -596,6 +776,14 @@ export class AssetEditor {
           )
             return;
           this.history = new DesignHistory(document);
+          this.field('publish-reviewed').checked = false;
+          this.field('publish-update').checked = false;
+          this.field('publish-families')
+            .querySelectorAll('input')
+            .forEach((input) => {
+              input.checked = false;
+            });
+          this.showPublicationIssues([]);
           this.selectedId = null;
           this.field('category').value = document.category;
           this.refresh();

@@ -18,6 +18,18 @@ const SAMPLE_READOUTS = cockpitReadouts(
   1250,
 );
 
+/** Editor-only flora ground plane: Y = 0, with one-unit squares across X/Z +/-3. */
+export function createFloraGroundGuide() {
+  const guide = new THREE.GridHelper(6, 6, 0xffd166, 0x49e6d3);
+  guide.material.transparent = true;
+  guide.material.opacity = 0.7;
+  guide.material.depthTest = false;
+  guide.material.depthWrite = false;
+  guide.renderOrder = 2;
+  guide.visible = false;
+  return guide;
+}
+
 /** Owned editor-only eye point, forward arrow (-Z), and up tick (+Y). */
 export function createPilotMarker(viewpoint) {
   const marker = new THREE.Group();
@@ -90,6 +102,8 @@ export class AssetPreview {
     this.scene.add(light);
     this.grid = new THREE.GridHelper(40, 40, 0x457785, 0x253d49);
     this.scene.add(this.grid);
+    this.floraGround = createFloraGroundGuide();
+    this.scene.add(this.floraGround);
     // The game flies along -Z. This helper is editor-only and never exported.
     this.forward = new THREE.ArrowHelper(
       new THREE.Vector3(0, 0, -1),
@@ -237,6 +251,9 @@ export class AssetPreview {
     if (this.pilotPreview && !design.pilotViewpoint)
       this.setPilotPreview(false);
     this.design = design;
+    this.floraGround.visible =
+      design.category === 'flora' && !this.pilotPreview;
+    this.grid.visible = design.category !== 'flora' && !this.pilotPreview;
     this.selectedId = selectedId;
     this.transform.detach();
     disposePartMeshes(this.root);
@@ -345,7 +362,8 @@ export class AssetPreview {
     this.orbit.enabled = !enabled;
     this.transform.enabled = !enabled;
     this.helper.visible = !enabled;
-    this.grid.visible = !enabled;
+    this.grid.visible = !enabled && this.design.category !== 'flora';
+    this.floraGround.visible = !enabled && this.design.category === 'flora';
     if (this.forward) this.forward.visible = !enabled;
     if (this.marker) this.marker.visible = !enabled;
     if (enabled) {
@@ -394,6 +412,8 @@ export class AssetPreview {
     if (this.forward) disposePartMeshes(this.forward);
     this.grid.geometry.dispose();
     this.grid.material.dispose();
+    this.floraGround.geometry.dispose();
+    this.floraGround.material.dispose();
     this.renderer.dispose();
   }
 }

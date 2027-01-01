@@ -144,3 +144,8 @@ vite.config.ts.timestamp-*
 
 # Electron-Forge
 out/
+
+# Official asset authoring transactions (the catalogue itself is source content)
+src/game/assets/officialCatalogue.json.pending
+src/game/assets/officialCatalogue.json.lock
+src/game/assets/officialCatalogue.json.lock.recovery
