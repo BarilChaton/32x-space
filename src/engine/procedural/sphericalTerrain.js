@@ -18,6 +18,13 @@ export function createSphericalHeightSampler(profile) {
       canyons: createNoise(landforms.canyonSeed).gradient3D,
     }
     : null;
+  const erosion = profile.erosion;
+  const erosionNoise = erosion
+    ? {
+      ridges: createNoise(erosion.ridgeSeed).gradient3D,
+      ground: createNoise(erosion.groundSeed).gradient3D,
+    }
+    : null;
   const bands = (profile.surfaceBands ?? []).map((band) => ({
     ...band,
     noise: createNoise(band.seed).gradient3D,
@@ -82,7 +89,8 @@ export function createSphericalHeightSampler(profile) {
       const isolatedPeak = smoothstep(0.1, 0.35, peakNoise) ** 2;
 
       const mountainShape =
-        profile.version === '4' && landforms.style === 'alpine'
+        (profile.version === '4' || profile.version === '5') &&
+        landforms.style === 'alpine'
           ? isolatedPeak
           : lerp(rounded, sharp, landforms.sharpness);
 
@@ -109,6 +117,20 @@ export function createSphericalHeightSampler(profile) {
         (1 - plainsMask * 0.7) *
         landforms.canyonDepthMetres;
       surfaceDetailScale = 1 - plainsMask * 0.75;
+      if (erosion) {
+        const ridgeNoise = erosionNoise.ridges(
+          ...scale(unit, erosion.ridgeFrequency),
+        );
+        const gully = 1 - smoothstep(0, 0.18, Math.abs(ridgeNoise));
+        const erodedRelief =
+          (1 - plainsMask * 0.8) * (0.45 + mountainMask * 0.55);
+        elevation +=
+          (ridgeNoise * erosion.ridgeAmplitudeMetres -
+            gully * erosion.gullyDepthMetres) * erodedRelief +
+          erosionNoise.ground(...scale(unit, erosion.groundFrequency)) *
+            erosion.groundAmplitudeMetres *
+            surfaceDetailScale;
+      }
     }
     for (const band of bands) {
       elevation +=
@@ -478,6 +500,25 @@ function validateProfile(profile) {
       landforms.sharpness > 1
     ) {
       throw new RangeError('Invalid spherical terrain landforms.');
+    }
+  }
+  if (profile.erosion !== undefined) {
+    const erosion = profile.erosion;
+    if (
+      !profile.landforms ||
+      !erosion ||
+      erosion.ridgeSeed === undefined ||
+      erosion.groundSeed === undefined ||
+      ['ridgeFrequency', 'groundFrequency'].some(
+        (key) => !Number.isFinite(erosion[key]) || erosion[key] <= 0,
+      ) ||
+      [
+        'ridgeAmplitudeMetres',
+        'gullyDepthMetres',
+        'groundAmplitudeMetres',
+      ].some((key) => !Number.isFinite(erosion[key]) || erosion[key] < 0)
+    ) {
+      throw new RangeError('Invalid spherical terrain erosion detail.');
     }
   }
   for (const key of [

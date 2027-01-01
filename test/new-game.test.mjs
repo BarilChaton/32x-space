@@ -16,9 +16,9 @@ import { generateGameShipDesign } from '../src/game/ships/gameShip.js';
 import { SaveManager } from '../src/engine/persistence/saveManager.js';
 import { createDefaultSerializationRegistry } from '../src/engine/persistence/serializationRegistry.js';
 
-function generate(seed, count, version) {
+function generate(seed, count, version, surfacePlacementVersion) {
   const generator = new UniverseGenerator({ starSystemCount: count });
-  const universe = generator.generate(seed);
+  const universe = generator.generate(seed, undefined, { surfacePlacementVersion });
   const start = initializeSettledStations(universe, generator, {
     startingSystemVersion: version,
     includeStarter: false,
@@ -71,6 +71,7 @@ for (const count of [1500, 2500]) {
     assert.deepEqual(
       findFloraPatch(body, {
         terrainVersion: universe.generatorVersions.planetaryTerrain,
+        placementVersion: universe.generatorVersions.surfacePlacement ?? '1',
         giantRocks: true,
       }),
       start.floraPatch,
@@ -160,7 +161,7 @@ test('legacy starting and station rules match committed generation snapshots', (
     4: '51ea155bab732100986391d6a720821acc8b12e22d10c7d08a8603406b578e28',
   };
   for (const version of ['1', '2', '3', '4']) {
-    const { universe, start } = generate('flora-demo-46', 180, version);
+    const { universe, start } = generate('flora-demo-46', 180, version, '1');
     const snapshot = {
       start,
       settledSystemIds: universe.settledSystemIds,

@@ -13,7 +13,10 @@ import {
   createPlanetaryFloraGenerator,
   floraCellLevel,
 } from '../src/game/planets/planetaryFlora.js';
-import { findFloraPatch } from '../src/game/planets/planetaryFloraPatch.js';
+import {
+  createSurfaceRockTest,
+  findFloraPatch,
+} from '../src/game/planets/planetaryFloraPatch.js';
 import { PlanetaryFloraRenderer } from '../src/game/planets/planetaryFloraRenderer.js';
 import {
   createPlanetTerrainDescriptor,
@@ -64,6 +67,7 @@ async function streamedPlantIds(
       climate,
       sampleClimate,
       sampleHeight: heightSampler,
+      placementVersion: universe.generatorVersions.surfacePlacement ?? '1',
       appearanceVersion,
     }),
     floraRenderer: new PlanetaryFloraRenderer(),
@@ -105,6 +109,7 @@ for (const seed of ['flora-demo-46', 'alpha', 'beta', 7, 'frontier-19']) {
     assert.deepEqual(
       findFloraPatch(saved, {
         terrainVersion: universe.generatorVersions.planetaryTerrain,
+        placementVersion: universe.generatorVersions.surfacePlacement ?? '1',
       }),
       patch,
     );
@@ -132,10 +137,50 @@ test('version 5 streams the giant-rock-aware reachable starting patch', async ()
   const planet = solar.planets.find(({ id }) => id === patch.bodyId);
   assert.deepEqual(findFloraPatch(planet, {
     terrainVersion: universe.generatorVersions.planetaryTerrain,
+    placementVersion: universe.generatorVersions.surfacePlacement ?? '1',
     giantRocks: true,
   }), patch);
   const ids = await streamedPlantIds(universe, planet, patch);
   assert.ok(patch.plantIds.every((id) => ids.includes(id)));
+  const descriptor = createPlanetTerrainDescriptor(planet, {
+    version: universe.generatorVersions.planetaryTerrain,
+  });
+  const rockTest = createSurfaceRockTest(
+    descriptor.seed,
+    descriptor.radiusMetres,
+    createPlanetaryHeightSampler(descriptor),
+    universe.generatorVersions.surfacePlacement,
+    true,
+  );
+  assert.equal(rockTest(patch.landingDirection, new THREE.Vector3(6, 2.5, 10).length()), false);
+  const distance = Math.hypot(
+    ...patch.direction.map((value, i) => value - patch.landingDirection[i]),
+  ) * descriptor.radiusMetres;
+  const steps = Math.max(1, Math.ceil(distance));
+  for (let step = 0; step <= steps; step += 1) {
+    const point = patch.direction.map(
+      (value, axis) => patch.landingDirection[axis] +
+        (value - patch.landingDirection[axis]) * step / steps,
+    );
+    const length = Math.hypot(...point);
+    assert.equal(rockTest(point.map((value) => value / length), 1), false);
+  }
+});
+
+for (const terrainVersion of ['4', '5']) test(`unversioned placement on terrain ${terrainVersion} retains its starting patch`, () => {
+  const universe = generator.generate('flora-demo-46', undefined, {
+    planetaryTerrainVersion: terrainVersion,
+    surfacePlacementVersion: '1',
+  });
+  const options = { startingSystemVersion: '5' };
+  const before = initializeSettledStations(universe, generator, options);
+  const manifest = JSON.parse(JSON.stringify(universe.manifest));
+  const restored = generator.generate(manifest.masterSeed, manifest.configuration, {
+    planetaryTerrainVersion: manifest.generatorVersions.planetaryTerrain,
+    surfacePlacementVersion: manifest.generatorVersions.surfacePlacement ?? '1',
+  });
+  const after = initializeSettledStations(restored, generator, options);
+  assert.deepEqual(after, before);
 });
 
 test('bodies without real plants have no patch', () => {

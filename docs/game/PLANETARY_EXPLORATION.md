@@ -69,7 +69,9 @@ left stick to move, right stick to look, south to jump, left-stick click to
 sprint and east to crouch. The ship locator shows distance and relative
 direction. Return within range and press E/west to board the same ship;
 after boarding, T/D-pad up starts takeoff. Movement stops at an unprepared
-collision boundary until terrain is available.
+collision boundary until terrain is available. During high jumps, terrain
+collision updates can proceed when the replacement remains clear of the
+character and has walkable terrain below.
 
 At the docked starter station, leave the ship and use E/west at the storage
 terminal. B/LB transfers ship cargo to station storage; N/RB transfers station
@@ -282,8 +284,18 @@ FRAMES**. It reports the latest eight intervals of at least 250 ms, their total
 count, terrain/render timings, resource counts, and ship/collider context. The
 report is local and is cleared when the environment reloads; copy it before
 reloading. GPU timing is included only when the performance overlay was enabled.
-Terrain update timings do not account for all main-thread work. The report can
-contain runtime error messages; review it before sharing.
+The report records every interval at or above 250 ms, retaining only the latest
+eight; the 250 ms display refresh is not a recording rate limit. It samples
+between terrain updates, not between frame starts. When consecutive frame
+callbacks are available, `intervalPartitionMs` splits that interval into the
+previous callback's tail, time between callbacks, and the current callback
+before the sample. `intervalCpuMs` totals fixed-world and Rapier steps plus
+terrain, rock and flora collider-update calls between samples; these timings
+can overlap and must not be added together. The callback gap includes normal
+frame scheduling and other unmeasured work; it does not identify a GPU, GC or
+operating-system cause. Timing is unavailable when callbacks cannot be paired.
+Individual CPU timings are null when their source is unavailable. The report
+can contain runtime error messages; review it before sharing.
 
 The same menu shows the verified starting-system flora patch. **VISIT PATCH**
 places a piloted, undocked ship 35 m above the guarantee's stored landing site,
@@ -305,7 +317,8 @@ to hide its controls and **EXPAND** to restore them; Escape releases the mouse
 first if it is captured. The performance readout and graph are inside the panel;
 their setting is retained when the panel is minimized and expanded.
 
-Surface rocks retain their existing placement and mining IDs. Most yield stone;
+Older saves retain their surface-rock placement and mining IDs. New games use
+terrain-aware rock placement while keeping deterministic IDs. Most yield stone;
 iron, copper, silicon and crystal occur in locally clustered deposits, in that
 order of decreasing abundance. Iron and copper reflect their relative base
 market values; silicon and crystal do not yet have market prices. Deposit

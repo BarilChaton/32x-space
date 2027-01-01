@@ -54,27 +54,68 @@ function offsetDirection(direction, radiusMetres, angle, distanceMetres) {
 }
 
 /** Whether a streamed surface rock covers the given planet-relative point. */
-function createRockTest(seed, radiusMetres, giantRocks = false) {
+export function createSurfaceRockTest(
+  seed,
+  radiusMetres,
+  sampleHeight,
+  placementVersion,
+  giantRocks = false,
+) {
   const level = surfaceRockLevel(radiusMetres);
   const cells = 2 ** level;
   const cellOf = (value) =>
     Math.min(cells - 1, Math.max(0, Math.floor(((value + 1) / 2) * cells)));
   const regions = new Map();
-  return (direction) => {
-    const nearby = new Set();
-    // Rocks just across a cell or face boundary can still overlap the point.
-    for (const distance of giantRocks ? [0, 8, 32, 64] : [0, 8]) {
-      for (let step = 0; step < (distance ? 8 : 1); step += 1) {
-        const point = distance
-          ? offsetDirection(
-              direction,
-              radiusMetres,
-              (step * Math.PI) / 4,
-              distance,
-            )
-          : direction;
-        const { face, u, v } = directionToCubeSphere(point);
-        nearby.add(`${face}/${cellOf(u)}/${cellOf(v)}`);
+  let cachedDirection = null;
+  let cachedNearby = null;
+  return (direction, clearance = CHARACTER_CLEARANCE_METRES) => {
+    let nearby = cachedNearby;
+    const moved = cachedDirection
+      ? Math.hypot(...direction.map((value, axis) => value - cachedDirection[axis])) *
+        radiusMetres
+      : Infinity;
+    if (placementVersion !== '2' || moved > 4) {
+      nearby = new Set();
+      if (placementVersion === '2') {
+        // Cover the largest rock plus ship footprint, including cell edges.
+        for (let x = -48; x <= 48; x += 12) {
+          for (let y = -48; y <= 48; y += 12) {
+            const distance = Math.hypot(x, y);
+            const point = distance
+              ? offsetDirection(direction, radiusMetres, Math.atan2(y, x), distance)
+              : direction;
+            const { face, u, v } = directionToCubeSphere(point);
+            const cellX = cellOf(u);
+            const cellY = cellOf(v);
+            for (let dx = -1; dx <= 1; dx += 1) {
+              for (let dy = -1; dy <= 1; dy += 1) {
+                const nextX = cellX + dx;
+                const nextY = cellY + dy;
+                if (nextX >= 0 && nextX < cells && nextY >= 0 && nextY < cells) {
+                  nearby.add(`${face}/${nextX}/${nextY}`);
+                }
+              }
+            }
+          }
+        }
+        cachedDirection = direction.slice();
+        cachedNearby = nearby;
+      } else {
+        // Legacy searches retain their original neighborhood and selection.
+        for (const distance of giantRocks ? [0, 8, 32, 64] : [0, 8]) {
+          for (let step = 0; step < (distance ? 8 : 1); step += 1) {
+            const point = distance
+              ? offsetDirection(
+                  direction,
+                  radiusMetres,
+                  (step * Math.PI) / 4,
+                  distance,
+                )
+              : direction;
+            const { face, u, v } = directionToCubeSphere(point);
+            nearby.add(`${face}/${cellOf(u)}/${cellOf(v)}`);
+          }
+        }
       }
     }
     for (const key of nearby) {
@@ -82,8 +123,14 @@ function createRockTest(seed, radiusMetres, giantRocks = false) {
         const [face, x, y] = key.split('/');
         regions.set(
           key,
-          isSurfaceRockRegion(seed, face, level, Number(x), Number(y))
-            ? surfaceRockLayout(seed, face, level, Number(x), Number(y)).map(
+          isSurfaceRockRegion(
+            seed, face, level, Number(x), Number(y), placementVersion,
+          )
+            ? surfaceRockLayout(seed, face, level, Number(x), Number(y), {
+                version: placementVersion,
+                radiusMetres,
+                sampleHeight,
+              }).map(
                 (rock, index) => ({
                   direction: cubeSphereDirection(face, rock.u, rock.v),
                   radius:
@@ -128,7 +175,7 @@ function createRockTest(seed, radiusMetres, giantRocks = false) {
               ...rock.direction.map((value, axis) => value - direction[axis]),
             ) *
               radiusMetres <
-            rock.radius + CHARACTER_CLEARANCE_METRES,
+            rock.radius + clearance,
         );
       if (covered) return true;
     }
@@ -136,17 +183,20 @@ function createRockTest(seed, radiusMetres, giantRocks = false) {
   };
 }
 
-function isWalkable(from, to, radiusMetres, sampleHeight) {
+function isWalkable(from, to, radiusMetres, sampleHeight, isRockCovered) {
   const distance =
     Math.hypot(...to.map((value, axis) => value - from[axis])) * radiusMetres;
   const steps = Math.max(1, Math.ceil(distance / WALK_STEP_METRES));
+  if (isRockCovered?.(from, 1)) return false;
   let previous = sampleHeight(from);
   for (let step = 1; step <= steps; step += 1) {
     const point = from.map(
       (value, axis) => value + ((to[axis] - value) * step) / steps,
     );
     const length = Math.hypot(...point);
-    const height = sampleHeight(point.map((value) => value / length));
+    const direction = point.map((value) => value / length);
+    if (isRockCovered?.(direction, 1)) return false;
+    const height = sampleHeight(direction);
     if (Math.abs(height - previous) > (MAXIMUM_WALK_SLOPE * distance) / steps) {
       return false;
     }
@@ -156,7 +206,7 @@ function isWalkable(from, to, radiusMetres, sampleHeight) {
 }
 
 /** Finds a ship landing site from which the player can walk to the plant. */
-function findLandingSite(target, descriptor, sampleHeight) {
+function findLandingSite(target, descriptor, sampleHeight, isRockCovered) {
   const radius = descriptor.radiusMetres;
   const body = {
     position: new THREE.Vector3(),
@@ -183,7 +233,11 @@ function findLandingSite(target, descriptor, sampleHeight) {
         { halfExtents: SHIP_HALF_EXTENTS },
         new THREE.Vector3(),
       );
-      if (!site.reason && isWalkable(direction, target, radius, sampleHeight)) {
+      if (
+        !site.reason &&
+        !isRockCovered?.(direction, SHIP_HALF_EXTENTS.length()) &&
+        isWalkable(direction, target, radius, sampleHeight, isRockCovered)
+      ) {
         return direction;
       }
     }
@@ -200,7 +254,7 @@ function findLandingSite(target, descriptor, sampleHeight) {
  */
 export function findFloraPatch(
   body,
-  { terrainVersion, giantRocks = false } = {},
+  { terrainVersion, placementVersion = '1', giantRocks = false } = {},
 ) {
   if (!isFloraEligibleBody(body)) return null;
   const descriptor = createPlanetTerrainDescriptor(body, {
@@ -217,10 +271,13 @@ export function findFloraPatch(
     climate,
     sampleClimate,
     sampleHeight,
+    placementVersion,
   });
-  const isRockCovered = createRockTest(
+  const isRockCovered = createSurfaceRockTest(
     descriptor.seed,
     radiusMetres,
+    sampleHeight,
+    placementVersion,
     giantRocks,
   );
   // Tiles of 4 x 4 flora cells keep a patch within a short walk.
@@ -255,6 +312,7 @@ export function findFloraPatch(
       plants[0].direction,
       descriptor,
       sampleHeight,
+      placementVersion === '2' ? isRockCovered : null,
     );
     if (!landingDirection) continue;
     return {

@@ -89,6 +89,7 @@ export function initializeSettledStations(
       for (const planet of solarSystem.planets) {
         floraPatch = findFloraPatch(planet, {
           terrainVersion: universe.generatorVersions.planetaryTerrain,
+          placementVersion: universe.generatorVersions.surfacePlacement ?? '1',
           giantRocks: ['4', '5'].includes(startingSystemVersion),
         });
         if (floraPatch) break;

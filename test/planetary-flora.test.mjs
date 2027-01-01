@@ -36,6 +36,7 @@ import {
 import { generateSphericalTerrainChunk } from '../src/engine/procedural/sphericalTerrain.js';
 import { ResourceManager } from '../src/engine/assets/resourceManager.js';
 import { PlanetaryTerrainDemo } from '../src/demos/planetaryTerrainDemo.js';
+import { sampleSurfaceShelter } from '../src/game/planets/planetarySurfacePlacement.js';
 
 const radiusMetres = 4096;
 const climate = { atmospheric: true, surfaceWaterPotential: true };
@@ -106,6 +107,61 @@ test('flora is deterministic across visits and LOD ownership, with patchy varied
     neighbouring.every(({ id }) => !plants.some((plant) => plant.id === id)),
   );
   assert.deepEqual(generate({ ...tile, maximumVertexSpacingMetres: 6 }), []);
+});
+
+test('terrain-aware flora favors sheltered ground without excluding exposed areas', () => {
+  const sampleHeight = ([x, y, z]) =>
+    4 * (Math.cos((radiusMetres * x / z) / 22) +
+      Math.cos((radiusMetres * y / z) / 22));
+  const legacy = generator({ sampleHeight });
+  const improved = generator({ sampleHeight, placementVersion: '2' });
+  let sheltered = 0;
+  let exposed = 0;
+  let shelteredKept = 0;
+  let exposedKept = 0;
+  for (let x = 32; x < 36; x += 1) {
+    for (let y = 32; y < 36; y += 1) {
+      const currentTile = { ...tile, x, y };
+      const candidates = legacy(currentTile);
+      const plants = improved(currentTile);
+      assert.deepEqual(plants, improved(currentTile));
+      const ids = new Set(plants.map(({ id }) => id));
+      for (const plant of candidates) {
+        const shelter = sampleSurfaceShelter(
+          plant.direction, radiusMetres, sampleHeight, sampleHeight(plant.direction),
+        );
+        if (shelter > 0.65) {
+          sheltered += 1;
+          if (ids.has(plant.id)) shelteredKept += 1;
+        } else if (shelter < 0.35) {
+          exposed += 1;
+          if (ids.has(plant.id)) exposedKept += 1;
+        }
+      }
+    }
+  }
+  assert.ok(sheltered > 30 && exposed > 30);
+  assert.ok(shelteredKept / sheltered > exposedKept / exposed + 0.1);
+  assert.ok(exposedKept > 0);
+
+  const whole = improved(tile);
+  const children = [];
+  for (let y = 0; y < 2; y += 1) {
+    for (let x = 0; x < 2; x += 1) {
+      children.push(...improved({
+        ...tile, level: 7, x: tile.x * 2 + x, y: tile.y * 2 + y,
+      }));
+    }
+  }
+  assert.deepEqual(children.map(({ id }) => id).sort(), whole.map(({ id }) => id).sort());
+  for (const dryClimate of [
+    { ...climate, atmospheric: false },
+    { ...climate, surfaceWaterPotential: false },
+  ]) {
+    assert.deepEqual(generator({
+      sampleHeight, placementVersion: '2', climate: dryClimate,
+    })(tile), []);
+  }
 });
 
 test('incremental flora rows preserve complete ordered output, including filtered giants', () => {

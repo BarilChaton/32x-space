@@ -6,6 +6,18 @@ function percentile(samples, value) {
   ];
 }
 
+function emptyIntervalTimings() {
+  return {
+    fixedSteps: 0,
+    fixedWorldMs: 0,
+    physicsSteps: 0,
+    physicsMs: 0,
+    terrainCollisionMs: 0,
+    rockCollisionMs: 0,
+    floraCollisionMs: 0,
+  };
+}
+
 /** Toggleable live diagnostics for the planetary terrain demonstration. */
 export class PlanetaryPerformanceOverlay {
   constructor({ engine, demo, toggle, panel, graph }) {
@@ -43,12 +55,18 @@ export class PlanetaryPerformanceOverlay {
     this.gpuExtension = null;
     this.gl = null;
     this.originalRender = null;
+    this.intervalTimings = emptyIntervalTimings();
+    this.timingRestorers = [];
+    this.currentFrame = null;
+    this.completedFrame = null;
+    this.lastSampleFrame = null;
     this.enabled = Boolean(toggle?.checked);
     this.boundChange = () => this.setEnabled(Boolean(this.toggle.checked));
     this.toggle?.addEventListener('change', this.boundChange);
     this.setEnabled(this.enabled);
     this.observeGarbageCollection();
     this.installRendererTiming();
+    this.installIntervalTiming();
     this.eventTarget?.addEventListener('error', this.onRuntimeError);
     this.eventTarget?.addEventListener(
       'unhandledrejection',
@@ -99,6 +117,66 @@ export class PlanetaryPerformanceOverlay {
     };
   }
 
+  installIntervalTiming() {
+    const engine = this.engine;
+    if (typeof engine.frame === 'function') {
+      const original = engine.frame;
+      const wrapped = (timestamp) => {
+        const frame = { startedAt: performance.now(), endedAt: null };
+        this.currentFrame = frame;
+        try {
+          return original.call(engine, timestamp);
+        } finally {
+          frame.endedAt = performance.now();
+          this.completedFrame = frame;
+          this.currentFrame = null;
+        }
+      };
+      engine.frame = wrapped;
+      this.timingRestorers.push(() => {
+        if (engine.frame === wrapped) engine.frame = original;
+      });
+    }
+
+    const measure = (object, method, durationKey, countKey) => {
+      if (typeof object?.[method] !== 'function') return false;
+      const original = object[method];
+      const wrapped = (...args) => {
+        const started = performance.now();
+        try {
+          return original.apply(object, args);
+        } finally {
+          this.intervalTimings[durationKey] += performance.now() - started;
+          if (countKey) this.intervalTimings[countKey] += 1;
+        }
+      };
+      object[method] = wrapped;
+      this.timingRestorers.push(() => {
+        if (object[method] === wrapped) object[method] = original;
+      });
+      return true;
+    };
+    this.timingAvailable = {};
+    this.timingAvailable.fixedWorldMs = measure(
+      engine.world, 'fixedUpdate', 'fixedWorldMs', 'fixedSteps',
+    );
+    this.timingAvailable.fixedSteps = this.timingAvailable.fixedWorldMs;
+    const sources = this.demo.exploration?.getPerformanceTimingSources?.();
+    this.timingAvailable.physicsMs = measure(
+      sources?.physics, 'fixedUpdate', 'physicsMs', 'physicsSteps',
+    );
+    this.timingAvailable.physicsSteps = this.timingAvailable.physicsMs;
+    this.timingAvailable.terrainCollisionMs = measure(
+      sources?.collisionOwner, 'updateCollisionCover', 'terrainCollisionMs',
+    );
+    this.timingAvailable.rockCollisionMs = measure(
+      sources?.collisionOwner, 'updateRockColliders', 'rockCollisionMs',
+    );
+    this.timingAvailable.floraCollisionMs = measure(
+      sources?.collisionOwner, 'updateFloraColliders', 'floraCollisionMs',
+    );
+  }
+
   setEnabled(enabled) {
     this.enabled = enabled;
     if (this.panel) this.panel.hidden = !enabled;
@@ -114,15 +192,33 @@ export class PlanetaryPerformanceOverlay {
       this.frameTimes[this.frameIndex] = interval;
       this.frameIndex = (this.frameIndex + 1) % this.frameTimes.length;
       this.frameCount = Math.min(this.frameCount + 1, this.frameTimes.length);
-      if (interval >= 250) this.recordSlowFrame(now, interval, cpuUpdateMs);
+      if (interval >= 250) {
+        const previous = this.completedFrame;
+        const current = this.currentFrame;
+        const partition =
+          previous &&
+          current &&
+          previous === this.lastSampleFrame &&
+          previous.endedAt >= this.lastFrameAt &&
+          current.startedAt >= previous.endedAt
+            ? {
+                previousFrameTailMs: previous.endedAt - this.lastFrameAt,
+                betweenFrameCallbacksMs: current.startedAt - previous.endedAt,
+                currentFrameBeforeSampleMs: now - current.startedAt,
+              }
+            : null;
+        this.recordSlowFrame(now, interval, cpuUpdateMs, partition);
+      }
     }
     this.lastFrameAt = now;
+    this.lastSampleFrame = this.currentFrame;
+    this.intervalTimings = emptyIntervalTimings();
     this.lastUpdateCpuMs = cpuUpdateMs;
     this.collectGpuQueries();
     if (this.enabled && now - this.lastRefreshAt >= 250) this.refresh(now);
   }
 
-  recordSlowFrame(now, interval, cpuUpdateMs) {
+  recordSlowFrame(now, interval, cpuUpdateMs, partition) {
     const renderer = this.engine.renderer.renderer;
     const memory = performance.memory;
     const context = this.demo.exploration?.getPerformanceSnapshot?.() ?? null;
@@ -137,6 +233,20 @@ export class PlanetaryPerformanceOverlay {
       currentTerrainUpdateMs: Number(cpuUpdateMs.toFixed(1)),
       previousTerrainUpdateMs: Number(this.lastUpdateCpuMs.toFixed(1)),
       previousRenderCpuMs: Number(this.lastRenderCpuMs.toFixed(1)),
+      intervalCpuMs: Object.fromEntries(
+        Object.entries(this.intervalTimings).map(([key, value]) => [
+          key,
+          this.timingAvailable[key] ? Number(value.toFixed(1)) : null,
+        ]),
+      ),
+      intervalPartitionMs: partition
+        ? Object.fromEntries(
+            Object.entries(partition).map(([key, value]) => [
+              key,
+              Number(value.toFixed(1)),
+            ]),
+          )
+        : null,
       recentGpuMs: this.enabled ? (this.gpuTimes.at(-1) ?? null) : null,
       gpuTimingEnabled: this.enabled,
       simulationPaused: this.engine.simulationPaused,
@@ -266,6 +376,8 @@ export class PlanetaryPerformanceOverlay {
       this.onRuntimeError,
     );
     this.gcObserver?.disconnect();
+    for (const restore of this.timingRestorers.reverse()) restore();
+    this.timingRestorers.length = 0;
     if (this.originalRender) {
       this.engine.renderer.render = this.originalRender;
       this.originalRender = null;

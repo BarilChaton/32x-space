@@ -93,6 +93,7 @@ const ROCK_APPEARANCE = {
   crystal: [0x4ca99d, 1.3],
 };
 const REGIONAL_PLANNING_INTERVAL_MS = 100;
+const MAX_REGIONAL_REPLACEMENTS_PER_PUBLICATION = 2;
 const ROOTS = 6;
 const FACE_COLORS = {
   'positive-x': 0xff5555,
@@ -1012,6 +1013,7 @@ export class PlanetaryTerrainDemo {
       climate,
       sampleClimate: this.climateSampler,
       sampleHeight: this.heightSampler,
+      placementVersion: this.universe.generatorVersions?.surfacePlacement ?? '1',
       appearanceVersion: this.floraAppearanceVersion,
       assetCatalogue: this.universe.assetCatalogue ?? [],
     });
@@ -1471,6 +1473,7 @@ export class PlanetaryTerrainDemo {
         mountainAmplitudeMetres: 0,
         localAmplitudeMetres: 0,
         landforms: undefined,
+        erosion: undefined,
         surfaceBands: [],
         craters: [],
       }
@@ -1525,7 +1528,6 @@ export class PlanetaryTerrainDemo {
         this.chunkManager.retain(chunk.id);
     }
     this.targetKey = nextKey;
-    this.publishReadyTarget();
   }
 
   chunkIdentity(payload, baseline = Boolean(this.elements.baseline?.checked)) {
@@ -1917,7 +1919,10 @@ export class PlanetaryTerrainDemo {
     let firstFailedCandidate = null;
     let firstFailedViolations = null;
     let madeProgress = true;
-    while (madeProgress) {
+    while (
+      madeProgress &&
+      replacements.length < MAX_REGIONAL_REPLACEMENTS_PER_PUBLICATION
+    ) {
       madeProgress = false;
       for (let index = 0; index < operations.length; index += 1) {
         yield;
@@ -1979,6 +1984,8 @@ export class PlanetaryTerrainDemo {
         operations.splice(index, 1);
         index -= 1;
         madeProgress = true;
+        if (replacements.length >= MAX_REGIONAL_REPLACEMENTS_PER_PUBLICATION)
+          break;
       }
     }
     this.lastRegionalDiagnostics = {
@@ -2415,6 +2422,7 @@ export class PlanetaryTerrainDemo {
           level,
           cellX,
           cellY,
+          this.universe?.generatorVersions?.surfacePlacement ?? '1',
         )
       ) {
         continue;
@@ -2474,6 +2482,11 @@ export class PlanetaryTerrainDemo {
       level,
       x,
       y,
+      {
+        version: this.universe?.generatorVersions?.surfacePlacement ?? '1',
+        radiusMetres: radius,
+        sampleHeight: this.heightSampler,
+      },
     );
 
     const cellWidth = 2 / cellsPerFace;

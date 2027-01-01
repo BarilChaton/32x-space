@@ -8,6 +8,10 @@ import {
   LEGACY_ALIEN_FORMS,
 } from './planetaryFloraForms.js';
 import { selectCatalogueAsset } from '../assets/assetCatalogue.js';
+import {
+  sampleSurfaceShelter,
+  validateSurfacePlacementVersion,
+} from './planetarySurfacePlacement.js';
 
 const CELL_METRES = 12;
 export const FLORA_APPEARANCE_VERSION = '3';
@@ -100,9 +104,11 @@ export function createPlanetaryFloraGenerator({
   sampleClimate,
   sampleHeight,
   appearanceVersion = '1',
+  placementVersion = '1',
   assetCatalogue = [],
 }) {
   savedFloraAppearanceVersion({ floraAppearanceVersion: appearanceVersion });
+  validateSurfacePlacementVersion(placementVersion);
   const enabled = isFloraEligible(climate);
   const cellLevel = floraCellLevel(radiusMetres);
   const patchNoise = createNoise(deriveSeed(seed, 'flora-patches-v1')).value3D;
@@ -183,7 +189,22 @@ export function createPlanetaryFloraGenerator({
             (sampleHeight(directionAt(1)) - sampleHeight(directionAt(-1))) / 2
           );
         };
-        if (Math.hypot(slope(t), slope(b)) > 0.6) continue;
+        const slopeMagnitude = Math.hypot(slope(t), slope(b));
+        if (slopeMagnitude > 0.6) continue;
+        if (placementVersion === '2') {
+          const shelter = sampleSurfaceShelter(
+            direction,
+            radiusMetres,
+            sampleHeight,
+            elevation,
+          );
+          const gentle = 1 - slopeMagnitude / 0.6;
+          const probability = 0.35 + 0.35 * gentle + 0.3 * shelter;
+          const placementRandom = new SeededRandom(
+            deriveSeed(seed, 'flora-terrain-placement-v2', id),
+          );
+          if (placementRandom.float() > probability) continue;
+        }
         const choice = random.float();
         const forms =
           localClimate.biome === 'temperate' ? temperateForms : otherForms;

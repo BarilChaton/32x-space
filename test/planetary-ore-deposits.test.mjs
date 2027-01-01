@@ -5,6 +5,13 @@ import { cubeSphereDirection } from '../src/engine/procedural/cubeSphere.js';
 import { PlanetaryTerrainDemo } from '../src/demos/planetaryTerrainDemo.js';
 import { createPlanetaryOreSampler } from '../src/game/planets/planetaryOreDeposits.js';
 import { SuitInventory } from '../src/game/resources/suitInventory.js';
+import {
+  isSurfaceRockRegion,
+  surfaceRockLayout,
+} from '../src/game/planets/planetarySurfaceRocks.js';
+import { savedSurfacePlacementVersion } from '../src/game/planets/planetarySurfacePlacement.js';
+import { UniverseGenerator } from '../src/game/universe/universeGenerator.js';
+import { NavigationState } from '../src/game/navigation/navigationState.js';
 
 const radius = 6_371_000;
 
@@ -65,12 +72,81 @@ test('ore deposits cross cube-face and terrain chunk boundaries without seams', 
   assert.ok(chunkCrossings > 20);
 });
 
-test('rock regeneration and inventory restore keep mined deposit IDs depleted', () => {
+test('terrain-aware rocks cluster on slopes while retaining scatter and stable IDs', () => {
+  const level = Math.ceil(Math.log2((2 * radius) / 80));
+  const cells = 2 ** level;
+  const x = cells / 2;
+  const y = cells / 2;
+  const args = [1, 'positive-z', level, x, y];
+  const flat = surfaceRockLayout(...args, {
+    version: '2', radiusMetres: radius, sampleHeight: () => 0,
+  });
+  const sloping = surfaceRockLayout(...args, {
+    version: '2',
+    radiusMetres: radius,
+    sampleHeight: (point) => point[0] * radius * 0.3,
+  });
+  assert.deepEqual(flat, surfaceRockLayout(...args));
+  assert.deepEqual(sloping, surfaceRockLayout(...args, {
+    version: '2',
+    radiusMetres: radius,
+    sampleHeight: (point) => point[0] * radius * 0.3,
+  }));
+  const baseU = -1 + (x + 0.25) * 2 / cells;
+  const distance = (rocks) => rocks.slice(0, 6)
+    .reduce((sum, rock) => sum + Math.abs(rock.u - baseU), 0);
+  assert.ok(distance(sloping) < distance(flat) * 0.5);
+  assert.deepEqual(sloping.slice(6), flat.slice(6));
+  let added = 0;
+  for (let dx = 0; dx < 40; dx += 1) {
+    for (let dy = 0; dy < 40; dy += 1) {
+      const old = isSurfaceRockRegion(1, 'positive-z', level, x + dx, y + dy);
+      const current = isSurfaceRockRegion(1, 'positive-z', level, x + dx, y + dy, '2');
+      if (old) assert.equal(current, true);
+      if (!old && current) added += 1;
+    }
+  }
+  assert.ok(added > 0);
+});
+
+test('surface placement versions round-trip and reject inconsistent saves', () => {
+  const generator = new UniverseGenerator({ starSystemCount: 20 });
+  for (const version of ['1', '2']) {
+    const universe = generator.generate('placement-save', undefined, {
+      surfacePlacementVersion: version,
+    });
+    const manifest = JSON.parse(JSON.stringify(universe.manifest));
+    const navigation = new NavigationState(universe).serialize();
+    const savedVersion = savedSurfacePlacementVersion(
+      manifest.generatorVersions, navigation.generatorVersions,
+    );
+    assert.equal(savedVersion, version);
+    const restored = generator.generate(manifest.masterSeed, manifest.configuration, {
+      surfacePlacementVersion: savedVersion,
+    });
+    assert.equal(new NavigationState(restored).restore(navigation), true);
+    assert.equal(Object.hasOwn(manifest.generatorVersions, 'surfacePlacement'), version === '2');
+    if (version === '1') {
+      navigation.generatorVersions.surfacePlacement = '1';
+      assert.equal(new NavigationState(restored).restore(navigation), true);
+      assert.equal(
+        savedSurfacePlacementVersion(manifest.generatorVersions, navigation.generatorVersions),
+        '1',
+      );
+    }
+  }
+  assert.throws(() => savedSurfacePlacementVersion({ surfacePlacement: '2' }, {}), /inconsistent/);
+  assert.throws(() => savedSurfacePlacementVersion({ surfacePlacement: '3' }, { surfacePlacement: '3' }), /Unsupported/);
+  assert.throws(() => savedSurfacePlacementVersion({ surfacePlacement: null }, { surfacePlacement: null }), /Unsupported/);
+});
+
+for (const version of ['1', '2']) test(`placement ${version} regenerates mined rock IDs and depletion`, () => {
   const inventory = new SuitInventory();
   const demo = {
     descriptor: { seed: 1, radiusMetres: radius },
     selectedBody: { id: 'planet-0' },
-    heightSampler: () => 0,
+    heightSampler: (point) => version === '2' ? point[0] * radius * 0.2 : 0,
+    universe: { generatorVersions: { surfacePlacement: version } },
     exploration: { suitInventory: inventory },
   };
   const stream = {

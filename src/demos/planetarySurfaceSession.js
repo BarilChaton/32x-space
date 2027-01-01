@@ -232,6 +232,7 @@ export class PlanetarySurfaceSession {
       character: this.character,
       physics: this.physics,
       replacement,
+      planetEntity: this.planet,
     });
   }
 
@@ -273,6 +274,7 @@ export function isSurfaceReplacementSafe({
   character,
   physics,
   replacement,
+  planetEntity,
 }) {
   const transform = world.getComponent(player, TransformComponent);
   const up = new THREE.Vector3(0, 1, 0).applyQuaternion(transform.rotation);
@@ -282,9 +284,16 @@ export function isSurfaceReplacementSafe({
     : config.standingHalfHeight;
   const capsule = new RAPIER.Capsule(halfHeight, config.radius);
   const ray = new RAPIER.Ray(transform.position, up.clone().negate());
+  const nearbyDistance =
+    halfHeight + config.radius + config.stepHeight + config.snapDistance + 0.5;
   const maxDistance = character.grounded
-    ? halfHeight + config.radius + config.stepHeight + config.snapDistance + 0.5
-    : halfHeight + config.radius + 10;
+    ? nearbyDistance
+    : Math.max(
+        halfHeight + config.radius + 10,
+        transform.position.distanceTo(
+          world.getComponent(planetEntity, TransformComponent).position,
+        ),
+      );
   let supported = false;
   for (const { entity } of replacement.values()) {
     const collider = physics.requireCollider(entity);

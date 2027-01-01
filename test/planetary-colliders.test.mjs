@@ -26,6 +26,11 @@ import {
 import { ControlTargetComponent } from '../src/engine/controllers/controllerOwnership.js';
 import { RadialGravityComponent } from '../src/engine/controllers/radialGravity.js';
 import { PlanetarySurfaceMovementGuard } from '../src/game/planets/planetarySurfaceMovementGuard.js';
+import {
+  isSurfaceReplacementSafe,
+  PlanetarySurfaceSession,
+} from '../src/demos/planetarySurfaceSession.js';
+import { PlanetaryShipSurface } from '../src/demos/planetaryShipSurface.js';
 
 const descriptor = createPlanetTerrainDescriptor({
   id: 'collision-test',
@@ -173,6 +178,84 @@ test('a stationary observer replaces a cover built before terrain refined', asyn
     ),
   );
   assert.equal(f.physics.colliders.size, f.manager.active.size);
+  close(f);
+});
+
+test('collision cover can refine during a high jump without losing landing support', async () => {
+  const roots = createSphericalQuadtree(descriptor.planetId);
+  const fine = roots.flatMap(subdivideSphericalNode);
+  const f = await fixture([...roots, ...fine]);
+  const getChunk = (id) => f.sources.get(id);
+  f.manager.update(roots, f.observer, getChunk);
+  step(f);
+  const hit = probe(f, new THREE.Vector3(0, 0, 1));
+  assert.ok(hit);
+  const player = f.world.createEntity('airborne player');
+  const transform = f.world.addComponent(
+    player,
+    new TransformComponent({
+      position: new THREE.Vector3(0, 0, 530 - hit.timeOfImpact),
+      rotation: new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0, 1),
+      ),
+    }),
+  );
+  const character = new CharacterComponent({ slopeAngle: 1.5 });
+  let safetyChecks = 0;
+  const canReplace = (replacement) => {
+    safetyChecks += 1;
+    return isSurfaceReplacementSafe({
+      world: f.world,
+      player,
+      character,
+      physics: f.physics,
+      replacement,
+      planetEntity: f.planet,
+    });
+  };
+  assert.equal(canReplace(f.manager.active), true);
+  assert.equal(
+    PlanetaryShipSurface.prototype.canReplace.call(
+      {
+        onFoot: true,
+        stationOnFoot: false,
+        world: f.world,
+        player,
+        character,
+        physics: f.physics,
+        demo: { planetEntity: f.planet },
+      },
+      f.manager.active,
+    ),
+    true,
+  );
+  assert.equal(
+    PlanetarySurfaceSession.prototype.isReplacementSafe.call(
+      {
+        world: f.world,
+        player,
+        character,
+        physics: f.physics,
+        planet: f.planet,
+      },
+      f.manager.active,
+    ),
+    true,
+  );
+  assert.equal(canReplace(new Map()), false);
+  character.grounded = true;
+  assert.equal(canReplace(f.manager.active), false);
+  character.grounded = false;
+  const moved = f.observer.clone().add(new THREE.Vector3(60, 0, 0));
+  assert.equal(f.manager.update(fine, moved, getChunk, { canReplace }), true);
+  const checksAfterHandoff = safetyChecks;
+  assert.equal(f.manager.update(fine, moved, getChunk, { canReplace }), true);
+  assert.equal(safetyChecks, checksAfterHandoff);
+  step(f);
+  assert.ok(probe(f, new THREE.Vector3(0, 0, 1)));
+  transform.position.set(0, 0, 500 - hit.timeOfImpact);
+  assert.equal(canReplace(f.manager.active), false);
   close(f);
 });
 

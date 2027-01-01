@@ -171,6 +171,7 @@ export class PlanetaryExplorationEnvironment {
     const generator = new UniverseGenerator(this.options.universeConfig);
     const universe = generator.generate(seed, undefined, {
       planetaryTerrainVersion: this.options.planetaryTerrainVersion,
+      surfacePlacementVersion: this.options.surfacePlacementVersion,
       stationGeneratorVersion: this.options.stationGeneratorVersion,
       assetCatalogueVersion: this.options.assetCatalogueVersion,
     });
@@ -330,6 +331,10 @@ export class PlanetaryExplorationEnvironment {
         getSimulationTime: () => this.travel.currentPresentation.elapsed,
         getObserverPosition: (bodyId) => this.getObserverPosition(bodyId),
         prepareRenderCover: (leaves) => this.prepareSurfaceRenderCover(leaves),
+        getPerformanceTimingSources: () => ({
+          physics: this.physics,
+          collisionOwner: this,
+        }),
         getPerformanceSnapshot: () => {
           const flight = this.travel.flight;
           const player = this.engine.world.getComponent(
@@ -352,6 +357,7 @@ export class PlanetaryExplorationEnvironment {
             terrainColliders: this.colliders?.active.size ?? 0,
             physicsColliders: this.physics?.colliders.size ?? 0,
             collisionError: this.error,
+            physicsError: this.physics?.lastStepError?.message ?? null,
           };
         },
       },

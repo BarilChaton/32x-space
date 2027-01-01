@@ -1,4 +1,6 @@
 import { deriveSeed, SeededRandom } from '../../engine/procedural/index.js';
+import { cubeSphereDirection } from '../../engine/procedural/cubeSphere.js';
+import { validateSurfacePlacementVersion } from './planetarySurfacePlacement.js';
 
 const REGION_METRES = 80;
 const PATCH_CELLS = 6;
@@ -13,7 +15,10 @@ export function surfaceRockLevel(radiusMetres) {
 }
 
 /** Whether a rock cell lies inside one of the deterministic rock patches. */
-export function isSurfaceRockRegion(seed, face, level, cellX, cellY) {
+export function isSurfaceRockRegion(
+  seed, face, level, cellX, cellY, version = '1',
+) {
+  validateSurfacePlacementVersion(version);
   const patchX = Math.floor(cellX / PATCH_CELLS);
   const patchY = Math.floor(cellY / PATCH_CELLS);
 
@@ -47,25 +52,78 @@ export function isSurfaceRockRegion(seed, face, level, cellX, cellY) {
       }
     }
   }
-  return false;
+  return (
+    version === '2' &&
+    deriveSeed(
+      seed,
+      'surface-rock-scatter-v2',
+      `${face}/${level}/${cellX}/${cellY}`,
+    ) % 40 === 0
+  );
 }
 
 /**
  * Face coordinates and unscaled dimensions of a region's rocks, in instance
  * order. Ore type later scales `width` and `height`.
  */
-export function surfaceRockLayout(seed, face, level, x, y) {
+export function surfaceRockLayout(
+  seed, face, level, x, y,
+  { version = '1', radiusMetres, sampleHeight } = {},
+) {
+  validateSurfacePlacementVersion(version);
   const random = new SeededRandom(
     deriveSeed(seed, 'surface-rock-region', `${face}/${level}/${x}/${y}`),
   );
   const cellWidth = 2 / 2 ** level;
-  return Array.from({ length: SURFACE_ROCKS_PER_REGION }, () => ({
+  const rocks = Array.from({ length: SURFACE_ROCKS_PER_REGION }, () => ({
     u: -1 + x * cellWidth + random.float() * cellWidth,
     v: -1 + y * cellWidth + random.float() * cellWidth,
     width: random.float(0.35, 2.5),
     height: random.float(0.3, 1.8),
     depth: random.float(0.6, 1.3),
   }));
+  if (version === '2') {
+    if (
+      !Number.isFinite(radiusMetres) ||
+      radiusMetres <= 0 ||
+      typeof sampleHeight !== 'function'
+    ) {
+      throw new TypeError('Terrain-aware rocks require a radius and height sampler.');
+    }
+    const u = -1 + (x + 0.5) * cellWidth;
+    const v = -1 + (y + 0.5) * cellWidth;
+    const offset = cellWidth * 0.25;
+    const points = [
+      [u, v],
+      [u - offset, v],
+      [u + offset, v],
+      [u, v - offset],
+      [u, v + offset],
+    ];
+    const samples = points.map(([pu, pv]) => {
+      const direction = cubeSphereDirection(face, pu, pv);
+      return { u: pu, v: pv, direction, height: sampleHeight(direction) };
+    });
+    const distance =
+      Math.hypot(
+        ...samples[1].direction.map(
+          (value, axis) => value - samples[2].direction[axis],
+        ),
+      ) * radiusMetres;
+    const slope = Math.hypot(
+      samples[2].height - samples[1].height,
+      samples[4].height - samples[3].height,
+    ) / distance;
+    const strength = Math.min(0.7, Math.max(0, (slope - 0.025) * 4));
+    const base = samples.reduce((lowest, point) =>
+      point.height < lowest.height ? point : lowest,
+    );
+    for (let index = 0; index < rocks.length - 2; index += 1) {
+      rocks[index].u += (base.u - rocks[index].u) * strength;
+      rocks[index].v += (base.v - rocks[index].v) * strength;
+    }
+  }
+  return rocks;
 }
 
 /** Stable visual choices, independent of placement and resource randomness. */

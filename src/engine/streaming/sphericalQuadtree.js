@@ -202,11 +202,14 @@ export function* selectSphericalQuadtreeIncrementally({
 
 const EDGES = ['bottom', 'top', 'left', 'right'];
 
-/** Returns the edges adjoining coarser leaves in a balanced six-face cover. */
-export function getSphericalCoarserEdges(leaves) {
+/**
+ * Returns coarser-neighbor edges for checked leaves, using the full cover for
+ * neighbor lookup. By default every leaf is checked.
+ */
+export function getSphericalCoarserEdges(leaves, checkedLeaves = leaves) {
   const lookup = new Map(leaves.map((node) => [node.id, node]));
   const result = new Map();
-  for (const node of leaves) {
+  for (const node of checkedLeaves) {
     const edges = EDGES.filter((edge) => {
       const neighbor = findEdgeNeighbor(node, edge, lookup);
       return neighbor && neighbor.level < node.level;

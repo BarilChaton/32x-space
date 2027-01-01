@@ -111,8 +111,19 @@ climate, biome and terrain slope restrict placement; icy, airless, dry and
 otherwise unsuitable areas remain barren. Conical trees require a temperate
 biome. A seeded three-dimensional patch field and fixed, jittered cube-face
 cells give plants stable positions and appearances independent of terrain
-chunk boundaries and traversal order. New saves record flora appearance version 3. Saves without an appearance version retain the previous eight-form version
-1; placement, eligibility and the starting-patch rule are unchanged.
+chunk boundaries and traversal order. New saves record flora appearance version
+3. Saves without an appearance version retain the previous eight-form version 1.
+
+New universes also record surface placement version 2. It favors plants on
+gentler, sheltered ground while leaving some exposed ground populated. Rock
+groups cluster toward the lower side of suitable slopes, with scattered rocks
+and the existing localized ore fields elsewhere. The starting patch search uses
+the same placement rules and checks its landing site and walking route against
+rocks. These are local terrain approximations, not rainfall or water-flow
+simulation; the existing climate and water-potential gates still apply.
+Unversioned saves keep placement version 1, including their original rock
+positions, IDs, depletion and flora. Placement is generated when regions load,
+not recomputed each frame.
 
 In debug mode, the debug menu's flora search lists eligible planets and moons
 in all star systems from generated body data, without building terrain.
@@ -216,14 +227,24 @@ and disable oblique view for an overhead view; use lower altitudes and oblique
 view to inspect the relief. The generated landform contribution varies by
 more than 3 km across the surrounding roughly 32 km east-west transect.
 
-New universes record terrain version 3 in their existing manifest and
-navigation state. Loading a version 2 exploration save regenerates the original
-version 2 height field for every body, including after changing systems, and
+Version **4** adds planet-seeded landscape styles. Version **5** adds
+low, rounded ridges, shallow channels and uneven ground at walking scales.
+These inexpensive erosion-inspired fields follow the existing regional masks,
+leaving plains quieter; they are not a physical erosion simulation.
+
+New universes record terrain version 5 in their existing manifest and
+navigation state. Loading a version 2, 3 or 4 exploration save regenerates its
+original height field for every body, including after changing systems, and
 subsequent saves retain that version. Unsupported or inconsistent saved
 versions are rejected. Generated meshes and colliders remain transient.
 Landing queries sample the same height field as render vertices; colliders use
 the render mesh, so between vertices collision is a piecewise-triangular
 approximation rather than an exact evaluation of the height field.
+
+For a manual check, start a new game and inspect the reachable flora patch on
+foot. Walk across nearby slopes and quiet areas, land on suitable ground, and
+cross terrain LOD boundaries while checking plants and rocks remain grounded.
+Compare an older save before and after loading; terrain should not change.
 
 ### Why the old two-metre view was nearly featureless
 
@@ -303,7 +324,12 @@ diagnostic generates six equal-resolution, undisplaced root faces without
 skirts or culling, using six colors and front-sided materials.
 
 The terrain demo uses the `ChunkManager` build-time and resident-memory budgets
-to spread geometry creation across frames. Defaults are exported as
+to spread geometry creation across frames. Regional publication also limits
+each handoff to two balanced replacement operations, keeping the previous
+complete cover visible until each batch and any required collision handoff are
+ready. A merge can still replace multiple descendants at once; the time budget
+does not preempt individual builds, planning steps, or collision handoffs.
+Defaults are exported as
 `DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG` and can be overridden with the demo
 constructor's `config` option:
 
@@ -446,6 +472,9 @@ creates the complete new cover before removing the old one; callers must not
 step physics or issue queries during that synchronous handoff. Step physics
 after publication to update Rapier's scene queries. `dispose()` releases all
 owned colliders and entities, and must precede disposal of the world or physics.
+Only chunks in the local collision region have their coarser-neighbor edges
+calculated, using the full render cover to find those neighbors. Collider
+construction and the final handoff still run synchronously.
 An optional `canReplace(replacement)` callback can reject a fully constructed
 replacement before the old colliders are removed. Unchanged terrain colliders
 are reused across handoffs; rejection removes only newly constructed shapes.
@@ -646,7 +675,7 @@ Public APIs:
 - `createSphericalQuadtree(planetId)`,
   `subdivideSphericalNode(node)`, and `selectSphericalQuadtree(options)`
 - `measureSphericalNode(node, radiusMetres, resolution, observerPosition?)`
-- `getSphericalCoarserEdges(leaves)` and the stitching helpers in
+- `getSphericalCoarserEdges(leaves, checkedLeaves?)` and the stitching helpers in
   `src/engine/streaming/sphericalTerrainStitching.js`
 - `PlanetaryTerrainDemo.setObservationAltitudeMetres(altitudeMetres)` and
   `PlanetaryTerrainDemo.getDiagnostics()`

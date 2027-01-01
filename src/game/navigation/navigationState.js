@@ -176,7 +176,7 @@ export class NavigationState {
 function compatibleNavigationGenerators(saved, current) {
   const withoutSolarSystems = (versions) =>
     Object.fromEntries(
-      Object.entries({ stations: '1', ...versions }).filter(
+      Object.entries({ stations: '1', surfacePlacement: '1', ...versions }).filter(
         ([name]) => name !== 'solarSystems',
       ),
     );

@@ -953,6 +953,7 @@ export class PlanetaryShipSurface {
         character: this.character,
         physics: this.physics,
         replacement,
+        planetEntity: this.demo.planetEntity,
       })
     );
   }

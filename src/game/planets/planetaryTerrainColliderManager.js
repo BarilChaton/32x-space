@@ -100,7 +100,7 @@ export class PlanetaryTerrainColliderManager {
         this.regionRadiusMetres,
       ),
     );
-    const edges = getSphericalCoarserEdges(leaves);
+    const edges = getSphericalCoarserEdges(leaves, selected);
     const key = selected
       .map((node) => `${node.id}:${(edges.get(node.id) ?? []).join(',')}`)
       .sort()
