@@ -465,7 +465,9 @@ displays. **SAVE PART** drops the purpose; assign it again after placing the par
 The bundled `cockpit-striker@1` is a version-2 example that passes automatic
 clearance validation, approved only for `articulated-striker` in catalogue 4.
 Its four meshes form an open frame and console without display parts. With
-authored cockpits the full navigation HUD also remains visible. The built-in
+authored cockpits the flight navigation panel is hidden, as in the built-in
+cockpit, so only the authored live screens show flight data; warnings and
+cruise status stay visible. The built-in
 cockpit keeps its own live screens. Editor-created ship exteriors use the
 separate publishing contract above; stations remain disabled.
 

@@ -121,8 +121,7 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
         preserveAuthoredColors:
           cockpitAsset?.compatibility.preserveAuthoredColors ?? true,
         getStatus: () => this.travel.hud.getTravelStatus(),
-        setVisible: (visible) =>
-          this.setCockpitHudVisible(visible && !cockpitAsset),
+        setVisible: (visible) => this.setCockpitHudVisible(visible),
         getAltitude: () => {
           const body = this.getDynamicsBody();
           const transform = this.engine.world.getComponent(
@@ -140,6 +139,15 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
 
   updateExploration() {
     super.updateExploration();
+    const flight = this.travel.flight;
+    const controller = this.engine.world.getComponent(
+      flight.player,
+      PlayerControllerComponent,
+    );
+    this.travel.hud.root.classList.toggle(
+      'navigation-hud--third-person',
+      controller?.seat === flight.entity && flight.camera.mode === 'chase',
+    );
     if (!this.transitionIndicator) return;
     this.updateSteeringIndicator();
     const status = this.travel.hud.getTravelStatus();

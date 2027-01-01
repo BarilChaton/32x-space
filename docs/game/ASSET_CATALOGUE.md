@@ -439,9 +439,10 @@ compatibility/clearance contracts and the manual gameplay checks still needed.
 6. Run `npm start`, choose **NEW GAME**, and enter seed `cockpit-12`.
    This seed generates the sample's `articulated-striker` player ship.
    Enter cockpit view
-   with **V**. Confirm the gold/cyan marker is absent and the existing live
-   navigation HUD remains available: speed/throttle/altitude, target/distance,
-   cruise/jump feedback, warnings and boarding prompts. The built-in cockpit
+   with **V**. Confirm the gold/cyan marker is absent and the corner navigation
+   panel is hidden, while cockpit warnings, cruise status and boarding prompts
+   still appear. Flight data comes only from authored live screens, if the
+   design has any. The built-in cockpit
    still uses its live screens for unmatched families and older snapshots.
    Save/reload, leave/revisit a system and compare the same interior.
 

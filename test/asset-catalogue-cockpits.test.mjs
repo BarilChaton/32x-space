@@ -342,14 +342,22 @@ test('cockpit color policy preserves old authored colors and supports determinis
     const { world, flight, engine } = flightFixture();
     flight.setCockpitDesign(example.document);
     const cockpit = new AuthoredCockpit({
-      renderer: engine.renderer, world, flight, document: example.document,
+      renderer: engine.renderer,
+      world,
+      flight,
+      document: example.document,
       ...(preserve === undefined ? {} : { preserveAuthoredColors: preserve }),
     });
-    results.push(cockpit.root.children.map((mesh) => mesh.material.color.getHex()));
+    results.push(
+      cockpit.root.children.map((mesh) => mesh.material.color.getHex()),
+    );
     cockpit.dispose();
     world.dispose();
   }
-  assert.deepEqual(results[0], example.document.parts.map((part) => new THREE.Color(part.color).getHex()));
+  assert.deepEqual(
+    results[0],
+    example.document.parts.map((part) => new THREE.Color(part.color).getHex()),
+  );
   assert.deepEqual(results[0], results[1]);
   assert.notDeepEqual(results[1], results[2]);
   assert.deepEqual(results[2], results[3]);
@@ -410,7 +418,7 @@ test('authored camera position/orientation compose with ship pose; chase, free l
   world.dispose();
 });
 
-test('game authored presentation keeps the live HUD, follows the ship rather than free look, and disposes owned resources', () => {
+test('game authored presentation hides the flight panel, follows the ship rather than free look, and disposes owned resources', () => {
   const { world, engine, flight, input, camera, transform, player } =
     flightFixture();
   const classes = () => {
@@ -439,12 +447,11 @@ test('game authored presentation keeps the live HUD, follows the ship rather tha
   flight.update(1 / 60, input);
   game.cockpit.update();
   assert.equal(game.cockpit.root.visible, true);
-  assert.equal(hud.root.classList.contains('navigation-hud--cockpit'), false);
+  assert.equal(hud.root.classList.contains('navigation-hud--cockpit'), true);
   assert.equal(
     hud.root.parentElement.classList.contains('is-cockpit-view'),
-    false,
+    true,
   );
-  assert.equal(hud.getTravelStatus().velocity, 123);
   const root = game.cockpit.root;
   const rootPose = root.quaternion.clone();
   flight.camera.look.yaw = 0.6;
@@ -562,7 +569,8 @@ test('validation overlay draws the validator volumes in the eye frame and cleans
   for (const part of report.parts) {
     const box = overlay.getObjectByName(`bounds:${part.id}`);
     assert.ok(
-      box.position.distanceTo(part.bounds.getCenter(new THREE.Vector3())) < 1e-6,
+      box.position.distanceTo(part.bounds.getCenter(new THREE.Vector3())) <
+        1e-6,
     );
     assert.equal(
       box.material.color.getHex(),
@@ -732,20 +740,11 @@ test('authored screens show live telemetry, handle missing data and release text
     'ALT / R',
     '4.8 KM',
   ]);
-  assert.deepEqual(screen('navigation'), [
-    'TARGET',
-    'VEGA',
-    'DIST',
-    '2.00 LY',
-  ]);
+  assert.deepEqual(screen('navigation'), ['TARGET', 'VEGA', 'DIST', '2.00 LY']);
   let released = 0;
   for (const { mesh } of cockpit.screens) {
     assert.ok(mesh.parent, 'screen follows its authored part');
-    for (const resource of [
-      mesh.geometry,
-      mesh.material,
-      mesh.material.map,
-    ])
+    for (const resource of [mesh.geometry, mesh.material, mesh.material.map])
       resource.addEventListener('dispose', () => released++);
   }
   cockpit.dispose();

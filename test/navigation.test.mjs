@@ -78,6 +78,69 @@ test('navigation speed readout identifies surface and system velocity references
   assert.match(hud.travelReadout.textContent, /WARNING ALIGN SHIP TO TARGET/);
 });
 
+test('third-person flight HUD surfaces target, speed, propulsion, and warnings', () => {
+  const travel = {
+    velocity: 250_000,
+    state: PROPULSION_STATES.CRUISE_TRAVEL,
+    throttle: 0.65,
+    warning: 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH',
+    jumpRangeLy: 5,
+    progress: 0.4,
+  };
+  const hud = {
+    root: { classList: { contains: () => true } },
+    navigation: {
+      candidate: null,
+      destination: { id: 'target', name: 'Target', stars: [] },
+      currentSystem: { name: 'Home' },
+      distanceTo: () => 1.5,
+      isDiscovered: () => true,
+      isWithinJumpRange: () => true,
+    },
+    jumpRangeLy: 5,
+    getTravelStatus: () => travel,
+    readout: { textContent: '' },
+    device: { textContent: '' },
+    controls: { classList: { toggle: (name, value) => (hud.gamepad = value) } },
+    speedPanel: { hidden: true },
+    targetReadout: { hidden: true, textContent: '' },
+    speedNumber: { textContent: '' },
+    speedUnit: { textContent: '' },
+    speedReference: { textContent: '' },
+    propulsionReadout: { hidden: true, textContent: '' },
+    throttlePointer: {
+      getAttribute: () => null,
+      setAttribute: (_name, value) => (hud.pointerTransform = value),
+    },
+    warningReadout: { hidden: true, textContent: '' },
+    hint: { textContent: '' },
+    updateTravelReadout: (_status, compact) => assert.equal(compact, true),
+    positionMarker() {},
+    updateLocalMarkers() {},
+  };
+
+  NavigationHud.prototype.update.call(
+    hud,
+    'gamepad',
+    {},
+    { getAngle: () => 0 },
+    {},
+  );
+
+  assert.equal(hud.speedPanel.hidden, false);
+  assert.equal(hud.speedNumber.textContent, '250000.0');
+  assert.equal(hud.speedUnit.textContent, 'M/S');
+  assert.match(hud.targetReadout.textContent, /DESTINATION Target \/ 1.50 LY/);
+  assert.match(
+    hud.propulsionReadout.textContent,
+    /CRUISE TRAVEL \/ THROTTLE 65%/,
+  );
+  assert.equal(hud.pointerTransform, 'translate(387.6 31.1) rotate(-2.5)');
+  assert.match(hud.warningReadout.textContent, /AUTOMATIC EXIT/);
+  assert.equal(hud.gamepad, true);
+  assert.match(hud.hint.textContent, /LEFT STICK/);
+});
+
 function createUniverse() {
   const systems = [
     system('home', [0, 0, 0], ['G']),
@@ -396,12 +459,21 @@ test('local markers show only the selected destination outside cruise', () => {
   const previousDocument = globalThis.document;
   const container = { append() {} };
   globalThis.document = {
-    createElement: () => ({
-      dataset: {},
-      style: {},
-      classList: { toggle() {} },
-      remove() {},
-    }),
+    createElement: () => {
+      const classes = new Set();
+      return {
+        dataset: {},
+        style: {},
+        classes,
+        classList: {
+          toggle(name, enabled) {
+            if (enabled) classes.add(name);
+            else classes.delete(name);
+          },
+        },
+        remove() {},
+      };
+    },
   };
   try {
     const targets = [
@@ -419,6 +491,13 @@ test('local markers show only the selected destination outside cruise', () => {
         primary: true,
         direction: new THREE.Vector3(0, 0, -1),
         distanceMetres: 10,
+      },
+      {
+        id: 'edge',
+        name: 'Edge',
+        kind: 'PLANET',
+        direction: new THREE.Vector3(1, -0.5, -0.1),
+        distanceMetres: 15,
       },
     ];
     const hud = {
@@ -441,6 +520,8 @@ test('local markers show only the selected destination outside cruise', () => {
     assert.equal(hud.localMarkers.get('other').hidden, true);
     update('Cruise travel', 'target');
     assert.equal(hud.localMarkers.get('other').hidden, false);
+    assert.equal(hud.localMarkers.get('edge').classes.has('is-right'), true);
+    assert.equal(hud.localMarkers.get('edge').classes.has('is-low'), true);
     update('Cooldown', null);
     assert.equal(hud.localMarkers.get('target').hidden, true);
     targets.splice(0, 1);
