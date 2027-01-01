@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Asteroid rendering regression</title>
+  </head>
+  <body>
+    <script type="module">
+      import * as THREE from 'three';
+      import { World } from '../src/engine/ecs/world.js';
+      import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
+      import { AsteroidFieldRenderer } from '../src/game/universe/asteroidFieldRenderer.js';
+      import { fieldToWorld } from '../src/game/universe/asteroidField.js';
+
+      window.asteroidGpuProbe = (async () => {
+        const scene = new THREE.Scene();
+        scene.add(new THREE.AmbientLight(0xffffff, 1));
+        const camera = new THREE.PerspectiveCamera(60, 640 / 360, 1, 10000);
+        const glRenderer = new THREE.WebGLRenderer({
+          preserveDrawingBuffer: true,
+        });
+        glRenderer.setSize(640, 360);
+        document.body.append(glRenderer.domElement);
+        const world = new World();
+        const origin = new FloatingOriginSystem(world, { automatic: false });
+        const stream = new AsteroidFieldRenderer(scene, origin);
+        stream.setSystem({
+          asteroidBelts: [],
+          planets: [{ id: 'planet', radiusKm: 6000 }],
+          rings: [
+            {
+              id: 'ring',
+              seed: 99,
+              parentPlanetId: 'planet',
+              innerRadiusPlanetRadii: 1.3,
+              outerRadiusPlanetRadii: 2,
+              inclinationRad: 0.1,
+              composition: 'icy',
+            },
+          ],
+        });
+        const observer = new THREE.Vector3(10_000_000, 0, 0);
+        const centre = () => new THREE.Vector3();
+        stream.update(observer, 0, centre);
+        const entry = stream.fields[0];
+        const nearest = entry.asteroids
+          .map((asteroid) => ({
+            asteroid,
+            position: new THREE.Vector3(
+              ...fieldToWorld(entry.field, asteroid.position),
+            ),
+          }))
+          .sort(
+            (a, b) =>
+              a.position.distanceTo(observer) - b.position.distanceTo(observer),
+          )[0];
+        camera.position.copy(observer);
+        camera.lookAt(nearest.position);
+        camera.updateMatrixWorld(true);
+        const gl = glRenderer.getContext();
+        const pixels = () => {
+          const result = new Uint8Array(640 * 360 * 4);
+          gl.readPixels(0, 0, 640, 360, gl.RGBA, gl.UNSIGNED_BYTE, result);
+          return result;
+        };
+        stream.group.visible = false;
+        glRenderer.render(scene, camera);
+        const without = pixels();
+        stream.group.visible = true;
+        glRenderer.render(scene, camera);
+        const withRocks = pixels();
+        let changedPixels = 0;
+        for (let i = 0; i < without.length; i += 4) {
+          if (
+            without[i] !== withRocks[i] ||
+            without[i + 1] !== withRocks[i + 1] ||
+            without[i + 2] !== withRocks[i + 2]
+          )
+            changedPixels++;
+        }
+        const profile = (name, move) => {
+          const samples = [];
+          let min = Infinity;
+          let max = 0;
+          for (let i = 0; i < 80; i++) {
+            move(i);
+            camera.position.copy(observer);
+            const start = performance.now();
+            stream.update(observer, i * 1440, centre);
+            glRenderer.render(scene, camera);
+            gl.finish();
+            if (i >= 20) samples.push(performance.now() - start);
+            min = Math.min(min, entry.asteroids.length);
+            max = Math.max(max, entry.asteroids.length);
+          }
+          samples.sort((a, b) => a - b);
+          return {
+            name,
+            minAsteroids: min,
+            maxAsteroids: max,
+            meanMs: samples.reduce((a, b) => a + b, 0) / samples.length,
+            p95Ms: samples[Math.floor(samples.length * 0.95)],
+          };
+        };
+        const performanceSamples = [
+          profile('stationary', () => {}),
+          profile('flying 1200 m/s at 60 Hz', () => {
+            observer.z += 20;
+          }),
+          profile('turning stationary', () => {
+            camera.rotateY(0.02);
+          }),
+        ];
+        const extension = gl.getExtension('WEBGL_debug_renderer_info');
+        const gpu = extension
+          ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)
+          : gl.getParameter(gl.RENDERER);
+        const result = { changedPixels, gpu, performanceSamples };
+        stream.dispose();
+        origin.dispose();
+        world.dispose();
+        glRenderer.dispose();
+        return result;
+      })();
+    </script>
+  </body>
+</html>

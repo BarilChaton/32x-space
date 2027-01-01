@@ -87,6 +87,7 @@ import {
   savedFloraAppearanceVersion,
 } from './planetaryFlora.js';
 import { validateCatalogueFloraAssets } from './planetaryFloraRenderer.js';
+import { AsteroidFieldRenderer } from '../universe/asteroidFieldRenderer.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -537,6 +538,10 @@ export class PlanetaryExplorationEnvironment {
         velocityReference: telemetry.velocityReference,
       };
     };
+    this.asteroidFields = new AsteroidFieldRenderer(
+      this.engine.scene,
+      this.travel.floatingOrigin,
+    );
     this.system = this.engine.world.addSystem({
       fixedUpdate: (delta) => {
         this.updateCollisionCover();
@@ -546,6 +551,20 @@ export class PlanetaryExplorationEnvironment {
       },
       update: (delta, _input, alpha) => {
         this.updateExploration();
+        const record = this.travel.currentPresentation;
+        this.asteroidFields.setSystem(record?.solarSystem ?? null);
+        if (record) {
+          const observer = this.surface?.onFoot ? flight.player : flight.entity;
+          this.asteroidFields.update(
+            this.engine.renderSystem.getInterpolatedTransform(observer, alpha)
+              .position,
+            record.elapsed,
+            (field) =>
+              field.parentId
+                ? this.getRenderBodyPosition(field.parentId, alpha)
+                : this.travel.floatingOrigin.origin.clone().negate(),
+          );
+        }
         this.trafficVisuals.update(delta);
         this.starterStation?.update(alpha);
         this.stationVisuals.update(
@@ -2831,6 +2850,7 @@ export class PlanetaryExplorationEnvironment {
       this.engine.world.removeSystem(this.productionSystem);
     }
     this.releasePlanetFrame();
+    this.asteroidFields?.dispose();
     this.terrain?.dispose();
     this.stationVisuals?.dispose();
     this.starterStation?.dispose();

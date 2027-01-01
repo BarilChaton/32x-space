@@ -48,6 +48,16 @@ import {
   createPlanetTerrainDescriptor,
 } from '../src/game/planets/planetaryTerrain.js';
 import { planetaryRotation } from '../src/game/planets/planetaryReferenceFrame.js';
+import {
+  PlayerControllerComponent,
+  PilotSeatComponent,
+} from '../src/engine/controllers/controllerOwnership.js';
+import {
+  asteroidFields,
+  nearbyAsteroids,
+  worldToField,
+} from '../src/game/universe/asteroidField.js';
+import { METRES_PER_UNIT } from '../src/engine/coordinates/astronomicalCoordinates.js';
 
 const STEP = 1 / 60;
 
@@ -331,6 +341,123 @@ function measure(game, stationId) {
     offset: astronomical.relativeTo(station.position),
   };
 }
+
+test('asteroid debug teleport is guarded and arrives clear, facing a generated rock', async () => {
+  const game = await createGame();
+  try {
+    const { demo, travel, ship } = game;
+    demo.engine.coordinates = travel.engine.coordinates;
+    game.universe.stations = [];
+    const system = travel.currentPresentation.solarSystem;
+    system.asteroidBelts = [
+      {
+        id: 'test-belt',
+        seed: 123,
+        innerRadiusAu: 2,
+        outerRadiusAu: 3,
+        inclinationRad: 0.1,
+        composition: 'rocky',
+      },
+    ];
+    system.rings = [];
+    assert.throws(
+      () => debugTeleport(demo, { kind: 'asteroid-field' }),
+      /Board the ship/,
+    );
+    const pilot = travel.world.addComponent(
+      travel.flight.player,
+      new PlayerControllerComponent('walk'),
+    );
+    pilot.seat = ship;
+    pilot.target = ship;
+    const seat = travel.world.addComponent(ship, new PilotSeatComponent());
+    seat.occupant = travel.flight.player;
+    assert.match(
+      debugTeleport(demo, { kind: 'asteroid-field' }),
+      /stellar asteroid belt/,
+    );
+    const position = travel.world
+      .getComponent(ship, AstronomicalPositionComponent)
+      .position.toVector3();
+    const astronomical = travel.world.getComponent(
+      ship,
+      AstronomicalPositionComponent,
+    ).position;
+    for (const body of travel.currentPresentation.presentation.safetyBodies(
+      travel.currentPresentation.elapsed,
+      travel.currentPresentation.elapsed,
+    )) {
+      assert.ok(
+        astronomical.distanceTo(body.position) > body.radiusMetres + 1000,
+      );
+    }
+    const field = asteroidFields(system)[0];
+    const local = worldToField(field, position.toArray());
+    const rocks = nearbyAsteroids(field, local);
+    assert.ok(rocks.length > 0);
+    const clearance = travel.world
+      .getComponent(ship, VehicleCollisionComponent)
+      .halfExtents.length();
+    assert.ok(
+      rocks.every(
+        (rock) =>
+          new THREE.Vector3(...rock.position).distanceTo(
+            new THREE.Vector3(...local),
+          ) >
+          rock.size + clearance + 49,
+      ),
+    );
+    assert.ok(position.length() >= 2 * METRES_PER_UNIT.au);
+    const shipPosition = game.transform.position.clone();
+    assert.ok(shipPosition.length() < 2000, 'arrival rebases near the ship');
+    const asteroidWorld = rocks.map((rock) =>
+      new THREE.Vector3(...rock.position).sub(new THREE.Vector3(...local)),
+    );
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(
+      game.transform.rotation,
+    );
+    const fieldForward = new THREE.Vector3(
+      ...worldToField(field, forward.toArray()),
+    );
+    assert.ok(
+      asteroidWorld.some((offset) => {
+        const direction = offset.clone().normalize();
+        return direction.dot(fieldForward) > 0.999 && offset.length() < 1000;
+      }),
+    );
+    demo.stationDocking = { busy: true };
+    assert.throws(
+      () => debugTeleport(demo, { kind: 'asteroid-field' }),
+      /finish any drive/,
+    );
+    demo.stationDocking.busy = false;
+    system.asteroidBelts = [];
+    assert.throws(
+      () => debugTeleport(demo, { kind: 'asteroid-field' }),
+      /No asteroid fields/,
+    );
+    assert.deepEqual(game.transform.position.toArray(), shipPosition.toArray());
+    const planet = system.planets[0];
+    system.rings = [
+      {
+        id: 'test-ring',
+        seed: 33,
+        parentPlanetId: planet.id,
+        innerRadiusPlanetRadii: 1.4,
+        outerRadiusPlanetRadii: 2,
+        inclinationRad: 0.1,
+        composition: 'icy',
+      },
+    ];
+    assert.throws(
+      () => debugTeleport(demo, { kind: 'asteroid-field' }),
+      /planetary ring.*unavailable/,
+    );
+    assert.deepEqual(game.transform.position.toArray(), shipPosition.toArray());
+  } finally {
+    game.dispose();
+  }
+});
 
 test('generated station teleports hold position after an interstellar jump', async () => {
   const game = await createGame();

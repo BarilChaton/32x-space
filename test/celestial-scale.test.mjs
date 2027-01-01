@@ -143,6 +143,42 @@ test('floating-origin rebasing preserves celestial positions relative to the cam
   world.dispose();
 });
 
+test('belt rings stay centred on the system origin across updates and rebases', () => {
+  const solarSystem = createSolarSystem();
+  solarSystem.asteroidBelts.push({
+    id: 'scale-belt',
+    innerRadiusAu: 2,
+    outerRadiusAu: 3,
+    inclinationRad: 0.1,
+  });
+  const world = new World();
+  const origin = new FloatingOriginSystem(world, { automatic: false });
+  const environment = new InterstellarSystemEnvironment({
+    scene: new THREE.Scene(),
+    solarSystem,
+    coordinates: new AstronomicalCoordinateSystem(),
+    floatingOrigin: origin,
+  });
+  const belt = environment.meshes.get('scale-belt');
+  assert.equal(belt.geometry.parameters.innerRadius, 2 * METRES_PER_AU);
+  assert.equal(belt.geometry.parameters.outerRadius, 3 * METRES_PER_AU);
+  assert.equal(belt.rotation.x, Math.PI / 2 + 0.1);
+  for (const time of [0, 1000]) {
+    environment.update(time);
+    assert.deepEqual(belt.position.toArray(), [0, 0, 0]);
+  }
+  origin.rebase(new THREE.Vector3(100, -25, 50));
+  environment.update(2000);
+  const beltCenter = belt.getWorldPosition(new THREE.Vector3());
+  const starCenter = environment.meshes
+    .get('scale-star')
+    .getWorldPosition(new THREE.Vector3());
+  assert.ok(beltCenter.distanceTo(starCenter) < 1e-9);
+  environment.dispose();
+  origin.dispose();
+  world.dispose();
+});
+
 test('a newly prepared system starts in the existing floating origin', () => {
   const world = new World();
   const origin = new FloatingOriginSystem(world, { automatic: false });

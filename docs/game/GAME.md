@@ -55,6 +55,23 @@ Tiny physical bodies use a two-internal-pixel point representation; this is a
 visibility aid, not an exaggerated mesh radius. Diagnostics and terrain tuning
 are collapsed by default. Landing/exit rejection messages appear in the HUD.
 
+### Asteroid fields (visual preview)
+
+Generated stellar belts and planetary rings stream low-poly asteroids within
+approximately 5 km of the observer. Their placement and rotation derive from
+the field seed and existing system simulation time; no asteroid data is saved.
+Planetary ring asteroids translate with their parent and share the inclination
+of the decorative ring. They do not rotate with the planet's surface.
+
+Asteroids are **visual only**: ships pass through them and there is no mining.
+The local map and cruise do not yet target fields. In the debug menu (the key
+below Escape), **TELEPORT TO FIELD** locates the nearest field by its bounds
+and visits a stellar belt when that is the nearest. The ship must be boarded,
+undocked, and in conventional flight. The button reports when no field exists.
+Planetary-ring teleport is disabled when a ring is nearest: its moving-frame
+handoff is not yet safe. Existing system simulation time is restored on load,
+but revisiting a system currently restarts its local time.
+
 ## Destination loading and rendering
 
 GAME reuses the connected exploration composition in

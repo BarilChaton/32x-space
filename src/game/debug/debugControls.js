@@ -24,6 +24,14 @@ import {
 import { planetaryRotation } from '../planets/planetaryReferenceFrame.js';
 import { isFloraEligibleBody } from '../planets/planetaryFlora.js';
 import { getStationDestination } from '../stations/stationPositions.js';
+import {
+  PlayerControllerComponent,
+  PilotSeatComponent,
+} from '../../engine/controllers/controllerOwnership.js';
+import {
+  debugAsteroidArrival,
+  nearestDebugAsteroidField,
+} from './debugAsteroidFields.js';
 
 /**
  * Available destinations in the currently active star system.
@@ -218,6 +226,41 @@ export function debugTeleport(demo, target) {
 
   if (!record || !transform || !flight || !collision || !target) {
     throw new Error('Teleport destination unavailable.');
+  }
+
+  if (target.kind === 'asteroid-field') {
+    const pilot = world.getComponent(
+      travel.flight.player,
+      PlayerControllerComponent,
+    );
+    const seat = world.getComponent(ship, PilotSeatComponent);
+    if (
+      pilot?.seat !== ship ||
+      pilot.target !== ship ||
+      seat?.occupant !== travel.flight.player
+    ) {
+      throw new Error('Board the ship before teleporting.');
+    }
+    const nearest = nearestDebugAsteroidField(demo);
+    if (!nearest) throw new Error('No asteroid fields in this system.');
+    if (nearest.field.kind === 'ring') {
+      throw new Error(
+        'The nearest field is a planetary ring. Ring teleport is unavailable until its moving reference frame is supported.',
+      );
+    }
+    const arrival = debugAsteroidArrival(
+      demo,
+      nearest,
+      collision.halfExtents.length(),
+    );
+    applyDebugArrival(demo, {
+      ...arrival,
+      velocity: new THREE.Vector3(),
+      time: record.elapsed,
+      bodyId: null,
+      body: null,
+    });
+    return 'Teleported near a stellar asteroid belt. Asteroids are visual-only.';
   }
 
   const station =
@@ -460,6 +503,28 @@ export function debugTeleport(demo, target) {
       direction,
     );
 
+  applyDebugArrival(demo, { position, rotation, velocity, time, bodyId, body });
+
+  if (arrival) {
+    return (
+      `Teleported above the verified landing site on ${target.label}. ` +
+      'Press L to land, then leave the ship. The flora patch is about ' +
+      `${Math.round(arrival.patchDistance)} m ahead of the ship's nose.`
+    );
+  }
+
+  return `Teleported near ${target.label}.`;
+}
+
+function applyDebugArrival(
+  demo,
+  { position, rotation, velocity, time, bodyId, body },
+) {
+  const { travel } = demo;
+  const world = demo.engine.world;
+  const ship = travel.flight.entity;
+  const transform = world.getComponent(ship, TransformComponent);
+  const flight = world.getComponent(ship, SpaceshipFlightComponent);
   demo.releasePlanetFrame();
 
   demo.dynamics.gravityVelocity.set(0, 0, 0);
@@ -484,11 +549,12 @@ export function debugTeleport(demo, target) {
   });
 
   demo.frameBodyId = bodyId;
-  demo.frameBodyPosition = body.position.clone();
+  demo.frameBodyPosition = body?.position.clone() ?? null;
   demo.frameBodyElapsed = time;
   demo.initialFrameCapture = false;
 
   if (
+    bodyId &&
     demo.terrain.bodyById?.has(bodyId) &&
     demo.terrain.selectedBody?.id !== bodyId
   ) {
@@ -507,16 +573,6 @@ export function debugTeleport(demo, target) {
   );
 
   demo.physics.setPose(ship, transform.position, transform.rotation);
-
-  if (arrival) {
-    return (
-      `Teleported above the verified landing site on ${target.label}. ` +
-      'Press L to land, then leave the ship. The flora patch is about ' +
-      `${Math.round(arrival.patchDistance)} m ahead of the ship's nose.`
-    );
-  }
-
-  return `Teleported near ${target.label}.`;
 }
 
 /**

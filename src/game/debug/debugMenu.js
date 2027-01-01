@@ -6,6 +6,7 @@ import {
   nearestActiveFloraCollider,
   startingFloraDestination,
 } from './debugControls.js';
+import { nearestDebugAsteroidField } from './debugAsteroidFields.js';
 
 const CONTEXT = 'debug.overlay';
 
@@ -111,6 +112,14 @@ export class DebugMenu {
         </button>
       </div>
 
+      <label>NEAREST ASTEROID FIELD</label>
+      <div class="debug-row">
+        <button type="button" data-action="teleport-asteroids">
+          TELEPORT TO FIELD
+        </button>
+        <span data-asteroid-status aria-live="polite"></span>
+      </div>
+
       <label>
         VERIFIED STARTING FLORA PATCH
       </label>
@@ -195,6 +204,10 @@ export class DebugMenu {
     document.body.append(this.root);
 
     this.destination = this.root.querySelector('#debug-destination');
+    this.asteroidTeleport = this.root.querySelector(
+      '[data-action="teleport-asteroids"]',
+    );
+    this.asteroidStatus = this.root.querySelector('[data-asteroid-status]');
 
     this.speed = this.root.querySelector('#debug-speed');
 
@@ -285,6 +298,15 @@ export class DebugMenu {
           this.write(`ERROR: ${error.message}`);
         }
       });
+
+    this.asteroidTeleport.addEventListener('click', () => {
+      try {
+        this.write(debugTeleport(this.demo, { kind: 'asteroid-field' }));
+        this.updateAsteroidTeleport();
+      } catch (error) {
+        this.write(`ERROR: ${error.message}`);
+      }
+    });
 
     this.root
       .querySelector('[data-action="find-flora"]')
@@ -386,6 +408,16 @@ export class DebugMenu {
         : `${patch.label} - jump to ${patch.systemName} first.`;
   }
 
+  updateAsteroidTeleport() {
+    const nearest = nearestDebugAsteroidField(this.demo);
+    this.asteroidTeleport.disabled = !nearest || nearest.field.kind === 'ring';
+    this.asteroidStatus.textContent = !nearest
+      ? 'No asteroid fields in the current system.'
+      : nearest.field.kind === 'ring'
+        ? 'Nearest: planetary ring. Teleport unavailable until moving-frame support is implemented.'
+        : 'Nearest: stellar belt. Asteroids are visual-only.';
+  }
+
   updateFloraTeleport() {
     this.floraTeleport.disabled =
       !this.floraWorlds[Number(this.floraSelect.value)]?.inCurrentSystem;
@@ -430,6 +462,7 @@ export class DebugMenu {
       this.showFloraWorlds([]);
       this.floraStatus.textContent = 'Press SEARCH to scan.';
       this.showStartingPatch();
+      this.updateAsteroidTeleport();
 
       debugDestinations(this.demo).forEach((item, index) => {
         const option = document.createElement('option');

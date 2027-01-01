@@ -218,18 +218,9 @@ export class InterstellarSystemEnvironment {
       const body = this.bodies.get(id);
       if (!body) {
         const ring = this.solarSystem.rings.find((item) => item.id === id);
-        const belt = this.solarSystem.asteroidBelts.find(
-          (item) => item.id === id,
-        );
         if (ring) {
           const parentPosition = positions.get(ring.parentPlanetId);
           if (parentPosition) mesh.position.fromArray(scaleAu(parentPosition));
-        } else if (belt) {
-          mesh.position.set(
-            ((belt.innerRadiusAu + belt.outerRadiusAu) / 2) * METRES_PER_AU,
-            0,
-            0,
-          );
         }
         continue;
       }
