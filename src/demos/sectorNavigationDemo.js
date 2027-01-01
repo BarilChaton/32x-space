@@ -254,7 +254,6 @@ export class SectorNavigationDemo {
           acceleration: 500_000_000,
           deceleration: 500_000_000,
           maximumSpeed: 5_000_000_000,
-          minimumEngagementDistance: METRES_PER_AU * 0.02,
           arrivalSafetyDistance: METRES_PER_AU * 0.03,
           steeringDegreesPerSecond: 8,
           metresPerLocalUnit: this.metresPerLocalUnit,
@@ -627,7 +626,19 @@ export class SectorNavigationDemo {
     if (!presentation) return [];
     const currentTime = presentation.elapsed;
     const nextTime = currentTime + delta * this.simulationRate;
-    return presentation.presentation.safetyBodies(currentTime, nextTime);
+    const bodies = presentation.presentation.safetyBodies(
+      currentTime,
+      nextTime,
+    );
+    for (const station of this.universe.stations ?? []) {
+      if (station.systemId !== presentation.system.id) continue;
+      const current = getStationDestination(presentation, station, currentTime);
+      const next = getStationDestination(presentation, station, nextTime);
+      if (current && next) {
+        bodies.push({ ...current, nextPosition: next.position });
+      }
+    }
+    return bodies;
   }
 
   updateLocalTargeting() {

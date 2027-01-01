@@ -19,7 +19,9 @@ const DEFAULT_CONFIG = Object.freeze({
   acceleration: 25_000,
   deceleration: 40_000,
   maximumSpeed: 250_000,
-  minimumEngagementDistance: 50_000,
+  initialSpeed: 0,
+  proximityAccelerationFactor: 0,
+  activationSafetySeconds: 1 / 60,
   minimumDepartureAltitude: 1_000,
   stationArrivalDistance: 100_000,
   arrivalSafetyDistance: 20_000,
@@ -126,10 +128,6 @@ export class CruiseDriveSystem {
     if (direction && !direction.isVector3) {
       throw new TypeError('Cruise direction must be a Vector3.');
     }
-    if (!target && (!direction || direction.lengthSq() === 0)) {
-      drive.warning = 'SELECT A DESTINATION OR DIRECTION';
-      return false;
-    }
     const position = this.getPosition(entity);
     if (!(position.position instanceof SegmentedPosition)) {
       throw new TypeError(
@@ -140,16 +138,6 @@ export class CruiseDriveSystem {
       ? this.destinationPosition(target, position.frameId)
       : null;
     const station = target?.kind === 'station';
-    const distance = target ? position.position.distanceTo(targetPosition) : 0;
-    if (
-      target &&
-      (station
-        ? distance <= this.config.stationArrivalDistance
-        : distance < this.config.minimumEngagementDistance)
-    ) {
-      drive.warning = 'TOO CLOSE TO ENGAGE CRUISE';
-      return false;
-    }
     const surface = this.getDepartureSurface(entity);
     const forward = FORWARD.clone()
       .applyQuaternion(
@@ -176,12 +164,28 @@ export class CruiseDriveSystem {
       return false;
     }
     if (
+      safetyBodies.some((body) =>
+        this.isWithinBrakingDistance(
+          body,
+          position.position,
+          forward,
+          this.config.initialSpeed,
+          this.config.activationSafetySeconds,
+          null,
+        ),
+      )
+    ) {
+      drive.warning = 'CRUISE PATH TOO CLOSE TO OBSTRUCTION';
+      return false;
+    }
+    if (
       station &&
       this.isStationPathObstructed(
         position,
         targetPosition,
         departureBody,
         safetyBodies,
+        target.id,
       )
     ) {
       drive.warning = 'CRUISE PATH OBSTRUCTED';
@@ -338,6 +342,7 @@ export class CruiseDriveSystem {
           drive.progress = 0;
           const target = this.targets.get(entity);
           if (target) target.departing = true;
+          drive.cruiseSpeed = this.config.initialSpeed;
         }
       } else if (isCruising(drive.state)) {
         this.advanceCruise(entity, delta);
@@ -394,6 +399,7 @@ export class CruiseDriveSystem {
         targetPosition,
         targetState.departureBody,
         safetyBodies,
+        target.id,
       )
     ) {
       this.disengage(entity, 'CRUISE PATH OBSTRUCTED');
@@ -430,10 +436,12 @@ export class CruiseDriveSystem {
         ? this.config.stationArrivalDistance
         : Math.max(0, target.radiusMetres ?? 0) + this.getAdditionalClearance();
       if (targetOffset.length() <= safeDistance) {
-        if (!station)
+        if (!station && !this.config.proximityEnabled)
           this.pushOutsideSafetyBoundary(entity, targetOffset, safeDistance);
-        this.finishArrival(entity, station ? targetVelocity : null);
-        return;
+        if (!this.config.proximityEnabled) {
+          this.finishArrival(entity, station ? targetVelocity : null);
+          return;
+        }
       }
       const brakingDistance =
         drive.cruiseSpeed ** 2 / (2 * this.config.deceleration);
@@ -527,6 +535,21 @@ export class CruiseDriveSystem {
         );
       }
     }
+    const acceleration =
+      this.config.proximityEnabled && this.config.proximityAccelerationFactor > 0
+        ? Math.min(
+            this.config.acceleration,
+            Math.max(this.config.proximityMinimumSpeed, drive.cruiseSpeed) *
+              this.config.proximityAccelerationFactor,
+          )
+        : this.config.acceleration;
+    const predictedSpeed =
+      targetState?.cancelling || !this.config.proximityEnabled
+        ? drive.cruiseSpeed
+        : Math.max(
+            drive.cruiseSpeed,
+            Math.min(speedLimit, drive.cruiseSpeed + acceleration * delta),
+          );
     const approachingBody = safetyBodies.find(
       (body) =>
         body.id !== targetState?.departureBody &&
@@ -536,13 +559,18 @@ export class CruiseDriveSystem {
           body,
           positionComponent.position,
           forward,
-          drive.cruiseSpeed,
+          predictedSpeed,
           delta,
           carryStep,
         ),
     );
     if (approachingBody && !targetState?.cancelling) {
-      this.disengage(entity, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+      this.disengage(entity, 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH');
+      if (approachingBody.kind === 'station') {
+        targetState.exitStationVelocity = approachingBody.nextPosition
+          .relativeTo(approachingBody.position)
+          .multiplyScalar(1 / delta);
+      }
     }
     if (this.config.proximityEnabled && !targetState?.cancelling) {
       drive.state =
@@ -581,7 +609,7 @@ export class CruiseDriveSystem {
           )
         : Math.min(
             desiredSpeed,
-            drive.cruiseSpeed + this.config.acceleration * delta,
+            drive.cruiseSpeed + acceleration * delta,
           );
     flight.speed = drive.cruiseSpeed;
     if (targetState?.cancelling && drive.cruiseSpeed === 0) {
@@ -595,31 +623,34 @@ export class CruiseDriveSystem {
         : distance;
     let hitSafetyBoundary = false;
     let hitDestinationBoundary = false;
+    let boundaryBody = null;
     let earliestFraction = 1;
     if (station) {
       const movement = nextTargetPosition
         .relativeTo(targetPosition)
         .addScaledVector(forward, -boundedDistance)
         .sub(carryStep);
-      const fraction = segmentSphereEntryFraction(
-        targetOffset,
-        movement,
-        safeDistance,
-      );
+      const fraction =
+        targetOffset.length() <= safeDistance && targetOffset.dot(movement) > 0
+          ? null
+          : segmentSphereEntryFraction(targetOffset, movement, safeDistance);
       if (fraction !== null) {
         earliestFraction = fraction;
         hitDestinationBoundary = true;
       }
     }
     for (const body of safetyBodies) {
-      if (body.id === targetState?.departureBody) {
-        const outward = positionComponent.position.relativeTo(body.position);
-        const relativeMovement = forward
-          .clone()
-          .multiplyScalar(boundedDistance)
-          .add(carryStep)
-          .sub(body.nextPosition.relativeTo(body.position));
-        if (outward.dot(relativeMovement) > 0) continue;
+      const outward = positionComponent.position.relativeTo(body.position);
+      const relativeShipMovement = forward
+        .clone()
+        .multiplyScalar(boundedDistance)
+        .add(carryStep)
+        .sub(body.nextPosition.relativeTo(body.position));
+      if (
+        outward.length() <= this.safetyRadius(body) &&
+        outward.dot(relativeShipMovement) > 0
+      ) {
+        continue;
       }
       const relativeStart = body.position.relativeTo(
         positionComponent.position,
@@ -631,12 +662,18 @@ export class CruiseDriveSystem {
       const entryFraction = segmentSphereEntryFraction(
         relativeStart,
         relativeMovement,
-        body.safetyRadiusMetres + this.getAdditionalClearance(),
+        this.safetyRadius(body),
       );
       if (entryFraction === null || entryFraction > earliestFraction) continue;
       earliestFraction = entryFraction;
       hitSafetyBoundary = true;
       hitDestinationBoundary = body.id === targetState?.destinationId;
+      boundaryBody = body;
+    }
+    if (boundaryBody?.kind === 'station' && delta > 0) {
+      targetState.exitStationVelocity = boundaryBody.nextPosition
+        .relativeTo(boundaryBody.position)
+        .multiplyScalar(1 / delta);
     }
     boundedDistance *= earliestFraction;
     if (boundedDistance <= 0) {
@@ -645,7 +682,10 @@ export class CruiseDriveSystem {
       } else if (hitSafetyBoundary) {
         this.disengage(
           entity,
-          drive.warning ?? 'CELESTIAL SAFETY BOUNDARY APPROACH',
+          drive.warning ??
+            (this.config.proximityEnabled
+              ? 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH'
+              : 'CELESTIAL SAFETY BOUNDARY APPROACH'),
         );
         if (this.config.proximityEnabled) this.finishDisengage(entity);
       } else if (station) {
@@ -669,11 +709,15 @@ export class CruiseDriveSystem {
       return;
     }
     if (hitSafetyBoundary) {
-      if (hitDestinationBoundary) this.finishArrival(entity);
+      if (hitDestinationBoundary)
+        this.finishArrival(entity, station ? targetVelocity : null);
       else {
         this.disengage(
           entity,
-          drive.warning ?? 'CELESTIAL SAFETY BOUNDARY APPROACH',
+          drive.warning ??
+            (this.config.proximityEnabled
+              ? 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH'
+              : 'CELESTIAL SAFETY BOUNDARY APPROACH'),
         );
         if (this.config.proximityEnabled) this.finishDisengage(entity);
       }
@@ -718,6 +762,7 @@ export class CruiseDriveSystem {
 
   finishDisengage(entity) {
     const drive = this.getDrive(entity);
+    const stationVelocity = this.targets.get(entity)?.exitStationVelocity;
     drive.cruiseSpeed = 0;
     drive.cruiseInfluenceName = null;
     drive.cruiseLockName = null;
@@ -728,11 +773,15 @@ export class CruiseDriveSystem {
     this.elapsed.delete(entity);
     this.targets.delete(entity);
     this.setExternalMovement(entity, false);
-    this.onExit(entity, null);
+    if (stationVelocity) this.onStationArrival(entity, stationVelocity);
+    else this.onExit(entity, null);
   }
 
   finishArrival(entity, stationVelocity = null) {
     const drive = this.getDrive(entity);
+    if (this.config.proximityEnabled && !drive.warning) {
+      drive.warning = 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH';
+    }
     drive.cruiseSpeed = 0;
     drive.cruiseInfluenceName = null;
     drive.cruiseLockName = null;
@@ -858,6 +907,7 @@ export class CruiseDriveSystem {
       return {
         id: body.id,
         name: body.name ?? body.id,
+        kind: body.kind,
         radiusMetres: body.radiusMetres,
         safetyRadiusMetres: body.safetyRadiusMetres ?? body.radiusMetres,
         position: this.destinationPosition(
@@ -872,7 +922,19 @@ export class CruiseDriveSystem {
     });
   }
 
-  isStationPathObstructed(position, destination, departureBody, bodies) {
+  safetyRadius(body) {
+    return body.kind === 'station'
+      ? this.config.stationArrivalDistance
+      : body.safetyRadiusMetres + this.getAdditionalClearance();
+  }
+
+  isStationPathObstructed(
+    position,
+    destination,
+    departureBody,
+    bodies,
+    destinationId,
+  ) {
     const offset = destination.relativeTo(position.position);
     const distance = offset.length();
     if (distance <= this.config.stationArrivalDistance) return false;
@@ -880,11 +942,11 @@ export class CruiseDriveSystem {
       (distance - this.config.stationArrivalDistance) / distance,
     );
     return bodies.some((body) => {
+      if (body.kind === 'station' && body.id === destinationId) return false;
       const relative = body.position.relativeTo(position.position);
       if (
-        body.id === departureBody &&
-        relative.length() <
-          body.safetyRadiusMetres + this.getAdditionalClearance() &&
+        (body.id === departureBody || body.kind === 'station') &&
+        relative.length() < this.safetyRadius(body) &&
         relative.dot(path) < 0
       )
         return false;
@@ -892,7 +954,7 @@ export class CruiseDriveSystem {
         segmentSphereEntryFraction(
           relative,
           path.clone().negate(),
-          body.safetyRadiusMetres + this.getAdditionalClearance(),
+          this.safetyRadius(body),
         ) !== null
       );
     });
@@ -906,10 +968,16 @@ export class CruiseDriveSystem {
     const relativePosition = body.position.relativeTo(shipPosition);
     const relativeVelocity = bodyVelocity.addScaledVector(forward, -speed);
     if (carryStep) relativeVelocity.addScaledVector(carryStep, -1 / delta);
+    if (
+      relativePosition.length() <= this.safetyRadius(body) &&
+      relativePosition.dot(relativeVelocity) > 0
+    ) {
+      return false;
+    }
     const contactTime = timeToSphereEntry(
       relativePosition,
       relativeVelocity,
-      body.safetyRadiusMetres + this.getAdditionalClearance(),
+      this.safetyRadius(body),
     );
     return (
       contactTime !== null &&
@@ -1036,6 +1104,7 @@ function validateConfig(config) {
   if (
     config.chargingSeconds < 0 ||
     config.maximumSpeed <= 0 ||
+    config.initialSpeed > config.maximumSpeed ||
     config.acceleration <= 0 ||
     config.deceleration <= 0 ||
     config.metresPerLocalUnit <= 0 ||

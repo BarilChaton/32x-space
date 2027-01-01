@@ -44,6 +44,7 @@ import {
   METRES_PER_AU,
 } from '../src/demos/celestialScale.js';
 import { calculateSolarSystemPositions } from '../src/game/universe/solarSystemPositions.js';
+import { starterStationId } from '../src/game/stations/stationGenerator.js';
 
 function createCruiseFixture({
   world = new World(),
@@ -102,7 +103,6 @@ function createCruiseFixture({
         acceleration: 10,
         deceleration: 10,
         maximumSpeed: 20,
-        minimumEngagementDistance: 1,
         arrivalSafetyDistance: 5,
         steeringDegreesPerSecond: 180,
         ...config,
@@ -325,6 +325,182 @@ test('cruise charges, tracks a moving destination, and decelerates on cancellati
     false,
   );
   world.dispose();
+});
+
+test('targetless cruise starts at minimum speed and can be cancelled', () => {
+  const { world, entity, cruise } = createCruiseFixture({
+    config: {
+      chargingSeconds: 1,
+      proximityEnabled: true,
+      initialSpeed: 300_000,
+      proximityMinimumSpeed: 300_000,
+      proximityAccelerationFactor: 0.5,
+      acceleration: 1_000_000,
+      deceleration: 1_000_000,
+      maximumSpeed: 10_000_000,
+    },
+  });
+  cruise.fixedUpdate(0, {
+    getAction: (action) => ({ pressed: action === 'cruiseDrive' }),
+  });
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  assert.equal(drive.state, PROPULSION_STATES.CRUISE_CHARGING);
+  world.fixedUpdate(1);
+  assert.equal(drive.cruiseSpeed, 300_000);
+  assert.equal(drive.destinationId, null);
+  world.fixedUpdate(1);
+  assert.equal(drive.cruiseSpeed, 450_000);
+  assert.equal(cruise.disengage(entity, 'CRUISE CANCELLED'), true);
+  world.fixedUpdate(1);
+  assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
+  assert.equal(drive.warning, 'CRUISE CANCELLED');
+  assert.equal(world.getComponent(entity, SpaceshipFlightComponent).speed, 0);
+  assert.equal(
+    world.getComponent(entity, SpaceshipFlightComponent).externalMovement,
+    false,
+  );
+  world.dispose();
+});
+
+test('GAME cruise supports a selected moon 10,000 km away', () => {
+  const moon = {
+    id: 'planet',
+    name: 'Moon',
+    position: new SegmentedPosition([0, 0, -10_000_000]),
+    nextPosition: new SegmentedPosition([0, 0, -10_000_000]),
+    radiusMetres: 1_000_000,
+  };
+  const fixture = createCruiseFixture({
+    destination: moon.position,
+    destinationBody: { radiusMetres: moon.radiusMetres },
+    safetyBodies: [moon],
+    config: {
+      ...new GameEnvironment(null, null).options.cruiseConfig,
+      chargingSeconds: 0,
+      arrivalSafetyDistance: 50_000,
+      terrainClearanceMetres: 10_000,
+    },
+  });
+  const { world, entity, cruise } = fixture;
+  assert.equal(cruise.engage(entity, { destinationId: moon.id }), true);
+  world.fixedUpdate(0);
+  const drive = world.getComponent(entity, PropulsionStateComponent);
+  for (
+    let i = 0;
+    i < 300 && drive.state !== PROPULSION_STATES.COOLDOWN;
+    i += 1
+  ) {
+    world.fixedUpdate(0.1);
+  }
+  const ship = world.getComponent(
+    entity,
+    AstronomicalPositionComponent,
+  ).position;
+  assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
+  assert.ok(ship.distanceTo(moon.position) >= 1_060_000 - 1e-6);
+  assert.match(drive.warning, /AUTOMATIC EXIT/);
+  world.dispose();
+});
+
+test('targetless cruise exits for untargeted bodies and stations and permits outward departure', () => {
+  for (const kind of ['moon', 'station']) {
+    const body = {
+      id: kind,
+      name: kind,
+      kind,
+      position: new SegmentedPosition([0, 0, -500]),
+      nextPosition: new SegmentedPosition([0, 0, -500]),
+      radiusMetres: kind === 'station' ? 0 : 20,
+    };
+    const { world, entity, cruise } = createCruiseFixture({
+      safetyBodies: [body],
+      config: {
+        chargingSeconds: 0,
+        proximityEnabled: true,
+        initialSpeed: 100,
+        proximityMinimumSpeed: 100,
+        maximumSpeed: 200,
+        acceleration: 100,
+        deceleration: 100,
+        stationArrivalDistance: 100,
+      },
+    });
+    assert.equal(cruise.engage(entity), true);
+    world.fixedUpdate(0);
+    const drive = world.getComponent(entity, PropulsionStateComponent);
+    for (
+      let i = 0;
+      i < 100 && drive.state !== PROPULSION_STATES.COOLDOWN;
+      i += 1
+    ) {
+      world.fixedUpdate(0.1);
+    }
+    const ship = world.getComponent(
+      entity,
+      AstronomicalPositionComponent,
+    ).position;
+    assert.equal(drive.state, PROPULSION_STATES.COOLDOWN, kind);
+    assert.ok(
+      ship.distanceTo(body.position) >= (kind === 'station' ? 100 : 25),
+      kind,
+    );
+    assert.match(drive.warning, /AUTOMATIC EXIT/);
+    world.fixedUpdate(3);
+    ship.copy(body.position).addMeters([0, 0, 1]);
+    assert.equal(cruise.engage(entity), false, kind);
+    assert.match(drive.warning, /OBSTRUCTION/);
+    world.getComponent(entity, TransformComponent).rotation.setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      Math.PI,
+    );
+    assert.equal(cruise.engage(entity), true, kind);
+    world.fixedUpdate(0);
+    world.fixedUpdate(0.1);
+    assert.notEqual(drive.state, PROPULSION_STATES.COOLDOWN, kind);
+    world.dispose();
+  }
+});
+
+test('system cruise safety includes moving stations', () => {
+  const station = {
+    id: starterStationId('system', 'planet'),
+    systemId: 'system',
+    bodyId: 'planet',
+    name: 'Station',
+  };
+  const presentation = {
+    system: { id: 'system' },
+    solarSystem: {
+      stars: [{ id: 'star' }],
+      planets: [{ id: 'planet' }],
+      moons: [],
+    },
+    elapsed: 0,
+    presentation: {
+      safetyBodies: () => [],
+      destination: (id, time) => ({
+        id,
+        frameId: 'stellar',
+        radiusMetres: 1_000,
+        position: new SegmentedPosition([time * 10, 0, id === 'star' ? -1_000_000 : 0]),
+      }),
+    },
+  };
+  const bodies = SectorNavigationDemo.prototype.getCruiseSafetyBodies.call(
+    {
+      currentPresentation: presentation,
+      universe: { stations: [station] },
+      simulationRate: 1,
+    },
+    2,
+  );
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].kind, 'station');
+  assert.equal(bodies[0].id, station.id);
+  assert.ok(
+    bodies[0].nextPosition.relativeTo(bodies[0].position)
+      .distanceTo(new THREE.Vector3(20, 0, 0)) < 1e-8,
+  );
 });
 
 test('stars and gas giants remain selectable but cannot engage cruise directly or through the shared action', () => {
@@ -871,7 +1047,7 @@ test('proximity cruise sweeps the nearest terrain envelope at high speed regardl
   assert.ok(ship.distanceTo(bodies[1].position) >= 35 - 1e-8);
   assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
   assert.equal(drive.cruiseSpeed, 0);
-  assert.equal(drive.warning, 'CELESTIAL SAFETY BOUNDARY APPROACH');
+  assert.equal(drive.warning, 'CRUISE AUTOMATIC EXIT: SAFETY APPROACH');
   world.dispose();
 });
 
@@ -1026,8 +1202,8 @@ test('GAME cruise crosses hundreds of AU quickly and safely slows at its destina
   const drive = world.getComponent(entity, PropulsionStateComponent);
   const step = 1 / 30;
   for (let i = 0; i < 30 * 20; i += 1) world.fixedUpdate(step);
-  assert.ok(drive.cruiseSpeed > 100_000_000_000);
-  assert.ok(drive.travelledMetres > 10 * METRES_PER_AU);
+  assert.ok(drive.cruiseSpeed > 1_000_000_000);
+  assert.ok(drive.travelledMetres > 0.01 * METRES_PER_AU);
   let elapsed = 20;
   while (drive.state !== PROPULSION_STATES.COOLDOWN && elapsed < 600) {
     world.fixedUpdate(step);

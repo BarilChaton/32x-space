@@ -31,8 +31,8 @@ rotational velocity, so the number can change without an actual velocity jump.
    and press Enter (gamepad south) to confirm it; J (start/menu) charges the
    jump. The HUD reports range, departure-distance and drive warnings. K
    cancels before the transition starts. M opens the optional sector map.
-2. In the destination system, aim at a planet or moon and press C (select/back)
-   for cruise. Cruise stops outside its safety boundary; fly the remaining
+2. In the destination system, press C (select/back) for cruise; selecting a
+   target is optional. Cruise stops outside safety boundaries; fly the remaining
    distance conventionally and brake as you approach the surface.
 3. Use L to land, E to exit and explore, E to re-enter, and T to take off.
    The same ship and player travel with you; select another star and repeat.
@@ -40,8 +40,8 @@ rotational velocity, so the number can change without an actual velocity jump.
 The sector has a configurable number of deterministic systems for the current
 seed (2,500 by default). Destinations
 must be within jump range, and jumps require sufficient distance from the
-departure star. Cruise has a minimum engagement distance and its safety
-boundaries may stop it near intervening bodies. Solid planets and moons use
+departure star. Cruise safety boundaries may stop it near intervening bodies
+or stations. Solid planets and moons use
 their generated physical radii and terrain seeds. Gas and ice giants have no
 solid terrain, and some systems may have no landable bodies. System resources
 are prepared during transit and previous-system resources are released on

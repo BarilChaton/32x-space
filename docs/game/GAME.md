@@ -34,11 +34,12 @@ distance. Unavailable values appear as `--`.
 The cockpit view hides the navigation readout rail and title, while keeping
 target markers, steering, interaction prompts and warnings visible.
 
-- Aim at a labeled local body and press **C** to engage cruise. Mouse steering
+- Press **C** to engage cruise, with or without a selected target. Mouse steering
   is less sensitive in cruise. Aim the ship at a planet or moon to engage a
   soft steering lock; steer away to release it. Free look does not change the
   ship's aim. Press **C** or **K** to decelerate and disengage. Cruise slows
-  near all stars, planets and moons; fly the remaining approach conventionally.
+  near stars, planets, moons and stations and exits automatically before their
+  safety boundaries; fly the remaining approach conventionally.
 - Aim at a generated sector star, **Enter** to confirm, **J** to jump.
   **K** cancels charging or decelerates cruise. **M** opens the optional map.
 - **L** requests landing below 150 m and 15 m/s surface-relative speed.

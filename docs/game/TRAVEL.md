@@ -8,8 +8,8 @@ exaggerating physical body meshes.
 The **INTERSTELLAR TRAVEL DEMO** combines the generated 250-system sector,
 local solar-system generation, arcade flight, authoritative astronomical
 coordinates, and existing environment transitions. The player can fly
-conventionally, aim at an eligible local planet/moon or station and engage cruise, or confirm a
-distant generated star and jump directly from the cockpit. The optional sector
+conventionally, engage cruise with or without a target, or confirm a distant
+generated star and jump directly from the cockpit. The optional sector
 map is not required for either travel system.
 
 ## Architecture and ownership
@@ -86,8 +86,9 @@ component without owning propulsion rules.
 Cruise changes the ship's segmented astronomical position and local transform
 continuously; it never places the ship directly at its destination. The target
 provider is queried every fixed step, so current orbit positions are followed
-throughout travel. Destination-free travel can be engaged toward a supplied
-`THREE.Vector3` direction through the system API.
+throughout travel. Cruise can also be engaged without a destination, following
+the ship's heading; the system API optionally accepts a `THREE.Vector3`
+direction.
 Stars and gas giants (`classification: 'gasGiant'`) remain selectable navigation
 destinations, but attempting cruise toward them displays a body-specific
 unavailability warning without charging the drive or clearing the selection.
@@ -116,8 +117,8 @@ zero over `departureCarrySeconds` (2 by default, 0 disables it) and is included
 in the swept safety checks. A charge started under station velocity assistance
 is not carried.
 
-Station targets use their moving positions and brake to approximately 100 km
-from the station. The route to that boundary is checked against celestial
+Station targets use their moving positions and stop outside a 100 km safety
+boundary. The route to that boundary is checked against celestial
 safety envelopes before charging and during travel; an obstructed route
 produces a warning and cancels cruise. Arrival transfers station velocity to
 conventional flight in the planetary exploration environment.
@@ -128,7 +129,8 @@ co-move with a reference body: the arrival target, otherwise the nearest planet
 or moon within the planet frame's entry radius. The inherited velocity is the
 body's orbital velocity, plus surface rotation for solid bodies within that
 radius. Ship position is unchanged. Without a reference body the ship is left at
-rest in system axes.
+rest in system axes. A safety exit by a station instead inherits that station's
+velocity.
 
 In the travel demo, the drive accelerates to its configured maximum, estimates braking distance
 from current speed, and automatically enters deceleration before the safety
@@ -141,20 +143,25 @@ safety boundary and begins cruise disengagement.
 
 GAME enables proximity-based speed control. Each fixed step finds the smallest
 surface altitude (center distance minus physical radius) among all stars,
-planets and moons, using their current orbital positions. For altitude `h`, the
+planets, moons and stations, using their current positions. For altitude `h`, the
 allowed speed is `minimum + (maximum - minimum) * (h / (h + distance)) **
 exponent`. With no bodies it is the maximum. Actual speed approaches that limit
 at the configured acceleration or deceleration, without automatically engaging
 the drive. Braking and swept safety checks still run independently; an emergency
-boundary hit stops cruise immediately. Moving bodies are swept using their
-start and end positions. Solid bodies in GAME add a conservative bound on
+boundary hit stops cruise immediately. Stations use a 100 km safety radius;
+planet and moon boundaries include their physical size and terrain clearance.
+Moving bodies are swept using their start and end positions. Solid bodies in
+GAME add a conservative bound on
 their generated terrain relief to the safety radius, in addition to the
 configured clearance. Proximity altitude still uses the physical radius.
 
 GAME accepts `cruiseConfig` options when constructing `GameEnvironment`:
 `maximumSpeed` (500,000,000,000 m/s), `acceleration`
 (50,000,000,000 m/s²), `deceleration` (500,000,000,000 m/s²),
-`proximityMinimumSpeed` (150,000 m/s),
+`initialSpeed` and `proximityMinimumSpeed` (300,000 m/s each), and
+`proximityAccelerationFactor` (0.5 per second). Acceleration is capped by
+the configured acceleration and by this factor times the greater of current
+speed and minimum speed. Other settings include
 `proximityDistanceMetres` (200,000,000,000 m), and `proximityExponent` (1).
 `proximityEnabled` defaults to true in GAME, and `autoSteer` defaults to false;
 the travel demo retains its existing behavior. `arrivalSafetyDistance` is
@@ -172,7 +179,7 @@ The existing local targeting cone acquires the lock. The drive API also
 supports `setAimLock(entity, stableBodyId)`; assistance is disabled by default
 outside GAME.
 
-Safety boundaries use the body's authoritative physical radius plus
+Celestial safety boundaries use the body's authoritative physical radius plus
 `arrivalSafetyDistance`, `terrainClearanceMetres`, and
 `atmosphereClearanceMetres`. The latter two default to zero and can provide
 additional clearance for future surface relief and atmospheres without
@@ -181,14 +188,15 @@ configured cruise steering rate.
 
 Core `CruiseDriveSystem` tuning defaults are charging 1.5 seconds,
 acceleration 25,000 m/s², deceleration 40,000 m/s², maximum speed 250,000 m/s,
-minimum engagement distance 50,000 m, arrival safety distance 20,000 m, and
+initial speed 0 m/s, arrival safety distance 20,000 m, and
 terrain/atmosphere clearances of 0 m and cooldown 3 seconds. The minimum
 surface departure altitude is 1,000 m and station arrival distance is
-100,000 m. Integrations that
+100,000 m. Engagement checks include a configurable `activationSafetySeconds`
+margin, defaulting to one 1/60-second simulation step. Integrations that
 need system-wide protection provide `getSafetyBodies(deltaSeconds)`, returning
 each body's stable ID, frame, start and end `SegmentedPosition`, and physical
-`radiusMetres`. The integrated demo supplies all stars, planets and moons from
-the current solar-system presentation. The demo overrides core tuning values with
+`radiusMetres`; stations also identify their `kind`. The integrated demo supplies
+all stars, planets, moons and stations in the current system. It overrides core tuning values with
 gameplay-scaled travel speeds. `metresPerLocalUnit` must match the renderer's
 local scale and is `1` for the integrated metre-scale travel renderer.
 

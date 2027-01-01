@@ -36,7 +36,9 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
         maximumSpeed: 500_000_000_000,
         acceleration: 50_000_000_000,
         deceleration: 500_000_000_000,
-        proximityMinimumSpeed: 150_000,
+        initialSpeed: 300_000,
+        proximityMinimumSpeed: 300_000,
+        proximityAccelerationFactor: 0.5,
         proximityDistanceMetres: 200_000_000_000,
         proximityExponent: 1,
         aimAssistDegreesPerSecond: 2,
@@ -141,10 +143,13 @@ export class GameEnvironment extends PlanetaryExplorationEnvironment {
     if (!this.transitionIndicator) return;
     this.updateSteeringIndicator();
     const status = this.travel.hud.getTravelStatus();
-    this.cockpitWarning.hidden = !status.warning;
+    const cruiseStatus = status.state?.startsWith('Cruise')
+      ? status.state.toUpperCase()
+      : null;
+    this.cockpitWarning.hidden = !status.warning && !cruiseStatus;
     this.cockpitWarning.textContent = status.warning
       ? `WARNING ${status.warning}`
-      : '';
+      : (cruiseStatus ?? '');
     const transit = status.state === PROPULSION_STATES.JUMP_TRANSIT;
     this.transitionIndicator.hidden = !transit && !this.restoringSurface;
     this.transitionIndicator.textContent = this.restoringSurface
