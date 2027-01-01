@@ -8,6 +8,7 @@ import {
   asteroidRotation,
   fieldToWorld,
 } from '../src/game/universe/asteroidField.js';
+import { asteroidFieldTransition } from '../src/game/universe/asteroidFieldAppearance.js';
 
 const system = {
   asteroidBelts: [
@@ -61,6 +62,23 @@ test('streams stable instanced rocks, with deterministic rotation and bounded re
   const entry = renderer.fields[1];
   assert.ok(entry.asteroids.length > 10);
   assert.ok(renderer.meshes.size <= 50);
+  const fieldObserver = new THREE.Vector3(10_000_000, 0, 0).applyAxisAngle(
+    new THREE.Vector3(1, 0, 0),
+    -entry.field.inclination,
+  );
+  const grouped = new Map();
+  for (const item of entry.asteroids) {
+    const index = grouped.get(item.shape) ?? 0;
+    grouped.set(item.shape, index + 1);
+    const distance = new THREE.Vector3(...item.position).distanceTo(
+      fieldObserver,
+    );
+    const fade = renderer.meshes
+      .get(item.shape)
+      .geometry.getAttribute('instanceFade')
+      .getX(index);
+    assert.ok(Math.abs(fade - (1 - asteroidFieldTransition(distance))) < 1e-6);
+  }
   const asteroid = entry.asteroids[0];
   const sameShape = entry.asteroids.filter(
     (item) => item.shape === asteroid.shape,
@@ -156,6 +174,22 @@ test('ring instances follow parent translation and floating-origin rebases', () 
   assert.equal(geometryDisposed, count);
   assert.equal(scene.children.includes(renderer.group), false);
   assert.equal(origin.participants.size, 0);
+  renderer.dispose();
+  origin.dispose();
+  world.dispose();
+});
+
+test('growing an instance batch releases the old fade buffer with its geometry', () => {
+  const { renderer, origin, world } = fixture();
+  const first = renderer.ensureMesh(0, 1);
+  let disposed = false;
+  first.geometry.addEventListener('dispose', () => {
+    disposed = true;
+  });
+  const larger = renderer.ensureMesh(0, 3);
+  assert.equal(disposed, true);
+  assert.notEqual(larger.geometry, first.geometry);
+  assert.equal(larger.geometry.getAttribute('instanceFade').count, 4);
   renderer.dispose();
   origin.dispose();
   world.dispose();

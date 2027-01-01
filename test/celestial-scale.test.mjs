@@ -179,6 +179,63 @@ test('belt rings stay centred on the system origin across updates and rebases', 
   world.dispose();
 });
 
+test('planetary rings remain aligned to their moving parent and release textures', () => {
+  const solarSystem = createSolarSystem();
+  solarSystem.rings.push({
+    id: 'scale-ring',
+    parentPlanetId: 'scale-planet',
+    seed: 123,
+    innerRadiusPlanetRadii: 1.4,
+    outerRadiusPlanetRadii: 2,
+    inclinationRad: 0.1,
+    composition: 'icy',
+  });
+  const world = new World();
+  const origin = new FloatingOriginSystem(world, { automatic: false });
+  const environment = new InterstellarSystemEnvironment({
+    scene: new THREE.Scene(),
+    solarSystem,
+    coordinates: new AstronomicalCoordinateSystem(),
+    floatingOrigin: origin,
+  });
+  const ring = environment.meshes.get('scale-ring');
+  const planet = environment.meshes.get('scale-planet');
+  for (const time of [0, 100000]) {
+    environment.update(time);
+    assert.ok(ring.position.distanceTo(planet.position) < 1e-6);
+  }
+  assert.equal(ring.rotation.x, Math.PI / 2 + 0.1);
+  const interpolated = planet
+    .getWorldPosition(new THREE.Vector3())
+    .add(new THREE.Vector3(10, -20, 30));
+  environment.fieldRenderBodyPosition = () => interpolated;
+  const camera = new THREE.PerspectiveCamera();
+  camera.updateMatrixWorld(true);
+  ring.onBeforeRender(null, null, camera);
+  assert.ok(
+    ring.getWorldPosition(new THREE.Vector3()).distanceTo(interpolated) < 1e-6,
+  );
+  environment.update(200000);
+  ring.onBeforeRender(null, null, camera);
+  assert.ok(
+    ring.getWorldPosition(new THREE.Vector3()).distanceTo(interpolated) < 1e-6,
+  );
+  origin.rebase(new THREE.Vector3(1000, -2000, 3000));
+  interpolated.sub(new THREE.Vector3(1000, -2000, 3000));
+  ring.onBeforeRender(null, null, camera);
+  assert.ok(
+    ring.getWorldPosition(new THREE.Vector3()).distanceTo(interpolated) < 1e-6,
+  );
+  let disposed = false;
+  ring.material.map.addEventListener('dispose', () => {
+    disposed = true;
+  });
+  environment.dispose();
+  assert.equal(disposed, true);
+  origin.dispose();
+  world.dispose();
+});
+
 test('a newly prepared system starts in the existing floating origin', () => {
   const world = new World();
   const origin = new FloatingOriginSystem(world, { automatic: false });

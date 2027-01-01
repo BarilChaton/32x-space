@@ -43,6 +43,14 @@ test(
         result.changedPixels > 20,
         `Changed pixels: ${result.changedPixels}`,
       );
+      assert.ok(result.abovePixels > 100, JSON.stringify(result));
+      assert.ok(result.belowPixels > 100, JSON.stringify(result));
+      assert.ok(result.edgePixels > 5, JSON.stringify(result));
+      assert.ok(result.planetRingPixels > 100, JSON.stringify(result));
+      assert.equal(result.occluderDifference, 0);
+      assert.equal(result.nearSheet, 0);
+      assert.ok(result.middleSheet > result.nearSheet, JSON.stringify(result));
+      assert.ok(result.farSheet > result.middleSheet, JSON.stringify(result));
       t.diagnostic(JSON.stringify(result));
     } finally {
       await server.close();

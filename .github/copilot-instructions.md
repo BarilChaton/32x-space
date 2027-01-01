@@ -217,3 +217,20 @@ Do not describe planned features as implemented.
   performance, docking, flight and controller behavior.
 - Prefer focused changes and avoid spending time on unrelated work.
 - Do not commit or push unless explicitly requested.
+
+## Credit-efficient testing and investigation
+
+- Keep investigations and tool use focused on the requested task.
+- Run only the focused tests needed to verify the change, plus a relevant
+  build when appropriate.
+- Do not run full test suites, broad baseline comparisons, repeated probes,
+  profiling, benchmarks or extended exploratory testing unless the user
+  explicitly asks for them.
+- Do not repeatedly rerun checks that have already passed unless a subsequent
+  change or failure makes it necessary.
+- If focused checks reveal an unrelated failure, report it without launching
+  a broader investigation unless explicitly requested.
+- If the requested work cannot be verified adequately with focused checks,
+  explain the limitation and ask before running broader checks.
+- Stop once the requested change and focused verification are complete.
+  Report what was tested and what remains unverified.

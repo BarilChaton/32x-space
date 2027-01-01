@@ -6,7 +6,6 @@ import {
   closestFieldPoint,
   fieldToWorld,
   nearbyAsteroids,
-  nearestAsteroidField,
   worldToField,
 } from '../universe/asteroidField.js';
 import {
@@ -16,27 +15,45 @@ import {
 } from '../planets/planetaryTerrain.js';
 import { getStationDestination } from '../stations/stationPositions.js';
 
-/** Selects the nearest field by its actual inclined bounds, not its centre. */
-export function nearestDebugAsteroidField(demo) {
+/** Lists fields by distance to their current inclined bounds. */
+export function debugAsteroidFields(demo) {
   const record = demo.travel.currentPresentation;
-  if (!record) return null;
+  if (!record) return [];
   const ship = demo.engine.world.getComponent(
     demo.travel.flight.entity,
     TransformComponent,
   );
   if (!ship) throw new Error('Ship position unavailable.');
   const origin = demo.travel.floatingOrigin.origin;
-  const centerForField = (field) =>
-    field.parentId
-      ? record.presentation
-          .renderPosition(field.parentId, record.elapsed)
-          .toArray()
-      : origin.clone().negate().toArray();
-  return nearestAsteroidField(
-    asteroidFields(record.solarSystem),
-    ship.position.toArray(),
-    centerForField,
-  );
+  return asteroidFields(record.solarSystem)
+    .map((field) => {
+      const center = field.parentId
+        ? record.presentation.renderPosition(field.parentId, record.elapsed)
+        : origin.clone().negate();
+      const closest = closestFieldPoint(
+        field,
+        ship.position.clone().sub(center).toArray(),
+      );
+      const parent = field.parentId
+        ? record.solarSystem.planets.find((body) => body.id === field.parentId)
+        : null;
+      return {
+        field,
+        distance: closest.distance,
+        point: new THREE.Vector3(...closest.point).add(center).toArray(),
+        label: parent
+          ? `Planetary ring / ${parent.name ?? parent.id} / ${field.id}`
+          : `Stellar belt / ${field.id}`,
+      };
+    })
+    .sort(
+      (a, b) => a.distance - b.distance || a.field.id.localeCompare(b.field.id),
+    );
+}
+
+/** Selects the nearest field by its actual inclined bounds, not its centre. */
+export function nearestDebugAsteroidField(demo) {
+  return debugAsteroidFields(demo)[0] ?? null;
 }
 
 /**

@@ -11,6 +11,10 @@
       import { FloatingOriginSystem } from '../src/engine/coordinates/floatingOriginSystem.js';
       import { AsteroidFieldRenderer } from '../src/game/universe/asteroidFieldRenderer.js';
       import { fieldToWorld } from '../src/game/universe/asteroidField.js';
+      import {
+        AsteroidFieldMaterial,
+        updateAsteroidFieldView,
+      } from '../src/game/universe/asteroidFieldAppearance.js';
 
       window.asteroidGpuProbe = (async () => {
         const scene = new THREE.Scene();
@@ -18,6 +22,7 @@
         const camera = new THREE.PerspectiveCamera(60, 640 / 360, 1, 10000);
         const glRenderer = new THREE.WebGLRenderer({
           preserveDrawingBuffer: true,
+          logarithmicDepthBuffer: true,
         });
         glRenderer.setSize(640, 360);
         document.body.append(glRenderer.domElement);
@@ -111,11 +116,119 @@
             camera.rotateY(0.02);
           }),
         ];
+        const distantScene = new THREE.Scene();
+        const distantCamera = new THREE.PerspectiveCamera(
+          60,
+          640 / 360,
+          1,
+          200000,
+        );
+        const distantMaterial = new AsteroidFieldMaterial({
+          seed: 9,
+          kind: 'belt',
+          innerRadius: 10000,
+          outerRadius: 22000,
+        });
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(10000, 22000, 128),
+          distantMaterial,
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.onBeforeRender = (renderer, _scene, activeCamera) =>
+          updateAsteroidFieldView(ring, activeCamera, null, renderer);
+        distantScene.add(ring);
+        const distantView = (position, target) => {
+          distantCamera.position.fromArray(position);
+          distantCamera.lookAt(...target);
+          glRenderer.render(distantScene, distantCamera);
+          const image = pixels();
+          let count = 0;
+          for (let i = 0; i < image.length; i += 4) {
+            if (image[i] || image[i + 1] || image[i + 2]) count++;
+          }
+          return count;
+        };
+        const abovePixels = distantView([0, 60000, 0], [0, 0, 0]);
+        const belowPixels = distantView([0, -60000, 0], [0, 0, 0]);
+        const edgePixels = distantView([0, 2000, -50000], [0, 0, 0]);
+        const planetRingMaterial = new AsteroidFieldMaterial({
+          seed: 15,
+          kind: 'ring',
+          composition: 'icy',
+          innerRadius: 10000,
+          outerRadius: 22000,
+        });
+        ring.material = planetRingMaterial;
+        const planetRingPixels = distantView([0, 60000, 0], [0, 0, 0]);
+        ring.material = distantMaterial;
+        planetRingMaterial.dispose();
+        const texture = distantMaterial.map.image.data;
+        const sampleColumn = Array.from({ length: 256 }, (_, x) => x).find(
+          (x) => texture[(64 * 256 + x) * 4 + 3] > 220,
+        );
+        const sampleRadius = 10000 + ((sampleColumn + 0.5) / 256) * 12000;
+        const sampleAtHeight = (height) => {
+          distantCamera.position.set(sampleRadius, height, 0);
+          distantCamera.lookAt(sampleRadius, 0, 0);
+          glRenderer.render(distantScene, distantCamera);
+          const image = pixels();
+          let sum = 0;
+          for (let y = 178; y < 182; y++) {
+            for (let x = 318; x < 322; x++) {
+              const i = (y * 640 + x) * 4;
+              sum += image[i] + image[i + 1] + image[i + 2];
+            }
+          }
+          return sum;
+        };
+        const nearSheet = sampleAtHeight(3000);
+        const middleSheet = sampleAtHeight(4100);
+        const farSheet = sampleAtHeight(5200);
+        const occluder = new THREE.Mesh(
+          new THREE.SphereGeometry(4000, 24, 16),
+          new THREE.MeshBasicMaterial({ color: 0xff0000 }),
+        );
+        occluder.position.set(15000, 4000, 0);
+        distantScene.add(occluder);
+        distantCamera.position.set(15000, 60000, 0);
+        distantCamera.lookAt(15000, 0, 0);
+        ring.visible = false;
+        glRenderer.render(distantScene, distantCamera);
+        const occluderOnly = pixels();
+        ring.visible = true;
+        glRenderer.render(distantScene, distantCamera);
+        const occluded = pixels();
+        let occluderDifference = 0;
+        for (let y = 175; y < 185; y++) {
+          for (let x = 315; x < 325; x++) {
+            const i = (y * 640 + x) * 4;
+            occluderDifference +=
+              Math.abs(occluderOnly[i] - occluded[i]) +
+              Math.abs(occluderOnly[i + 1] - occluded[i + 1]) +
+              Math.abs(occluderOnly[i + 2] - occluded[i + 2]);
+          }
+        }
+        ring.geometry.dispose();
+        distantMaterial.dispose();
+        occluder.geometry.dispose();
+        occluder.material.dispose();
         const extension = gl.getExtension('WEBGL_debug_renderer_info');
         const gpu = extension
           ? gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)
           : gl.getParameter(gl.RENDERER);
-        const result = { changedPixels, gpu, performanceSamples };
+        const result = {
+          changedPixels,
+          gpu,
+          performanceSamples,
+          abovePixels,
+          belowPixels,
+          edgePixels,
+          planetRingPixels,
+          occluderDifference,
+          nearSheet,
+          middleSheet,
+          farSheet,
+        };
         stream.dispose();
         origin.dispose();
         world.dispose();

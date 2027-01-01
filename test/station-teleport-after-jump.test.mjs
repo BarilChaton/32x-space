@@ -43,6 +43,7 @@ import {
   debugTeleport,
   startingFloraDestination,
 } from '../src/game/debug/debugControls.js';
+import { debugAsteroidFields } from '../src/game/debug/debugAsteroidFields.js';
 import {
   createPlanetaryHeightSampler,
   createPlanetTerrainDescriptor,
@@ -454,6 +455,104 @@ test('asteroid debug teleport is guarded and arrives clear, facing a generated r
       /planetary ring.*unavailable/,
     );
     assert.deepEqual(game.transform.position.toArray(), shipPosition.toArray());
+  } finally {
+    game.dispose();
+  }
+});
+
+test('asteroid field selection permits a belt when a ring is nearer', async () => {
+  const game = await createGame();
+  try {
+    const { demo, travel, ship } = game;
+    demo.engine.coordinates = travel.engine.coordinates;
+    game.universe.stations = [];
+    const system = travel.currentPresentation.solarSystem;
+    const planet = system.planets[0];
+    system.asteroidBelts = [
+      {
+        id: 'selection-belt',
+        seed: 123,
+        innerRadiusAu: 2,
+        outerRadiusAu: 3,
+        inclinationRad: 0.1,
+        composition: 'rocky',
+      },
+      {
+        id: 'narrow-belt',
+        seed: 456,
+        innerRadiusAu: 8,
+        outerRadiusAu: 8 + 500 / METRES_PER_UNIT.au,
+        inclinationRad: 0,
+        composition: 'rocky',
+      },
+    ];
+    system.rings = [
+      {
+        id: 'selection-ring',
+        seed: 33,
+        parentPlanetId: planet.id,
+        innerRadiusPlanetRadii: 1.4,
+        outerRadiusPlanetRadii: 2,
+        inclinationRad: 0,
+        composition: 'icy',
+      },
+    ];
+    const pilot = travel.world.addComponent(
+      travel.flight.player,
+      new PlayerControllerComponent('walk'),
+    );
+    pilot.seat = ship;
+    pilot.target = ship;
+    travel.world.addComponent(ship, new PilotSeatComponent()).occupant =
+      travel.flight.player;
+    const planetPosition = travel.currentPresentation.presentation.destination(
+      planet.id,
+      travel.currentPresentation.elapsed,
+    ).position;
+    const arrival = planetPosition
+      .clone()
+      .addMeters(new THREE.Vector3(planet.radiusKm * 1_600, 0, 0));
+    travel.applyArrival(ship, {
+      position: arrival.toVector3(),
+      astronomicalPosition: arrival,
+      rotation: new THREE.Quaternion(),
+    });
+    travel.floatingOrigin.rebaseObserver(game.transform.position);
+    const fields = debugAsteroidFields(demo);
+    assert.equal(fields[0].field.id, 'selection-ring');
+    assert.deepEqual(
+      new Set(fields.map((entry) => entry.field.id)),
+      new Set(['selection-ring', 'selection-belt', 'narrow-belt']),
+    );
+    assert.ok(fields[0].distance < 1);
+    assert.match(fields[0].label, /Planetary ring/);
+    assert.ok(fields[0].label.includes(planet.name ?? planet.id));
+    assert.throws(
+      () =>
+        debugTeleport(demo, { kind: 'asteroid-field', id: 'selection-ring' }),
+      /planetary ring.*unavailable/,
+    );
+    assert.throws(
+      () => debugTeleport(demo, { kind: 'asteroid-field', id: 'narrow-belt' }),
+      /too narrow for a safe arrival/,
+    );
+    assert.throws(
+      () => debugTeleport(demo, { kind: 'asteroid-field', id: 'missing' }),
+      /not in this system/,
+    );
+    assert.throws(
+      () =>
+        debugTeleport(demo, {
+          kind: 'asteroid-field',
+          id: 'selection-belt',
+          systemId: 'stale-system',
+        }),
+      /different system/,
+    );
+    assert.match(
+      debugTeleport(demo, { kind: 'asteroid-field', id: 'selection-belt' }),
+      /stellar asteroid belt/,
+    );
   } finally {
     game.dispose();
   }

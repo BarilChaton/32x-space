@@ -166,8 +166,16 @@ export function asteroidRotation(asteroid, simulationTimeSeconds) {
   ];
 }
 
-/** Reconstructs only cells intersecting the bounded observer neighbourhood. */
-export function nearbyAsteroids(field, observer) {
+/**
+ * Reconstructs only cells intersecting the bounded observer neighbourhood.
+ * Pass a cache from createAsteroidCellCache() to reuse cells between calls;
+ * cached cells contain the same deterministic asteroids as fresh ones.
+ */
+export function nearbyAsteroids(
+  field,
+  observer,
+  { radius = ASTEROID_STREAM_RADIUS_METRES, cache = null } = {},
+) {
   if (
     !Array.isArray(observer) ||
     observer.length !== 3 ||
@@ -175,24 +183,70 @@ export function nearbyAsteroids(field, observer) {
   ) {
     throw new TypeError('Asteroid observers require three finite coordinates.');
   }
-  const centre = observer.map((axis) =>
-    Math.floor(axis / ASTEROID_CELL_METRES),
-  );
-  const reach = Math.ceil(ASTEROID_STREAM_RADIUS_METRES / ASTEROID_CELL_METRES);
+  if (!(radius > 0 && Number.isFinite(radius))) {
+    throw new RangeError('Asteroid search radius must be positive.');
+  }
+  if (cache && cache.fieldId !== field.id) {
+    cache.cells.clear();
+    cache.fieldId = field.id;
+  }
+  const cell = ASTEROID_CELL_METRES;
+  const min = observer.map((axis) => Math.floor((axis - radius) / cell));
+  const max = observer.map((axis) => Math.floor((axis + radius) / cell));
+  const lowY = Math.floor(-ASTEROID_FIELD_HALF_HEIGHT_METRES / cell);
+  const highY = Math.ceil(ASTEROID_FIELD_HALF_HEIGHT_METRES / cell) - 1;
+  min[1] = Math.max(min[1], lowY);
+  max[1] = Math.min(max[1], highY);
+  const radiusSquared = radius * radius;
+  const gap = (value, start) =>
+    value < start ? start - value : value > start + cell ? value - start - cell : 0;
   const result = [];
-  for (let x = centre[0] - reach; x <= centre[0] + reach; x++) {
-    for (let y = centre[1] - reach; y <= centre[1] + reach; y++) {
-      for (let z = centre[2] - reach; z <= centre[2] + reach; z++) {
-        const asteroid = asteroidInCell(field, x, y, z);
-        if (
-          asteroid &&
-          Math.hypot(
-            ...asteroid.position.map((value, index) => value - observer[index]),
-          ) <= ASTEROID_STREAM_RADIUS_METRES
-        )
-          result.push(asteroid);
+  for (let x = min[0]; x <= max[0]; x++) {
+    const dx = gap(observer[0], x * cell);
+    for (let z = min[2]; z <= max[2]; z++) {
+      const dz = gap(observer[2], z * cell);
+      if (dx * dx + dz * dz > radiusSquared) continue;
+      const nearRadius = Math.hypot(
+        Math.max(0, Math.abs(x * cell + cell / 2) - cell / 2),
+        Math.max(0, Math.abs(z * cell + cell / 2) - cell / 2),
+      );
+      const farRadius = Math.hypot(
+        Math.abs(x * cell + cell / 2) + cell / 2,
+        Math.abs(z * cell + cell / 2) + cell / 2,
+      );
+      if (farRadius < field.innerRadius || nearRadius > field.outerRadius) continue;
+      for (let y = min[1]; y <= max[1]; y++) {
+        const dy = gap(observer[1], y * cell);
+        if (dx * dx + dy * dy + dz * dz > radiusSquared) continue;
+        let asteroid;
+        if (cache) {
+          const key = `${x},${y},${z}`;
+          asteroid = cache.cells.get(key);
+          if (asteroid === undefined) {
+            asteroid = asteroidInCell(field, x, y, z);
+            cache.cells.set(key, asteroid);
+          }
+        } else {
+          asteroid = asteroidInCell(field, x, y, z);
+        }
+        if (!asteroid) continue;
+        const ox = asteroid.position[0] - observer[0];
+        const oy = asteroid.position[1] - observer[1];
+        const oz = asteroid.position[2] - observer[2];
+        if (ox * ox + oy * oy + oz * oz <= radiusSquared) result.push(asteroid);
       }
     }
   }
+  if (cache) {
+    for (const key of cache.cells.keys()) {
+      if (cache.cells.size <= cache.limit) break;
+      cache.cells.delete(key);
+    }
+  }
   return result;
+}
+
+/** Bounded per-field memo of generated cells; the oldest cells are evicted first. */
+export function createAsteroidCellCache(limit = 4096) {
+  return { fieldId: null, limit, cells: new Map() };
 }

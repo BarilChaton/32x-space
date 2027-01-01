@@ -88,6 +88,7 @@ import {
 } from './planetaryFlora.js';
 import { validateCatalogueFloraAssets } from './planetaryFloraRenderer.js';
 import { AsteroidFieldRenderer } from '../universe/asteroidFieldRenderer.js';
+import { AsteroidFieldColliders } from '../universe/asteroidFieldColliders.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -292,6 +293,7 @@ export class PlanetaryExplorationEnvironment {
         this.carryCruiseHold(delta);
         this.stationVisuals?.updateColliders();
         this.updateStationVelocityAssist(delta);
+        this.updateAsteroidColliders(delta);
       },
     });
     this.engine.world.addSystem(this.physics);
@@ -407,6 +409,7 @@ export class PlanetaryExplorationEnvironment {
       dynamics: this.dynamics,
     });
     this.travel.onSystemTransfer = () => {
+      this.asteroidColliders?.setSystem(null);
       this.releasePlanetFrame();
       this.frameBodyId = null;
       this.frameBodyPosition = null;
@@ -542,6 +545,10 @@ export class PlanetaryExplorationEnvironment {
       this.engine.scene,
       this.travel.floatingOrigin,
     );
+    this.asteroidColliders = new AsteroidFieldColliders({
+      world: this.engine.world,
+      physics: this.physics,
+    });
     this.system = this.engine.world.addSystem({
       fixedUpdate: (delta) => {
         this.updateCollisionCover();
@@ -554,6 +561,8 @@ export class PlanetaryExplorationEnvironment {
         const record = this.travel.currentPresentation;
         this.asteroidFields.setSystem(record?.solarSystem ?? null);
         if (record) {
+          record.presentation.fieldRenderBodyPosition = (bodyId) =>
+            this.getRenderBodyPosition(bodyId, alpha);
           const observer = this.surface?.onFoot ? flight.player : flight.entity;
           this.asteroidFields.update(
             this.engine.renderSystem.getInterpolatedTransform(observer, alpha)
@@ -1073,6 +1082,50 @@ export class PlanetaryExplorationEnvironment {
       this.dynamics.brakeReference = null;
       this.dynamics.holdDrift = false;
     }
+  }
+
+  /**
+   * Streams stellar-belt rock colliders around the ship in conventional flight.
+   * Cruise, jumps, docking and planet frames clear them; see
+   * AsteroidFieldColliders for why planetary-ring rocks stay visual-only.
+   */
+  updateAsteroidColliders(delta) {
+    const colliders = this.asteroidColliders;
+    if (!colliders) return;
+    const record = this.travel?.currentPresentation;
+    const world = this.engine.world;
+    const ship = this.travel.flight.entity;
+    const flight = world.getComponent(ship, SpaceshipFlightComponent);
+    const propulsion = world.getComponent(ship, PropulsionStateComponent);
+    const collision = world.getComponent(ship, VehicleCollisionComponent);
+    colliders.setSystem(record?.solarSystem ?? null);
+    if (
+      !record ||
+      !flight ||
+      !collision ||
+      !this.physics.colliders.has(ship) ||
+      flight.externalMovement ||
+      this.stationDocking?.busy ||
+      this.shipFrame?.parent !== null ||
+      (propulsion &&
+        ![PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+          propulsion.state,
+        ))
+    ) {
+      colliders.clear();
+      return;
+    }
+    const speed =
+      Math.hypot(flight.speed, flight.strafeVelocity.length()) +
+      (this.dynamics?.frameDrift.length() ?? 0);
+    colliders.update({
+      entity: ship,
+      halfExtents: collision.halfExtents,
+      time: record.elapsed,
+      speed,
+      delta,
+      centerForField: () => this.travel.floatingOrigin.origin.clone().negate(),
+    });
   }
 
   updateStationVelocityAssist(delta) {
@@ -2850,6 +2903,7 @@ export class PlanetaryExplorationEnvironment {
       this.engine.world.removeSystem(this.productionSystem);
     }
     this.releasePlanetFrame();
+    this.asteroidColliders?.dispose();
     this.asteroidFields?.dispose();
     this.terrain?.dispose();
     this.stationVisuals?.dispose();

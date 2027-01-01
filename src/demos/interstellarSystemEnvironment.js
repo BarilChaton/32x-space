@@ -14,6 +14,11 @@ import { createPlanetarySurfaceAppearance } from '../game/planets/planetarySurfa
 import { planetaryRotation } from '../game/planets/planetaryReferenceFrame.js';
 import { createStellarVisuals } from '../engine/rendering/stellarVisuals.js';
 import { celestialRadiusMetres, METRES_PER_AU } from './celestialScale.js';
+import {
+  AsteroidFieldMaterial,
+  createAsteroidFieldPatch,
+  updateAsteroidFieldView,
+} from '../game/universe/asteroidFieldAppearance.js';
 
 const MESH_MINIMUM_DIAMETER_PIXELS = 1.5;
 const GAS_GIANT_DOT_DIAMETER_PIXELS = 1;
@@ -37,10 +42,12 @@ export class InterstellarSystemEnvironment {
     if (floatingOrigin)
       this.group.position.copy(floatingOrigin.origin).negate();
     this.meshes = new Map();
+    this.fieldPatches = new Map();
     this.bodies = new Map();
     this.points = new Map();
     this.stellarVisuals = new Map();
     this.bodyRadiiMetres = new Map();
+    this.fieldRenderBodyPosition = null;
     this.disposed = false;
     this.build();
     scene.add(this.group);
@@ -112,15 +119,29 @@ export class InterstellarSystemEnvironment {
           radius * ring.outerRadiusPlanetRadii,
           32,
         ),
-        new THREE.MeshBasicMaterial({
-          color: 0xb9a98b,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.55,
+        new AsteroidFieldMaterial({
+          seed: ring.seed ?? ring.id,
+          kind: 'ring',
+          composition: ring.composition,
+          innerRadius: radius * ring.innerRadiusPlanetRadii,
+          outerRadius: radius * ring.outerRadiusPlanetRadii,
         }),
       );
       mesh.rotation.x = Math.PI / 2 + ring.inclinationRad;
+      mesh.frustumCulled = false;
+      const followParent = () => {
+        const position = this.fieldRenderBodyPosition?.(ring.parentPlanetId);
+        if (position) {
+          mesh.position.copy(position).sub(this.group.position);
+          mesh.updateWorldMatrix(true, false);
+        }
+      };
+      mesh.onBeforeRender = (renderer, _scene, camera) => {
+        followParent();
+        updateAsteroidFieldView(mesh, camera, null, renderer);
+      };
       this.addBody(ring, null, null, mesh);
+      this.addFieldPatch(ring.id, mesh, followParent);
     }
 
     for (const belt of this.solarSystem.asteroidBelts) {
@@ -130,17 +151,32 @@ export class InterstellarSystemEnvironment {
           belt.outerRadiusAu * METRES_PER_AU,
           48,
         ),
-        new THREE.MeshBasicMaterial({
-          color: 0x807566,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.04,
-          depthWrite: false,
+        new AsteroidFieldMaterial({
+          seed: belt.seed ?? belt.id,
+          kind: 'belt',
+          composition: belt.composition,
+          innerRadius: belt.innerRadiusAu * METRES_PER_AU,
+          outerRadius: belt.outerRadiusAu * METRES_PER_AU,
         }),
       );
       mesh.rotation.x = Math.PI / 2 + belt.inclinationRad;
+      mesh.onBeforeRender = (renderer, _scene, camera) =>
+        updateAsteroidFieldView(mesh, camera, null, renderer);
       this.addBody(belt, null, null, mesh);
+      this.addFieldPatch(belt.id, mesh);
     }
+  }
+
+  /** Camera-local near sheet; see AsteroidFieldMaterial for the precision reason. */
+  addFieldPatch(id, mesh, prepare = null) {
+    const patch = createAsteroidFieldPatch(mesh);
+    patch.userData.bodyId = id;
+    patch.onBeforeRender = (renderer, _scene, camera) => {
+      prepare?.();
+      updateAsteroidFieldView(mesh, camera, patch, renderer);
+    };
+    this.group.add(patch);
+    this.fieldPatches.set(id, patch);
   }
 
   addSolidBody(body, radius, detail) {
@@ -478,10 +514,12 @@ export class InterstellarSystemEnvironment {
     for (const geometry of geometries) geometry.dispose();
     for (const material of materials) material.dispose();
     this.meshes.clear();
+    this.fieldPatches.clear();
     this.bodies.clear();
     this.points.clear();
     this.stellarVisuals.clear();
     this.bodyRadiiMetres.clear();
+    this.fieldRenderBodyPosition = null;
   }
 }
 

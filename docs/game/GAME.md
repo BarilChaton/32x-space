@@ -62,15 +62,23 @@ approximately 5 km of the observer. Their placement and rotation derive from
 the field seed and existing system simulation time; no asteroid data is saved.
 Planetary ring asteroids translate with their parent and share the inclination
 of the decorative ring. They do not rotate with the planet's surface.
+At longer distances, seeded bands, gaps and clusters make fields visible. The
+decorative sheet fades locally into dithered individual rocks near the stream
+boundary; it is a visual approximation, not the distribution of those rocks.
+The sheet fades at the inner and outer rims; this does not change asteroid
+placement or collisions.
+The distant sheet is geometrically thin, so it can disappear when viewed
+exactly edge-on from within its plane.
 
 Asteroids are **visual only**: ships pass through them and there is no mining.
 The local map and cruise do not yet target fields. In the debug menu (the key
-below Escape), **TELEPORT TO FIELD** locates the nearest field by its bounds
-and visits a stellar belt when that is the nearest. The ship must be boarded,
-undocked, and in conventional flight. The button reports when no field exists.
-Planetary-ring teleport is disabled when a ring is nearest: its moving-frame
-handoff is not yet safe. Existing system simulation time is restored on load,
-but revisiting a system currently restarts its local time.
+below Escape), select a current-system field and use **TELEPORT TO FIELD** to
+visit a stellar belt. The list shows field types, ring parents and distances
+to the field bounds, with the nearest first. The ship must be boarded,
+undocked, and in conventional flight. Planetary rings can be selected but
+teleport remains disabled because their moving-frame handoff is not yet safe;
+selecting a belt still works. Existing system simulation time is restored on
+load, but revisiting a system currently restarts its local time.
 
 ## Destination loading and rendering
 

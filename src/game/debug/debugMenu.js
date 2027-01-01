@@ -6,7 +6,8 @@ import {
   nearestActiveFloraCollider,
   startingFloraDestination,
 } from './debugControls.js';
-import { nearestDebugAsteroidField } from './debugAsteroidFields.js';
+import { debugAsteroidFields } from './debugAsteroidFields.js';
+import { METRES_PER_UNIT } from '../../engine/coordinates/astronomicalCoordinates.js';
 
 const CONTEXT = 'debug.overlay';
 
@@ -112,8 +113,9 @@ export class DebugMenu {
         </button>
       </div>
 
-      <label>NEAREST ASTEROID FIELD</label>
+      <label for="debug-asteroid-field">CURRENT SYSTEM ASTEROID FIELDS</label>
       <div class="debug-row">
+        <select id="debug-asteroid-field"></select>
         <button type="button" data-action="teleport-asteroids">
           TELEPORT TO FIELD
         </button>
@@ -204,6 +206,7 @@ export class DebugMenu {
     document.body.append(this.root);
 
     this.destination = this.root.querySelector('#debug-destination');
+    this.asteroidSelect = this.root.querySelector('#debug-asteroid-field');
     this.asteroidTeleport = this.root.querySelector(
       '[data-action="teleport-asteroids"]',
     );
@@ -301,12 +304,21 @@ export class DebugMenu {
 
     this.asteroidTeleport.addEventListener('click', () => {
       try {
-        this.write(debugTeleport(this.demo, { kind: 'asteroid-field' }));
+        this.write(
+          debugTeleport(this.demo, {
+            kind: 'asteroid-field',
+            id: this.asteroidSelect.value,
+            systemId: this.asteroidSystemId,
+          }),
+        );
         this.updateAsteroidTeleport();
       } catch (error) {
         this.write(`ERROR: ${error.message}`);
       }
     });
+    this.asteroidSelect.addEventListener('change', () =>
+      this.updateAsteroidSelection(),
+    );
 
     this.root
       .querySelector('[data-action="find-flora"]')
@@ -409,13 +421,40 @@ export class DebugMenu {
   }
 
   updateAsteroidTeleport() {
-    const nearest = nearestDebugAsteroidField(this.demo);
-    this.asteroidTeleport.disabled = !nearest || nearest.field.kind === 'ring';
-    this.asteroidStatus.textContent = !nearest
+    const selected = this.asteroidSelect.value;
+    this.asteroidSystemId = this.demo.travel.navigation.currentSystemId;
+    this.asteroidOptions = debugAsteroidFields(this.demo);
+    this.asteroidSelect.replaceChildren();
+    for (const entry of this.asteroidOptions) {
+      const option = document.createElement('option');
+      option.value = entry.field.id;
+      const distance =
+        entry.distance < 1_000_000
+          ? `${Math.round(entry.distance).toLocaleString()} m`
+          : entry.distance < METRES_PER_UNIT.au * 0.01
+            ? `${Math.round(entry.distance / 1_000).toLocaleString()} km`
+            : `${(entry.distance / METRES_PER_UNIT.au).toFixed(4)} AU`;
+      option.textContent = `${entry.label} / ${distance}`;
+      this.asteroidSelect.append(option);
+    }
+    if (this.asteroidOptions.some((entry) => entry.field.id === selected)) {
+      this.asteroidSelect.value = selected;
+    }
+    this.asteroidSelect.disabled = this.asteroidOptions.length === 0;
+    this.updateAsteroidSelection();
+  }
+
+  updateAsteroidSelection() {
+    const selected = this.asteroidOptions.find(
+      (entry) => entry.field.id === this.asteroidSelect.value,
+    );
+    this.asteroidTeleport.disabled =
+      !selected || selected.field.kind === 'ring';
+    this.asteroidStatus.textContent = !selected
       ? 'No asteroid fields in the current system.'
-      : nearest.field.kind === 'ring'
-        ? 'Nearest: planetary ring. Teleport unavailable until moving-frame support is implemented.'
-        : 'Nearest: stellar belt. Asteroids are visual-only.';
+      : selected.field.kind === 'ring'
+        ? 'Planetary-ring teleport unavailable until moving-frame support is implemented.'
+        : 'Stellar belt. Nearby asteroids are solid.';
   }
 
   updateFloraTeleport() {

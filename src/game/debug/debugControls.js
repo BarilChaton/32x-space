@@ -29,8 +29,8 @@ import {
   PilotSeatComponent,
 } from '../../engine/controllers/controllerOwnership.js';
 import {
+  debugAsteroidFields,
   debugAsteroidArrival,
-  nearestDebugAsteroidField,
 } from './debugAsteroidFields.js';
 
 /**
@@ -241,16 +241,26 @@ export function debugTeleport(demo, target) {
     ) {
       throw new Error('Board the ship before teleporting.');
     }
-    const nearest = nearestDebugAsteroidField(demo);
-    if (!nearest) throw new Error('No asteroid fields in this system.');
-    if (nearest.field.kind === 'ring') {
+    if (
+      target.systemId &&
+      target.systemId !== travel.navigation.currentSystemId
+    ) {
+      throw new Error('The selected field belongs to a different system.');
+    }
+    const fields = debugAsteroidFields(demo);
+    if (!fields.length) throw new Error('No asteroid fields in this system.');
+    const selected = target.id
+      ? fields.find((entry) => entry.field.id === target.id)
+      : fields[0];
+    if (!selected) throw new Error('The selected field is not in this system.');
+    if (selected.field.kind === 'ring') {
       throw new Error(
-        'The nearest field is a planetary ring. Ring teleport is unavailable until its moving reference frame is supported.',
+        'The selected field is a planetary ring. Ring teleport is unavailable until its moving reference frame is supported.',
       );
     }
     const arrival = debugAsteroidArrival(
       demo,
-      nearest,
+      selected,
       collision.halfExtents.length(),
     );
     applyDebugArrival(demo, {
@@ -260,7 +270,7 @@ export function debugTeleport(demo, target) {
       bodyId: null,
       body: null,
     });
-    return 'Teleported near a stellar asteroid belt. Asteroids are visual-only.';
+    return 'Teleported near a stellar asteroid belt. Nearby asteroids are solid.';
   }
 
   const station =

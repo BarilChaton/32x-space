@@ -1,6 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { TransformComponent } from '../ecs/components.js';
 
+const CONTINUOUS_CONTACT_MARGIN_METRES = 0.05;
+
 /**
  * Collision world owned by the ECS. Call create() before registering the system;
  * Rapier's WebAssembly initialization is asynchronous.
@@ -22,6 +24,7 @@ export class PhysicsSystem {
     this.colliderOwners = new Map();
     this.controllers = new Map();
     this.descriptors = new Map();
+    this.continuous = new Set();
     this.onStepError = onStepError;
     this.lastStepError = null;
     this.lastStepMs = 0;
@@ -48,6 +51,37 @@ export class PhysicsSystem {
     );
     this.colliders.set(entity, collider);
     this.colliderOwners.set(collider.handle, entity);
+    return collider;
+  }
+
+  /**
+   * Adds a convex-hull collider from packed local points and an ECS transform.
+   * Continuous colliders are also shape-cast by resolveBoxMovement(), so small
+   * obstacles cannot be skipped between sampled poses at high speed.
+   */
+  createConvexHull(entity, points, transform, { continuous = false } = {}) {
+    this.assertAvailable(entity);
+    if (!(points instanceof Float32Array) || points.length % 3 !== 0) {
+      throw new TypeError('Convex hulls require packed float points.');
+    }
+    const description = RAPIER.ColliderDesc.convexHull(points);
+    if (!description) throw new RangeError('Convex hull points are degenerate.');
+    this.descriptors.set(entity, {
+      create: (pose) =>
+        this.createConvexHull(entity, points, pose, { continuous }),
+    });
+    const collider = this.physics.createCollider(
+      description
+        .setTranslation(
+          transform.position.x,
+          transform.position.y,
+          transform.position.z,
+        )
+        .setRotation(transform.rotation),
+    );
+    this.colliders.set(entity, collider);
+    this.colliderOwners.set(collider.handle, entity);
+    if (continuous) this.continuous.add(entity);
     return collider;
   }
 
@@ -251,7 +285,64 @@ export class PhysicsSystem {
       }
       position.copy(candidate);
     }
+    const travelled = start.distanceTo(position);
+    if (this.continuous.size > 0 && travelled > 0) {
+      // Direct shape tests avoid the broad phase, which only refreshes on
+      // step() and would miss colliders streamed or moved since then.
+      // Colliders that already overlap the start are ignored, so a box can
+      // always move out of contact instead of sticking.
+      const box = new RAPIER.Cuboid(halfExtents.x, halfExtents.y, halfExtents.z);
+      // The obstacle moves opposite to the box, which is held at its start.
+      const obstacleVelocity = {
+        x: start.x - position.x,
+        y: start.y - position.y,
+        z: start.z - position.z,
+      };
+      const still = { x: 0, y: 0, z: 0 };
+      let earliest = Infinity;
+      for (const obstacle of this.continuous) {
+        const collider = this.colliders.get(obstacle);
+        if (!collider) continue;
+        const hit = collider.castShape(
+          obstacleVelocity,
+          box,
+          start,
+          rotation,
+          still,
+          CONTINUOUS_CONTACT_MARGIN_METRES,
+          1,
+          false,
+        );
+        if (hit) earliest = Math.min(earliest, hit.time_of_impact);
+      }
+      if (earliest <= 1) {
+        position.lerpVectors(start, position.clone(), Math.max(0, earliest));
+        collided = true;
+      }
+    }
     return { position, collided };
+  }
+
+  /**
+   * Returns penetrating contacts between a box and the given collider owners.
+   * Each normal points from the obstacle towards the box; depth is positive.
+   */
+  boxContacts(position, rotation, halfExtents, entities) {
+    const box = new RAPIER.Cuboid(halfExtents.x, halfExtents.y, halfExtents.z);
+    const contacts = [];
+    for (const entity of entities) {
+      const collider = this.colliders.get(entity);
+      if (!collider) continue;
+      const contact = collider.contactShape(box, position, rotation, 0);
+      if (contact && contact.distance < 0) {
+        contacts.push({
+          entity,
+          depth: -contact.distance,
+          normal: { ...contact.normal1 },
+        });
+      }
+    }
+    return contacts;
   }
 
   /** Changes an existing capsule's straight half-height. */
@@ -308,6 +399,7 @@ export class PhysicsSystem {
     this.colliderOwners.clear();
     this.controllers.clear();
     this.descriptors.clear();
+    this.continuous.clear();
     for (const [entity, descriptor] of descriptors) {
       const pose = poses.get(entity);
       if (!pose?.position) continue;
@@ -331,6 +423,7 @@ export class PhysicsSystem {
   /** Removes the collider and any associated character controller. */
   removeCollider(entity) {
     this.descriptors.delete(entity);
+    this.continuous.delete(entity);
     const controller = this.controllers.get(entity);
     if (controller) {
       this.physics.removeCharacterController(controller);
