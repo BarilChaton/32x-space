@@ -405,14 +405,9 @@ compatibility/clearance contracts and the manual gameplay checks still needed.
    npx vite build --config vite.renderer.config.mjs
    ```
 
-6. The normal **NEW GAME** action generates a fresh seed and has no seed
-   entry field. For a repeatable local development check, temporarily add
-   `seed: 'cockpit-12'` to the existing **game** options passed to
-   `Environment.create` in [renderer composition](../../src/renderer.js),
-   retaining `stationStartMode: 'generated'` and `spawnAtHomeStation: true`.
-   This seed generates the sample's `articulated-striker` player ship. Remove
-   the temporary option after testing; it is not part of this feature.
-   Run `npm start` and choose **NEW GAME**. Enter cockpit view
+6. Run `npm start`, choose **NEW GAME**, and enter seed `cockpit-12`.
+   This seed generates the sample's `articulated-striker` player ship.
+   Enter cockpit view
    with **V**. Confirm the gold/cyan marker is absent and the existing live
    navigation HUD remains available: speed/throttle/altitude, target/distance,
    cruise/jump feedback, warnings and boarding prompts. The built-in cockpit

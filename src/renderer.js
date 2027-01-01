@@ -22,6 +22,7 @@ import { PhysicsSystem } from './engine/physics/physicsSystem.js';
 import { isUiControl } from './engine/input/inputManager.js';
 import { MainMenuBackground } from './game/mainMenuBackground.js';
 import { GamePauseMenu } from './game/ui/gamePauseMenu.js';
+import { NewGameSettings } from './game/ui/newGameSettings.js';
 import { AssetEditor } from './game/editor/assetEditor.js';
 import {
   loadAssetCatalogue,
@@ -305,12 +306,18 @@ let solarSystemDemo;
 let planetaryTerrainDemo;
 let planetaryExplorationDemo;
 let isGameMode = false;
+let newGameSettings;
 const pauseMenu = new GamePauseMenu({
   engine,
   controls: document.querySelector('.hud-controls'),
   isGameMode: () => isGameMode,
   getGame: () => planetaryExplorationDemo,
-  isBusy: () => gameButton.disabled,
+  isBusy: () => gameButton.disabled || newGameSettings?.busy,
+  onBack: () => {
+    if (!newGameSettings || newGameSettings.root.hidden) return false;
+    newGameSettings.close();
+    return true;
+  },
 });
 let resourceReturnMode = 'flight';
 let disposed = false;
@@ -1125,7 +1132,11 @@ const togglePlanetaryExploration = async (options = {}) => {
       engine,
       planetaryTerrainElements(),
       game
-        ? { stationStartMode: 'generated', spawnAtHomeStation: true }
+        ? {
+            stationStartMode: 'generated',
+            spawnAtHomeStation: true,
+            ...options.gameOptions,
+          }
         : {},
     );
     isGameMode = game;
@@ -1159,7 +1170,7 @@ const togglePlanetaryExploration = async (options = {}) => {
     gameButton.disabled = false;
   }
 };
-const startGame = async () => {
+const startGame = async (gameOptions = {}) => {
   if (isGameMode || gameButton.disabled) return;
   if (planetaryExplorationDemo) await togglePlanetaryExploration();
   if (
@@ -1179,13 +1190,15 @@ const startGame = async () => {
     gameStatus.textContent = 'EXIT THE CURRENT DEMO BEFORE SELECTING GAME.';
     return;
   }
-  await togglePlanetaryExploration({ game: true });
+  await togglePlanetaryExploration({ game: true, gameOptions });
 };
-const newGame = async () => {
+const newGame = () => {
   if (!isGameMode || gameButton.disabled) return;
-  gameControls.open = false;
-  await togglePlanetaryExploration();
-  await startGame();
+  newGameSettings.open(pauseMenu.root, document.querySelector('#new-game-button'));
+};
+const openGameSettings = () => {
+  if (gameButton.disabled) return;
+  newGameSettings.open(document.querySelector('.hud-controls'), gameButton);
 };
 const leaveGameForDemo = async (event) => {
   const button = event.target.closest('button');
@@ -1440,8 +1453,9 @@ const handleKeyDown = (event) => {
 const dispose = () => {
   disposed = true;
   pauseMenu.dispose();
+  newGameSettings?.dispose();
   fullscreenButton.removeEventListener('click', toggleFullscreen);
-  gameButton.removeEventListener('click', startGame);
+  gameButton.removeEventListener('click', openGameSettings);
   document
     .querySelector('#new-game-button')
     .removeEventListener('click', newGame);
@@ -1492,7 +1506,7 @@ const dispose = () => {
 };
 
 fullscreenButton.addEventListener('click', toggleFullscreen);
-gameButton.addEventListener('click', startGame);
+gameButton.addEventListener('click', openGameSettings);
 document.querySelector('#new-game-button').addEventListener('click', newGame);
 demoMenu.addEventListener('click', leaveGameForDemo, true);
 demoMenu.addEventListener('click', handleDemoMenuClick);
@@ -1631,32 +1645,36 @@ function hideMainMenu() {
   mainMenuBackground = null;
 }
 
-mainMenuNew.addEventListener('click', async () => {
-  if (menuBusy) return;
+newGameSettings = new NewGameSettings(
+  document.querySelector('#new-game-settings'),
+  {
+    start: async (options) => {
+      // The pause overlay is removed during replacement; keep the loading UI visible.
+      document.body.append(newGameSettings.root);
+      const replacingGame = isGameMode;
+      try {
+        if (isGameMode) {
+          gameControls.open = false;
+          await togglePlanetaryExploration();
+        }
+        await startGame(options);
+        if (!isGameMode) {
+          throw new Error(gameStatus.textContent || 'Unable to start game.');
+        }
+        if (!mainMenu.hidden) hideMainMenu();
+      } catch (error) {
+        if (replacingGame && !isGameMode && mainMenu.hidden) showMainMenu();
+        if (!mainMenu.hidden && flightDemo) flightDemo.enabled = false;
+        throw error;
+      }
+    },
+    back: () => {},
+  },
+);
 
-  setMainMenuBusy(true);
-  mainMenuStatus.textContent = 'PREPARING UNIVERSE...';
-
-  try {
-    // A previous failed load may have left a game environment active.
-    if (isGameMode) {
-      await togglePlanetaryExploration();
-    }
-
-    await startGame();
-
-    if (!isGameMode) {
-      throw new Error(gameStatus.textContent || 'Unable to start game.');
-    }
-
-    hideMainMenu();
-  } catch (error) {
-    console.error('Unable to start a new game:', error);
-    mainMenuStatus.textContent = `START FAILED: ${error.message}`;
-
-    if (flightDemo) flightDemo.enabled = false;
-  } finally {
-    setMainMenuBusy(false);
+mainMenuNew.addEventListener('click', () => {
+  if (!menuBusy) {
+    newGameSettings.open(mainMenu.querySelector('.main-menu__panel'), mainMenuNew);
   }
 });
 

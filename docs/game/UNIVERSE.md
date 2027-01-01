@@ -1,6 +1,6 @@
 # Procedural universe
 
-Phase 12 adds the game-specific 250-star-system sector generator under
+The game-specific sector generator lives under
 `src/game/universe/`. The reusable deterministic seed and random APIs remain
 under `src/engine/procedural/`.
 
@@ -20,8 +20,8 @@ future gameplay systems.
 
 ## Sector generation
 
-The default sector is a 100-light-year-diameter volume containing exactly 250
-systems. The implementation uses seeded rejection sampling with a configured
+The default sector contains exactly 2,500 systems, with its diameter scaled to
+the system count. The implementation uses seeded rejection sampling with a configured
 minimum separation and clustered or uniform spatial distributions. Placement
 is also constrained to keep each new system within the baseline 12-light-year
 jump range of an existing system, so the generated MST network is connected.
@@ -65,15 +65,20 @@ indices. Re-requesting a system produces the same data regardless of the order
 in which other systems were visited. See
 [SOLAR_SYSTEMS.md](./SOLAR_SYSTEMS.md) for the solar-system API and model.
 
-The exploration game selects the existing nearest 5.5% of systems around its
-starting system as settled. The rule is saved as
+The exploration game selects the nearest systems around its starting system as
+settled. The rule is saved as
 `gameState.startingSystemVersion`, so an existing universe and its stations do
 not move on load:
 
 - `1` (field absent): first system with a solid body.
 - `2`: first system with a flora-eligible solid planet (`isFloraEligibleBody`).
-- `3` (new games): first system with a solid planet for which `findFloraPatch`
+- `3`: first system with a solid planet for which `findFloraPatch`
   verifies a reachable patch. A universe with none is rejected with an error.
+- `4`: version 3 selection accounting for giant rocks.
+- `5` (new games): version 4 selection and the nearest 157 settled systems.
+  Technical configurations with fewer than 157 systems settle all of them.
+
+Versions 1–4 continue to settle the nearest 5.5% (rounded, at least one).
 
 `findFloraPatch` runs the real flora generator on at most 512 seeded locations
 per eligible planet, sampling only height and climate. A patch has at least five
@@ -90,15 +95,20 @@ Unsettled systems receive no records.
 Station records are regenerated, not stored in saves. The station generator
 version and configuration are recorded in new manifests; old saves use version
 1 and the default counts. Existing player, docking and economy state remains
-keyed by the original starter station ID. These records do not add station
-visuals, docking, markets or traffic behavior.
+keyed by its original station IDs.
 
 ## Configuration
 
 `UniverseConfig` supports system count, sector diameter, minimum separation,
 baseline jump range, clustering, multiplicity probabilities, spectral and
-remnant probabilities, stellar age bounds and naming rules. Alternative counts
-are intended for testing; the actual game uses 250.
+remnant probabilities, stellar age bounds and naming rules. The player-facing
+new-game screen allows 1,500–5,000 systems, defaulting to 2,500; technical
+configurations may use smaller counts. The cap limits quadratic sector
+placement/connectivity costs and avoids approaching the finite unique naming
+pool. On one development machine, sector plus station generation took about
+0.16 s for 1,500 systems, 0.15 s for 2,500 and 0.48 s for 5,000 using
+version 5; sector generation alone took 0.93 s for 7,500. Times vary with
+hardware and seed and exclude full game initialization.
 `stationGeneration.minimumCount` and `maximumCount` configure the inclusive
 per-settled-system range (default 1–3, allowed 1–32).
 

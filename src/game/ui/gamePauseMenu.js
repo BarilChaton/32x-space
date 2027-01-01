@@ -1,11 +1,12 @@
 export class GamePauseMenu {
-  constructor({ engine, controls, isGameMode, getGame, isBusy }) {
+  constructor({ engine, controls, isGameMode, getGame, isBusy, onBack }) {
     this.engine = engine;
     this.input = engine.input;
     this.controls = controls;
     this.isGameMode = isGameMode;
     this.getGame = getGame;
     this.isBusy = isBusy;
+    this.onBack = onBack;
 
     this.open = false;
     this.active = false;
@@ -108,7 +109,7 @@ export class GamePauseMenu {
           border: 2px solid #8ef4de;
           transform: translate(-50%, -50%);
           pointer-events: none;
-          z-index: 2;
+          z-index: 1001;
           box-sizing: border-box;
         "
         hidden
@@ -188,6 +189,7 @@ export class GamePauseMenu {
       event.stopImmediatePropagation();
 
       if (!event.repeat) {
+        if (this.onBack?.()) return;
         if (this.open) {
           this.close();
 
@@ -388,6 +390,8 @@ export class GamePauseMenu {
           bubbles: true,
         }),
       );
+    } else if (target.tagName === 'INPUT') {
+      target.focus();
     } else {
       target.click();
     }
@@ -427,7 +431,9 @@ export class GamePauseMenu {
       this.active &&
       this.isGameMode()
     ) {
-      if (this.open) {
+      if (this.onBack?.()) {
+        // The active dialog consumes Start.
+      } else if (this.open) {
         this.close();
       } else {
         this.show(true);
@@ -491,7 +497,7 @@ export class GamePauseMenu {
 
         const target = document
           .elementFromPoint(this.x, this.y)
-          ?.closest?.('button, summary, select');
+          ?.closest?.('button, summary, select, input');
 
         const next =
           target && this.root.contains(target)
@@ -512,7 +518,7 @@ export class GamePauseMenu {
       }
 
       if (b && !this.previousB) {
-        this.close();
+        if (!this.onBack?.()) this.close();
       }
     } else if (
       this.open &&

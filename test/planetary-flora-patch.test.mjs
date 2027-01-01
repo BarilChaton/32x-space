@@ -124,6 +124,20 @@ for (const seed of ['flora-demo-46', 'alpha', 'beta', 7, 'frontier-19']) {
   });
 }
 
+test('version 5 streams the giant-rock-aware reachable starting patch', async () => {
+  const { universe, location, solar } = start('flora-demo-46', {
+    startingSystemVersion: '5',
+  });
+  const patch = location.floraPatch;
+  const planet = solar.planets.find(({ id }) => id === patch.bodyId);
+  assert.deepEqual(findFloraPatch(planet, {
+    terrainVersion: universe.generatorVersions.planetaryTerrain,
+    giantRocks: true,
+  }), patch);
+  const ids = await streamedPlantIds(universe, planet, patch);
+  assert.ok(patch.plantIds.every((id) => ids.includes(id)));
+});
+
 test('bodies without real plants have no patch', () => {
   const { universe, solar, location } = start('alpha');
   const planet = solar.planets.find(

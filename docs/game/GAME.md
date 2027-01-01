@@ -1,13 +1,15 @@
 # First integrated GAME environment
 
-Run `npm start`. **GAME** starts automatically; **GAME MENU** contains the
-existing flight/surface save slots and **NEW UNIVERSE**. Each new universe uses
-a fresh seed and exactly 250 systems. For a given seed and starting-system
-version, the starting system is the first generated system with a solid planet
-that has a verified, reachable flora patch; the starting body is that system's
-first solid planet or moon. Older saves keep the rule they were created with
-(see [UNIVERSE.md](./UNIVERSE.md)). GAME starts at its safe
-outer-system arrival, facing the primary star. No demo switching is needed.
+Run `npm start` and choose **NEW GAME**. Enter a seed for a reproducible
+universe and starting ship, or leave it empty for a fresh random seed. Choose
+an exact whole-number system count from 1,500 to 5,000 (default 2,500).
+Changing the count changes the universe even with the same seed. **START GAME**
+confirms the choices; **BACK** returns without replacing the current game.
+The pause menu's **NEW UNIVERSE** uses the same settings. New games settle
+exactly 157 systems. The starting system has a verified reachable flora patch
+that accounts for giant rocks; the starting body is its first solid planet or
+moon. Older saves retain their original generation rules
+(see [UNIVERSE.md](./UNIVERSE.md)). GAME starts at its generated home station.
 **DEMOS** remains available for development; choosing a demo leaves GAME.
 The development-only `?demos` URL starts the previous flight demonstration.
 

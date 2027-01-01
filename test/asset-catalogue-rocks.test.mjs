@@ -49,6 +49,30 @@ function disposeStream(value) {
   value.material.dispose();
 }
 
+test('version 5 retains version 4 expanded rock placement', () => {
+  const streams = [stream(), stream(), stream()];
+  const versions = ['3', '4', '5'];
+  let differsFromVersion3 = false;
+  for (let x = 0; x < 128 && !differsFromVersion3; x += 1) {
+    const arrays = versions.map((version, index) => {
+      const owner = demo([]);
+      owner.exploration.startingSystemVersion = version;
+      const mesh = PlanetaryTerrainDemo.prototype.createRockRegion.call(
+        owner,
+        region(x),
+        streams[index],
+      );
+      const matrices = Array.from(mesh.instanceMatrix.array);
+      mesh.dispose();
+      return matrices;
+    });
+    assert.deepEqual(arrays[2], arrays[1]);
+    differsFromVersion3 = arrays[0].some((value, index) => value !== arrays[1][index]);
+  }
+  for (const value of streams) disposeStream(value);
+  assert.equal(differsFromVersion3, true);
+});
+
 test('rock selection is seeded, order independent, versioned and rejects missing or incompatible assets', () => {
   const second = structuredClone(rockAsset);
   second.id = 'rock-second';

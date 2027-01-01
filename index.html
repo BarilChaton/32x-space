@@ -126,6 +126,21 @@
           <output id="main-menu-status" aria-live="polite"></output>
         </div>
       </section>
+      <section id="new-game-settings" class="new-game-settings" role="dialog" aria-modal="true" aria-labelledby="new-game-title" hidden>
+        <form novalidate>
+          <h1 id="new-game-title">NEW UNIVERSE</h1>
+          <label for="new-game-seed">UNIVERSE SEED</label>
+          <input id="new-game-seed" type="text" placeholder="Leave empty for a random seed" autocomplete="off">
+          <label for="new-game-count">STAR SYSTEMS (1500–5000)</label>
+          <input id="new-game-count" type="text" inputmode="numeric" autocomplete="off">
+          <p>Same seed and settings reproduce the same universe and ship. Changing the system count changes the universe.</p>
+          <p>The 5000-system limit keeps generation times manageable and avoids exhausting the naming pool.</p>
+          <p>START GAME replaces the current universe; unsaved progress is lost.</p>
+          <output aria-live="polite"></output>
+          <button type="submit">START GAME</button>
+          <button id="new-game-back" type="button">BACK</button>
+        </form>
+      </section>
       <section id="asset-editor" class="asset-editor" aria-label="Asset editor" hidden></section>
       <canvas id="game-canvas" aria-label="Space exploration"></canvas>
       <section class="hud" aria-label="Engine status">

@@ -2495,7 +2495,7 @@ export class PlanetaryTerrainDemo {
       .multiplyScalar(radius + centreHeight);
 
     const rockCount = layout.length;
-    const expanded = this.exploration?.startingSystemVersion === '4';
+    const expanded = ['4', '5'].includes(this.exploration?.startingSystemVersion);
     const shape = surfaceRockShape(this.descriptor.seed, face, level, x, y);
     const catalogue = this.universe?.assetCatalogue ?? [];
     const hasCatalogueRocks = catalogue.some(

@@ -37,7 +37,8 @@ rotational velocity, so the number can change without an actual velocity jump.
 3. Use L to land, E to exit and explore, E to re-enter, and T to take off.
    The same ship and player travel with you; select another star and repeat.
 
-The sector has 250 deterministic systems for the current seed. Destinations
+The sector has a configurable number of deterministic systems for the current
+seed (2,500 by default). Destinations
 must be within jump range, and jumps require sufficient distance from the
 departure star. Cruise has a minimum engagement distance and its safety
 boundaries may stop it near intervening bodies. Solid planets and moons use

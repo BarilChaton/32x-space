@@ -1110,6 +1110,38 @@ button:focus-visible {
   display: none;
 }
 
+.new-game-settings[hidden] { display: none; }
+.new-game-settings {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 24px;
+  background: rgb(3 12 21 / 95%);
+  color: #d3faff;
+  font: 14px monospace;
+  pointer-events: auto;
+}
+.new-game-settings form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(420px, 100%);
+}
+.new-game-settings h1, .new-game-settings p { margin: 0; }
+.new-game-settings p { color: #a9c5d0; line-height: 1.5; }
+.new-game-settings output { min-height: 1.5em; color: #ffcf79; }
+.new-game-settings input, .new-game-settings button {
+  padding: 12px;
+  border: 1px solid #347184;
+  background: #080f1c;
+  color: #d3faff;
+  font: inherit;
+}
+.new-game-settings :focus-visible { outline: 2px solid #71f6dc; }
+
 .asset-editor[hidden], .asset-editor [hidden] { display: none; }
 .asset-editor {
   position: absolute;

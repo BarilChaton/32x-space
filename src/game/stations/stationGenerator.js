@@ -13,8 +13,9 @@ export const STATION_GENERATOR_VERSION = '1';
  * '3': first system with a solid planet that has a verified, reachable flora
  * patch. Changes to flora, climate or rock placement need a new version.
  * '4': verified flora patch accounting for larger rock appearances.
+ * '5': version 4 starting location with up to 157 settled systems.
  */
-export const STARTING_SYSTEM_VERSION = '4';
+export const STARTING_SYSTEM_VERSION = '5';
 
 /** Saves written before the rule was recorded use version 1. */
 export function savedStartingSystemVersion(gameState) {
@@ -66,7 +67,7 @@ export function initializeSettledStations(
   { includeStarter = true, startingSystemVersion = '1' } = {},
 ) {
   if (
-    !['1', '2', '3', STARTING_SYSTEM_VERSION].includes(startingSystemVersion)
+    !['1', '2', '3', '4', '5'].includes(startingSystemVersion)
   ) {
     throw new RangeError('Unsupported starting system version.');
   }
@@ -82,12 +83,13 @@ export function initializeSettledStations(
     let floraPatch = null;
     if (
       startingSystemVersion === '3' ||
-      startingSystemVersion === STARTING_SYSTEM_VERSION
+      startingSystemVersion === '4' ||
+      startingSystemVersion === '5'
     ) {
       for (const planet of solarSystem.planets) {
         floraPatch = findFloraPatch(planet, {
           terrainVersion: universe.generatorVersions.planetaryTerrain,
-          giantRocks: startingSystemVersion === '4',
+          giantRocks: ['4', '5'].includes(startingSystemVersion),
         });
         if (floraPatch) break;
       }
@@ -113,15 +115,16 @@ export function initializeSettledStations(
         2: 'Generated universe has no flora-eligible planets.',
         3: 'Generated universe has no planet with a reachable flora patch.',
         4: 'Generated universe has no planet with a reachable flora patch.',
+        5: 'Generated universe has no planet with a reachable flora patch.',
       }[startingSystemVersion],
     );
   }
 
   const startingSystem = universe.query.findByIdentifier(starter.systemId);
-  const settledSystemCount = Math.max(
-    1,
-    Math.round(universe.systems.length * 0.055),
-  );
+  const settledSystemCount =
+    startingSystemVersion === '5'
+      ? Math.min(157, universe.systems.length)
+      : Math.max(1, Math.round(universe.systems.length * 0.055));
   universe.settledSystemIds = universe.systems
     .map((system) => ({
       id: system.id,

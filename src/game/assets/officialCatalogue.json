@@ -1,6 +1,6 @@
 {
   "packageId": "32x-space-official",
-  "currentVersion": "8",
+  "currentVersion": "9",
   "records": [
     {
       "id": "9c472ccd-c9e4-456e-bfb2-364e7e80f560",
@@ -147,6 +147,378 @@
           }
         ]
       }
+    },
+    {
+      "id": "2fe74fb8-1bcf-4eb8-a474-f0d73796fe80",
+      "version": "1",
+      "category": "ships",
+      "procedural": true,
+      "compatibility": {
+        "usage": "ship-exterior-v1",
+        "floraAppearanceVersions": [],
+        "shipFamilies": [
+          "articulated-striker"
+        ],
+        "preserveAuthoredColors": true
+      },
+      "document": {
+        "schema": "32x-space-asset",
+        "version": 1,
+        "kind": "design",
+        "id": "2fe74fb8-1bcf-4eb8-a474-f0d73796fe80",
+        "name": "Phantom Shard",
+        "category": "ships",
+        "parts": [
+          {
+            "id": "f4c0be84-8b2d-45a5-ac84-a3b6df1fb497",
+            "type": "hull",
+            "position": [
+              -0.0006165539520933759,
+              0,
+              -0.12338444475090561
+            ],
+            "rotation": [
+              -180,
+              -0.17035272707075766,
+              -180
+            ],
+            "scale": [
+              0.765314824920362,
+              1,
+              0.5012894921577269
+            ],
+            "shape": {
+              "width": 3,
+              "height": 1,
+              "length": 6,
+              "taper": 1,
+              "angle": 0
+            },
+            "color": "#242f32",
+            "attachment": null
+          },
+          {
+            "id": "a132d0a4-e7bc-43fb-8c5c-d68201105ebd",
+            "type": "cockpit",
+            "position": [
+              -0.005396742446639677,
+              0,
+              -1.7311298778624877
+            ],
+            "rotation": [
+              -180,
+              -0.17035272707075771,
+              -180
+            ],
+            "scale": [
+              1,
+              1,
+              0.6881613068868591
+            ],
+            "shape": {
+              "width": 2,
+              "height": 1,
+              "length": 2,
+              "taper": 1,
+              "angle": 0
+            },
+            "color": "#409ab0",
+            "attachment": {
+              "parentId": "f4c0be84-8b2d-45a5-ac84-a3b6df1fb497",
+              "parentPort": "left",
+              "port": "left"
+            }
+          },
+          {
+            "id": "a1779240-f7e6-4cb8-8d0a-a23460f78861",
+            "type": "wing",
+            "position": [
+              -1.7447349874182472,
+              -0.7368058803993701,
+              -0.0060394598119311825
+            ],
+            "rotation": [
+              -175.0105330812797,
+              9.276543876888319,
+              61.99297528272975
+            ],
+            "scale": [
+              0.030973335623115057,
+              10.877749928457023,
+              0.5479290577754771
+            ],
+            "shape": {
+              "width": 4,
+              "height": 0.2,
+              "length": 4,
+              "taper": 3.2,
+              "angle": 0
+            },
+            "color": "#47576b",
+            "attachment": {
+              "parentId": "a132d0a4-e7bc-43fb-8c5c-d68201105ebd",
+              "parentPort": "right",
+              "port": "left"
+            }
+          },
+          {
+            "id": "ee141c21-2983-4516-b058-7d942dbbd658",
+            "type": "wing",
+            "position": [
+              -1.7767334746546266,
+              0.7756561103200932,
+              -0.005944321118093154
+            ],
+            "rotation": [
+              174.5773875574526,
+              9.08710244502075,
+              120.46663597212164
+            ],
+            "scale": [
+              0.03097333562311507,
+              10.87774992845702,
+              0.5479290577754773
+            ],
+            "shape": {
+              "width": 4,
+              "height": 0.2,
+              "length": 4,
+              "taper": 3.2,
+              "angle": 0
+            },
+            "color": "#47576b",
+            "attachment": {
+              "parentId": "a1779240-f7e6-4cb8-8d0a-a23460f78861",
+              "parentPort": "right",
+              "port": "left"
+            }
+          },
+          {
+            "id": "e1cec524-45ab-454f-9256-95072b7f59e6",
+            "type": "wing",
+            "position": [
+              1.7761673106370346,
+              0.7756561103200932,
+              -0.016507893625493354
+            ],
+            "rotation": [
+              174.57213752153305,
+              -9.426281689580346,
+              -120.49927356468721
+            ],
+            "scale": [
+              0.030973335623115057,
+              10.877749928457016,
+              0.5479290577754767
+            ],
+            "shape": {
+              "width": 4,
+              "height": 0.2,
+              "length": 4,
+              "taper": 3.2,
+              "angle": 0
+            },
+            "color": "#47576b",
+            "attachment": {
+              "parentId": "101fa79c-c524-4f05-baa4-4404bb1c9f06",
+              "parentPort": "right",
+              "port": "right"
+            }
+          },
+          {
+            "id": "ce76a863-5617-48cd-a42e-25cd52b9965e",
+            "type": "wing",
+            "position": [
+              1.7441688234006552,
+              -0.7368058803993701,
+              -0.01641275493165535
+            ],
+            "rotation": [
+              -175.0056005049603,
+              -9.61595702918038,
+              -61.96292114138735
+            ],
+            "scale": [
+              0.03097333562311506,
+              10.877749928457018,
+              0.547929057775477
+            ],
+            "shape": {
+              "width": 4,
+              "height": 0.2,
+              "length": 4,
+              "taper": 3.2,
+              "angle": 0
+            },
+            "color": "#47576b",
+            "attachment": {
+              "parentId": "ee141c21-2983-4516-b058-7d942dbbd658",
+              "parentPort": "right",
+              "port": "right"
+            }
+          },
+          {
+            "id": "0c05f8bc-b537-4e04-9d0e-a9f434406000",
+            "type": "fin",
+            "position": [
+              -0.0006134205061803745,
+              1.495578359227543,
+              -0.12233055673743524
+            ],
+            "rotation": [
+              -180,
+              -0.17035272707075724,
+              -180
+            ],
+            "scale": [
+              0.6987920968862648,
+              1,
+              2.96193920399888
+            ],
+            "shape": {
+              "width": 1,
+              "height": 2,
+              "length": 1,
+              "taper": 0.1,
+              "angle": 0
+            },
+            "color": "#242f32",
+            "attachment": {
+              "parentId": "ce76a863-5617-48cd-a42e-25cd52b9965e",
+              "parentPort": "left",
+              "port": "left"
+            }
+          },
+          {
+            "id": "dfd52cdc-2af4-41e6-946d-60da842b109f",
+            "type": "fin",
+            "position": [
+              -2.1406904975643295,
+              -0.012681509926581125,
+              -0.11596762663015027
+            ],
+            "rotation": [
+              -180,
+              -0.1703527270707569,
+              90.00000000000001
+            ],
+            "scale": [
+              0.6987920968862643,
+              0.9999999999999996,
+              2.9619392039988788
+            ],
+            "shape": {
+              "width": 1,
+              "height": 2,
+              "length": 1,
+              "taper": 0.1,
+              "angle": 0
+            },
+            "color": "#242f32",
+            "attachment": {
+              "parentId": "0c05f8bc-b537-4e04-9d0e-a9f434406000",
+              "parentPort": "right",
+              "port": "left"
+            }
+          },
+          {
+            "id": "45210f16-79bf-4fe0-80c4-87164ef1d3e9",
+            "type": "fin",
+            "position": [
+              2.1394636565519676,
+              -0.012681509926581125,
+              -0.12869348684472026
+            ],
+            "rotation": [
+              -180,
+              -0.17035272707075694,
+              -90.00000000000001
+            ],
+            "scale": [
+              0.6987920968862643,
+              0.9999999999999996,
+              2.9619392039988788
+            ],
+            "shape": {
+              "width": 1,
+              "height": 2,
+              "length": 1,
+              "taper": 0.1,
+              "angle": 0
+            },
+            "color": "#242f32",
+            "attachment": {
+              "parentId": "f4c0be84-8b2d-45a5-ac84-a3b6df1fb497",
+              "parentPort": "right",
+              "port": "left"
+            }
+          },
+          {
+            "id": "101fa79c-c524-4f05-baa4-4404bb1c9f06",
+            "type": "engine",
+            "position": [
+              -0.5762237005060171,
+              0,
+              1.5968430123455903
+            ],
+            "rotation": [
+              90.00000000000001,
+              5.839299610499425e-16,
+              179.82964727292924
+            ],
+            "scale": [
+              0.7410639441961733,
+              0.32638868853165814,
+              0.6697781809698574
+            ],
+            "shape": {
+              "width": 1,
+              "height": 1.5,
+              "length": 1,
+              "taper": 2.1,
+              "angle": 0
+            },
+            "color": "#4d6971",
+            "attachment": {
+              "parentId": "45210f16-79bf-4fe0-80c4-87164ef1d3e9",
+              "parentPort": "right",
+              "port": "left"
+            }
+          },
+          {
+            "id": "0ba5099f-8494-41e8-aaa8-44301a7ca188",
+            "type": "engine",
+            "position": [
+              0.5843418858653,
+              0,
+              1.5933949699026906
+            ],
+            "rotation": [
+              90.00000000000001,
+              5.839299610499425e-16,
+              179.82964727292924
+            ],
+            "scale": [
+              0.7410639441961733,
+              0.32638868853165814,
+              0.6697781809698574
+            ],
+            "shape": {
+              "width": 1,
+              "height": 1.5,
+              "length": 1,
+              "taper": 2.1,
+              "angle": 0
+            },
+            "color": "#4d6971",
+            "attachment": {
+              "parentId": "e1cec524-45ab-454f-9256-95072b7f59e6",
+              "parentPort": "left",
+              "port": "left"
+            }
+          }
+        ]
+      }
     }
   ],
   "snapshots": {
@@ -162,6 +534,20 @@
       "flora-sprig@1": "b40b0e0c",
       "0296a58e-c31a-4cfc-b1e3-abec6216bcf5@3": "1cc13621",
       "9c472ccd-c9e4-456e-bfb2-364e7e80f560@1": "911bdf95"
+    },
+    "9": {
+      "flora-stemleaf@1": "a7518c82",
+      "flora-part-sample@1": "83e48313",
+      "ship-sample@1": "a94f3e00",
+      "rock-sample@1": "42ba2b5e",
+      "station-sample@1": "e255c8a1",
+      "cockpit-sample@1": "4010ca39",
+      "rock-fieldstone@1": "c9867c0c",
+      "62776532-4658-4979-a3c3-8cd7b0a87881@1": "80ad91d5",
+      "flora-sprig@1": "b40b0e0c",
+      "0296a58e-c31a-4cfc-b1e3-abec6216bcf5@3": "1cc13621",
+      "9c472ccd-c9e4-456e-bfb2-364e7e80f560@1": "911bdf95",
+      "2fe74fb8-1bcf-4eb8-a474-f0d73796fe80@1": "d89a685e"
     }
   }
 }
