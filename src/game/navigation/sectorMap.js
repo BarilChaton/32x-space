@@ -3,6 +3,7 @@ export class SectorMap {
   constructor({
     universe,
     navigation,
+    nebulae = [],
     onClose,
     onLocalMap = null,
     onDestinationSelected = () => {},
@@ -20,6 +21,17 @@ export class SectorMap {
     this.selectedId = navigation.destinationId ?? navigation.currentSystemId;
     this.drag = null;
     this.projected = [];
+    this.minimumZoom = nebulae.length ? 0.15 : 0.55;
+    this.nebulae = nebulae.map((cloud) => {
+      const source = document.createElement('canvas');
+      source.width = cloud.size;
+      source.height = cloud.size;
+      const context = source.getContext('2d');
+      const image = context.createImageData(cloud.size, cloud.size);
+      image.data.set(cloud.pixels);
+      context.putImageData(image, 0, 0);
+      return { source, cornersLy: cloud.cornersLy };
+    });
     this.root = document.createElement('section');
     this.root.className = 'navigation-map';
     this.root.setAttribute(
@@ -37,6 +49,7 @@ export class SectorMap {
         <h3 data-role="selection"></h3>
         <p data-role="destination"></p>
         <p style="color: #8fffa0">○ SETTLED SYSTEM</p>
+        ${nebulae.length ? '<p>NEBULAE / DISTANT VISUALS ONLY</p>' : ''}
         <label>CLASS FILTER
           <select data-filter="classification" multiple>
             <option value="O">O CLASS</option><option value="B">B CLASS</option>
@@ -49,6 +62,7 @@ export class SectorMap {
         <label><input type="checkbox" data-filter="range"> WITHIN JUMP RANGE</label>
         <label><input type="checkbox" data-filter="sphere" checked> RANGE SPHERE</label>
         <div class="navigation-map__buttons">
+          ${nebulae.length ? '<button type="button" data-action="wide-view">WIDE VIEW / NEBULAE</button>' : ''}
           <button type="button" data-action="focus-current">FOCUS CURRENT [C]</button>
           <button type="button" data-action="focus-selected">FOCUS SELECTED [F]</button>
           <button type="button" data-action="select">SET DESTINATION [ENTER]</button>
@@ -88,7 +102,7 @@ export class SectorMap {
     );
     this.zoom = clamp(
       this.zoom * Math.exp(action('Zoom').value * delta * 1.5),
-      0.55,
+      this.minimumZoom,
       5,
     );
     this.pan.x += (action('PanX').value * delta * 180) / this.zoom;
@@ -126,6 +140,7 @@ export class SectorMap {
     const scale =
       (Math.min(width, height) * 0.78 * this.zoom) /
       this.universe.config.sectorDiameterLy;
+    this.drawNebulae(center, scale);
     this.projected = [];
     for (const system of this.filteredSystems()) {
       const point = projectPoint(
@@ -235,6 +250,46 @@ export class SectorMap {
     this.context.restore();
   }
 
+  /** Applies the same map projection to the cloud's fixed sector-space plane. */
+  drawNebulae(center, scale) {
+    for (const cloud of this.nebulae) {
+      const [origin, horizontal, vertical] = cloud.cornersLy.map((corner) =>
+        projectPoint(corner, center, scale, this.yaw, this.pitch),
+      );
+      const context = this.context;
+      context.save();
+      context.imageSmoothingEnabled = false;
+      context.transform(
+        (horizontal.x - origin.x) / cloud.source.width,
+        (horizontal.y - origin.y) / cloud.source.width,
+        (vertical.x - origin.x) / cloud.source.height,
+        (vertical.y - origin.y) / cloud.source.height,
+        origin.x,
+        origin.y,
+      );
+      context.drawImage(cloud.source, 0, 0);
+      context.restore();
+    }
+  }
+
+  showNebulae() {
+    const radiusLy = this.nebulae.reduce(
+      (radius, cloud) =>
+        Math.max(
+          radius,
+          ...cloud.cornersLy.map((corner) => Math.hypot(...corner)),
+        ),
+      this.universe.config.sectorDiameterLy / 2,
+    );
+    this.zoom = clamp(
+      this.universe.config.sectorDiameterLy / (radiusLy * 2),
+      this.minimumZoom,
+      1,
+    );
+    this.pan.x = 0;
+    this.pan.y = 0;
+  }
+
   filteredSystems() {
     const selectedClasses = new Set(
       Array.from(
@@ -326,13 +381,20 @@ export class SectorMap {
 
   wheel(event) {
     event.preventDefault();
-    this.zoom = clamp(this.zoom * (event.deltaY > 0 ? 0.88 : 1.14), 0.55, 5);
+    this.zoom = clamp(
+      this.zoom * (event.deltaY > 0 ? 0.88 : 1.14),
+      this.minimumZoom,
+      5,
+    );
   }
 
   buttonClick(event) {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     switch (button.dataset.action) {
+      case 'wide-view':
+        this.showNebulae();
+        break;
       case 'local-map':
         this.onLocalMap?.();
         break;
@@ -413,6 +475,10 @@ export class SectorMap {
   }
 
   dispose() {
+    for (const { source } of this.nebulae) {
+      source.width = 0;
+      source.height = 0;
+    }
     this.root.remove();
   }
 }

@@ -27,6 +27,8 @@ import { LocalCelestialTargetingSystem } from '../game/navigation/localCelestial
 import { InterstellarSystemEnvironment } from './interstellarSystemEnvironment.js';
 import { RetroTravelEffects } from './retroTravelEffects.js';
 import { NavigableStarfield } from '../engine/rendering/navigableStarfield.js';
+import { SectorNebulaBackground } from '../engine/rendering/sectorNebulaBackground.js';
+import { generateSectorNebulae } from '../game/universe/sectorNebulae.js';
 import { UniverseGenerator } from '../game/universe/universeGenerator.js';
 import {
   FlightDemo,
@@ -354,6 +356,13 @@ export class SectorNavigationDemo {
   }
 
   async initialize() {
+    this.nebulaBackground = await SectorNebulaBackground.create(
+      this.engine.scene,
+      generateSectorNebulae(
+        this.universe.masterSeed,
+        this.universe.config.sectorDiameterLy,
+      ),
+    );
     const root = this.engine.environments.register(this.travelRootId);
     await this.engine.environments.prepare(root.id);
     await this.engine.environments.activate(root.id);
@@ -890,6 +899,12 @@ export class SectorNavigationDemo {
       new THREE.Vector3(),
     );
     this.starfield.update(cameraPosition);
+    this.nebulaBackground?.update(
+      cameraPosition,
+      new THREE.Vector3(...this.navigation.currentSystem.positionLy),
+      this.engine.coordinates.getUniversePose('sector').rotation,
+      this.starfield.radius * 0.96,
+    );
     this.currentPresentation?.presentation.updateProjectedSizes(
       this.engine.camera,
       this.renderHeightPixels(),
@@ -929,6 +944,7 @@ export class SectorNavigationDemo {
     this.map = new SectorMap({
       universe: this.universe,
       navigation: this.navigation,
+      nebulae: this.nebulaBackground?.sectorClouds ?? [],
       onClose: () => this.closeMap(),
       onLocalMap: () => this.openLocalMap(),
       onDestinationSelected: () => this.selectInterstellarDestination(),
@@ -1100,6 +1116,7 @@ export class SectorNavigationDemo {
     this.engine.input.unregisterContext('demo.sector-map');
     this.hud.dispose();
     this.starfield.dispose();
+    this.nebulaBackground?.dispose();
     this.effects.dispose();
     this.flight.dispose();
     const root = this.engine.environments.environments.get(this.travelRootId);

@@ -39,6 +39,49 @@ visible parallax or direction changes. A current-system change rebuilds those
 directions from the new origin. Graphics remain subject to the engine's retro
 internal resolution and nearest-neighbor upscaling.
 
+## Distant nebulae
+
+`generateSectorNebulae()` in `src/game/universe/sectorNebulae.js` derives three
+or four visual-only clouds from the saved master seed using its own versioned
+seed path. Their centers lie beyond the sector boundary; widths, heights, rolls,
+palettes and brightness vary. Existing system generation, positions, manifests
+and save formats are unchanged. Loading rebuilds the same clouds, including
+for older saves. Clouds are not targets, navigable objects, physical gas or
+colliders.
+
+`SectorNebulaBackground` in `src/engine/rendering/sectorNebulaBackground.js`
+retains one 96-by-96 RGBA texture per cloud. Seeded warped wisps and dark dust
+gaps are computed in eight-row batches that yield to the event loop during
+initialization, never during flight. Textures use linear filtering to avoid
+shimmering; the game's low internal resolution provides the retro pixels.
+
+Each cloud is a fixed, rolled plane in sector light-years. Its tessellated
+vertices subtract the current system's position, rotate through the sector's
+universe-frame orientation (the same axes used by star targeting), then
+normalize onto a camera-centered shell inside the starfield radius. Projection
+changes only with system position, sector rotation or render range; camera
+turning does not rotate the clouds. Rebases and planetary/interior frame changes
+only translate the shell with the camera.
+
+Approximations: local AU-scale travel uses the current star system as observer,
+as the starfield does; interstellar relocation changes direction and angular
+size immediately to the destination view. These are thin luminous patches, not
+volumetric gas. Dust removes cloud emission rather than dimming stars. Subdued
+alpha blending, transparent texture borders and early transparent render order
+leave most of the sky dark, preserve stars, and allow opaque planets and ships
+to occlude the clouds. No animated noise or camera-facing billboards are used.
+
+The sector map reuses the cached cloud pixels and three sector-space corners of
+each plane. The same rotation, pan and light-year scale used for star systems
+transform those corners into a textured parallelogram. Clouds remain at their
+actual positions outside the sector boundary, with no position or size
+exaggeration, and render beneath stars and selection rings. They do not enter
+the selectable system list or respond to system filters. **WIDE VIEW / NEBULAE**
+centers the chart and zooms out to include the clouds; wheel and gamepad zoom
+also support this wider range. The default system-focused view is unchanged.
+Closing the map releases its small canvas copies without disposing the flight
+background's shared textures.
+
 ## Angular targeting
 
 For each destination, the system converts its segmented sector position to
@@ -102,6 +145,8 @@ cancels charging or begins cruise deceleration.
   destinations. It shows distance, stellar classifications, multiplicity,
   discovery and jump-range status, active input device, propulsion state,
   velocity, travel progress, ETA, cooldown and warnings.
+  The third-person target readout sits in the lower-right corner above the
+  controls and diagnostics buttons.
 - F6 moves the demo to the next generated system to verify the changing
   directions. This debug relocation is not a jump mechanic.
 - M or gamepad north opens the map.

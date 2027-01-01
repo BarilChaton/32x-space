@@ -1197,9 +1197,10 @@ button:focus-visible {
 }
 
 .navigation-hud__target {
-  right: 12px;
-  top: calc(50% - 30px);
-  left: calc(50% + 24px);
+  right: clamp(12px, 2.4vw, 34px);
+  top: auto;
+  bottom: 84px;
+  left: auto;
   width: fit-content;
   max-width: min(320px, calc(50vw - 40px));
   padding: 4px 7px;
