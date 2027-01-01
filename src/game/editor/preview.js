@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { createPartGeometry } from './partGeometry.js';
+import { createPartGeometry, editablePartMesh, updateEditedGeometry } from './partGeometry.js';
 import { PILOT_VIEWPOINT_ID } from './design.js';
+import { validateMeshData } from './meshData.js';
 import { createValidationOverlay } from './validationOverlay.js';
 import { createDisplayScreen } from '../ships/cockpitDisplays.js';
 import { cockpitReadouts } from '../ships/cockpit.js';
@@ -84,10 +85,11 @@ export function disposePartMeshes(root) {
 }
 
 export class AssetPreview {
-  constructor(canvas, onSelect, onTransform, onDrag) {
+  constructor(canvas, onSelect, onTransform, onDrag, onVertexSelection) {
     this.canvas = canvas;
     this.onSelect = onSelect;
     this.onTransform = onTransform;
+    this.onVertexSelection = onVertexSelection;
     this.overlayEnabled = true;
     this.report = null;
     this.scene = new THREE.Scene();
@@ -130,8 +132,10 @@ export class AssetPreview {
         this.onTransform(this.transform.object);
     });
     this.transform.addEventListener('objectChange', () => {
-      if (this.transform.dragging && this.transform.object)
+      if (this.transform.dragging && this.transform.object) {
+        if (this.transform.object.userData.vertexEdit) this.updateVertexDrag();
         onDrag?.(this.transform.object);
+      }
     });
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
@@ -181,7 +185,16 @@ export class AssetPreview {
         this.scene.updateMatrixWorld(true);
         this.camera.updateMatrixWorld(true);
         const selected = [];
-        this.root.traverse((mesh) => {
+        if (this.vertexMode && this.vertexHandles) {
+          const vertices = this.vertexHandles.filter((handle) => {
+            const center = handle.getWorldPosition(new THREE.Vector3()).project(this.camera);
+            const px = rect.left + ((center.x + 1) * rect.width) / 2;
+            const py = rect.top + ((1 - center.y) * rect.height) / 2;
+            return center.z >= -1 && center.z <= 1 &&
+              px >= box.left && px <= box.right && py >= box.top && py <= box.bottom;
+          }).map((handle) => handle.userData.vertexIndex);
+          this.setVertexSelection(vertices);
+        } else this.root.traverse((mesh) => {
           if (
             !mesh.isMesh ||
             !this.design.parts.some((p) => p.id === mesh.userData.partId)
@@ -208,7 +221,7 @@ export class AssetPreview {
         this.selectionBox.remove();
         this.selectionBox = null;
         this.orbit.enabled = true;
-        this.onSelect(selected);
+        if (!this.vertexMode) this.onSelect(selected);
         return;
       }
       if (this.pilotPreview) return;
@@ -226,6 +239,19 @@ export class AssetPreview {
         (-(event.clientY - bounds.top) / bounds.height) * 2 + 1,
       );
       this.raycaster.setFromCamera(this.pointer, this.camera);
+      if (this.vertexMode) {
+        const hit = this.raycaster.intersectObjects(this.vertexHandles ?? [], false)[0];
+        if (hit && !this.transform.axis) {
+          const index = hit.object.userData.vertexIndex;
+          const selected = event.ctrlKey || event.metaKey
+            ? this.vertexSelection.includes(index)
+              ? this.vertexSelection.filter((item) => item !== index)
+              : [...this.vertexSelection, index]
+            : [index];
+          this.setVertexSelection(selected);
+        }
+        return;
+      }
       const hit = this.raycaster.intersectObjects(this.root.children)[0];
       if (hit && !this.transform.axis)
         this.onSelect(hit.object.userData.partId);
@@ -250,6 +276,11 @@ export class AssetPreview {
   show(design, selectedId, selectedIds = []) {
     if (this.pilotPreview && !design.pilotViewpoint)
       this.setPilotPreview(false);
+    if (this.vertexMode && (selectedId !== this.vertexPartId ||
+      !design.parts.some((part) => part.id === selectedId))) {
+      this.vertexMode = false;
+      this.vertexSelection = [];
+    }
     this.design = design;
     this.floraGround.visible =
       design.category === 'flora' && !this.pilotPreview;
@@ -257,6 +288,7 @@ export class AssetPreview {
     this.selectedId = selectedId;
     this.transform.detach();
     disposePartMeshes(this.root);
+    this.vertexHandles = [];
     const group = selectedIds.length > 1 ? new THREE.Group() : null;
     const groupCenter = new THREE.Vector3();
     if (group) {
@@ -268,8 +300,10 @@ export class AssetPreview {
       this.root.add(group);
     }
     for (const part of design.parts) {
+      const editing = this.vertexMode && part.id === selectedId;
+      const data = editing ? editablePartMesh(part) : null;
       const mesh = new THREE.Mesh(
-        createPartGeometry(part),
+        createPartGeometry(editing ? { ...part, mesh: data } : part),
         new THREE.MeshStandardMaterial({
           color: part.color,
           flatShading: true,
@@ -294,7 +328,8 @@ export class AssetPreview {
         mesh.position.sub(groupCenter);
         group.add(mesh);
       } else this.root.add(mesh);
-      if (!group && part.id === selectedId) this.transform.attach(mesh);
+      if (editing) this.createVertexHandles(mesh, data);
+      else if (!group && part.id === selectedId) this.transform.attach(mesh);
     }
     if (group) {
       if (this.transform.mode === 'scale') this.transform.setMode('translate');
@@ -310,6 +345,100 @@ export class AssetPreview {
       }
     } else this.marker = null;
     if (this.pilotPreview) this.updatePilotPreview();
+  }
+
+  setVertexMode(enabled) {
+    if (enabled && (!this.selectedId ||
+      !this.design.parts.some((part) => part.id === this.selectedId))) {
+      throw new Error('Select one part before editing vertices.');
+    }
+    if (enabled && this.pilotPreview) throw new Error('Return to editing view first.');
+    if (enabled)
+      editablePartMesh(this.design.parts.find((part) => part.id === this.selectedId));
+    this.vertexMode = enabled;
+    this.vertexPartId = enabled ? this.selectedId : null;
+    this.vertexSelection = [];
+    this.transform.setMode('translate');
+    this.show(this.design, this.selectedId, []);
+  }
+
+  createVertexHandles(mesh, data) {
+    this.vertexMesh = mesh;
+    this.vertexData = data;
+    const box = new THREE.Box3().setFromBufferAttribute(mesh.geometry.getAttribute('position'));
+    const size = box.getSize(new THREE.Vector3()).length();
+    const radius = Math.max(0.015, size * 0.015);
+    const geometry = new THREE.SphereGeometry(radius, 8, 6);
+    this.vertexHandles = data.vertices.map((vertex, index) => {
+      const handle = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
+        color: 0x49e6d3, depthTest: false,
+      }));
+      handle.position.fromArray(vertex);
+      handle.userData.vertexIndex = index;
+      handle.renderOrder = 10;
+      mesh.add(handle);
+      return handle;
+    });
+    this.setVertexSelection((this.vertexSelection ?? []).filter((index) => index < data.vertices.length));
+  }
+
+  setVertexSelection(indices) {
+    this.vertexSelection = [...new Set(indices)];
+    for (const handle of this.vertexHandles)
+      handle.material.color.setHex(this.vertexSelection.includes(handle.userData.vertexIndex)
+        ? 0xffd166 : 0x49e6d3);
+    this.transform.detach();
+    this.vertexPivot?.removeFromParent();
+    this.vertexPivot = null;
+    if (!this.vertexSelection.length) {
+      this.onVertexSelection?.();
+      return;
+    }
+    this.root.updateMatrixWorld(true);
+    const center = new THREE.Vector3();
+    for (const index of this.vertexSelection)
+      center.add(this.vertexMesh.localToWorld(new THREE.Vector3(...this.vertexData.vertices[index])));
+    center.multiplyScalar(1 / this.vertexSelection.length);
+    this.vertexPivot = new THREE.Object3D();
+    this.vertexPivot.position.copy(this.root.worldToLocal(center));
+    this.vertexPivot.userData.vertexEdit = true;
+    this.vertexPivot.userData.partId = this.vertexPartId;
+    this.vertexPivot.userData.meshData = this.vertexData;
+    this.vertexPivot.userData.initialPosition = this.vertexPivot.position.clone();
+    this.vertexPivot.userData.initialVertices = structuredClone(this.vertexData.vertices);
+    this.root.add(this.vertexPivot);
+    this.transform.setMode('translate');
+    this.transform.attach(this.vertexPivot);
+    this.onVertexSelection?.();
+  }
+
+  updateVertexDrag() {
+    const pivot = this.vertexPivot;
+    this.root.updateMatrixWorld(true);
+    const start = this.vertexMesh.worldToLocal(
+      this.root.localToWorld(pivot.userData.initialPosition.clone()),
+    );
+    const end = this.vertexMesh.worldToLocal(
+      this.root.localToWorld(pivot.position.clone()),
+    );
+    const delta = end.sub(start);
+    const candidate = structuredClone(this.vertexData);
+    for (const index of this.vertexSelection) {
+      candidate.vertices[index] = new THREE.Vector3(
+        ...pivot.userData.initialVertices[index],
+      ).add(delta).toArray();
+    }
+    try {
+      validateMeshData(candidate);
+      pivot.userData.vertexError = null;
+    } catch (error) {
+      pivot.userData.vertexError = error.message;
+      return;
+    }
+    this.vertexData.vertices = candidate.vertices;
+    for (const index of this.vertexSelection)
+      this.vertexHandles[index].position.fromArray(this.vertexData.vertices[index]);
+    updateEditedGeometry(this.vertexMesh.geometry, this.vertexData);
   }
 
   /** Draws an inspectCockpitDesign() report; null removes the overlay. */
@@ -336,6 +465,7 @@ export class AssetPreview {
 
   setMode(mode) {
     if (this.pilotPreview) return;
+    if (this.vertexMode) mode = 'translate';
     if (this.transform.object?.userData.multiSelection && mode === 'scale')
       mode = 'translate';
     if (
@@ -348,6 +478,7 @@ export class AssetPreview {
   setPilotPreview(enabled) {
     if (enabled === Boolean(this.pilotPreview)) return;
     if (enabled) {
+      if (this.vertexMode) this.setVertexMode(false);
       if (!this.design?.pilotViewpoint)
         throw new Error('This design has no pilot viewpoint. Add one first.');
       this.editingPose = {

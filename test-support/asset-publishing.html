@@ -30,6 +30,68 @@
           await press('open');
           if (editor.design.category !== category)
             throw new Error('Import category mismatch');
+          if (category === 'rocks') {
+            const before = JSON.stringify(editor.design);
+            editor.selectedId = editor.design.parts[0].id;
+            editor.refresh();
+            await press('vertex-mode');
+            if (editor.field('vertex-fields').hidden || !editor.field('vertex-x').disabled)
+              throw new Error('Empty vertex selection did not disable coordinate fields');
+            editor.preview.setVertexSelection([0]);
+            const x = editor.field('vertex-x');
+            const singleX = editor.preview.vertexData.vertices[0][0];
+            if (x.disabled || Number(x.value) !== singleX)
+              throw new Error('Single vertex coordinates did not synchronize');
+            x.dispatchEvent(new Event('change', { bubbles: true }));
+            if (JSON.stringify(editor.design) !== before)
+              throw new Error('Unchanged numeric value altered the design');
+            x.value = String(singleX + 0.01);
+            x.dispatchEvent(new Event('change', { bubbles: true }));
+            if (editor.design.parts[0].mesh.vertices[0][0] !== singleX + 0.01)
+              throw new Error('Numeric vertex edit did not commit');
+            await press('undo');
+            if (JSON.stringify(editor.design) !== before || Number(x.value) !== singleX)
+              throw new Error('Numeric vertex edit undo did not synchronize');
+            await press('redo');
+            if (editor.design.parts[0].mesh.vertices[0][0] !== singleX + 0.01)
+              throw new Error('Numeric vertex edit redo failed');
+            await press('undo');
+            editor.preview.setVertexSelection([0, 1]);
+            const selectedX = [0, 1].map((index) => editor.preview.vertexData.vertices[index][0]);
+            const centerX = Number(x.value);
+            if (!editor.field('vertex-selection').textContent.includes('center'))
+              throw new Error('Multi-selection coordinate semantics are not visible');
+            x.value = String(centerX + 0.01);
+            x.dispatchEvent(new Event('change', { bubbles: true }));
+            for (const [i, index] of [0, 1].entries())
+              if (Math.abs(editor.design.parts[0].mesh.vertices[index][0] - selectedX[i] - 0.01) > 1e-10)
+                throw new Error('Numeric multi-selection did not move together');
+            await press('undo');
+            x.value = '10001';
+            x.dispatchEvent(new Event('change', { bubbles: true }));
+            if (!editor.field('status').textContent.includes('Invalid') ||
+                JSON.stringify(editor.design) !== before || Number(x.value) !== centerX)
+              throw new Error('Invalid numeric coordinate was not rejected and restored');
+            x.value = '';
+            x.dispatchEvent(new Event('change', { bubbles: true }));
+            if (!editor.field('status').textContent.includes('finite') || Number(x.value) !== centerX)
+              throw new Error('Blank numeric coordinate was not rejected and restored');
+            const pivot = editor.preview.vertexPivot;
+            pivot.position.x += 0.01;
+            editor.preview.updateVertexDrag();
+            editor.previewTransform(pivot);
+            if (Math.abs(Number(x.value) - centerX - 0.01) > 1e-10)
+              throw new Error('Dragged vertex coordinates did not synchronize');
+            editor.applyTransform(pivot);
+            if (JSON.stringify(editor.design) === before)
+              throw new Error('Vertex edit did not commit');
+            await press('undo');
+            if (JSON.stringify(editor.design) !== before)
+              throw new Error('Vertex edit undo failed');
+            await press('part-mode');
+            if (!editor.field('vertex-fields').hidden)
+              throw new Error('Vertex coordinate fields did not hide in part mode');
+          }
           if (category === 'cockpits') {
             editor
               .field('publish-families')
@@ -39,6 +101,25 @@
             editor.field('publish-reviewed').checked = true;
           }
           if (category === 'ships') {
+            const before = JSON.stringify(editor.design);
+            editor.selectedId = editor.design.parts[0].id;
+            editor.refresh();
+            await press('vertex-mode');
+            const vertices = JSON.stringify(editor.selected.mesh.vertices);
+            const triangles = JSON.stringify(editor.selected.mesh.triangles);
+            await press('mirror-triangles');
+            if (!editor.field('status').textContent.includes('mirrored') ||
+                JSON.stringify(editor.selected.mesh.vertices) !== vertices ||
+                JSON.stringify(editor.selected.mesh.triangles) === triangles)
+              throw new Error('Legacy face triangle conversion failed');
+            await press('undo');
+            if (JSON.stringify(editor.design) !== before)
+              throw new Error('Legacy face triangle conversion undo failed');
+            await press('redo');
+            if (JSON.stringify(editor.selected.mesh.triangles) === triangles)
+              throw new Error('Legacy face triangle conversion redo failed');
+            await press('undo');
+            await press('part-mode');
             editor.field('publish-ship-family').value = 'articulated-striker';
             await press('rotate-ship');
             await press('validate-publish');

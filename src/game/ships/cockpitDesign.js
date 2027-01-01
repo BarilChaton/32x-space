@@ -5,6 +5,7 @@ import {
   validateDocument,
 } from '../editor/design.js';
 import { createPartGeometry } from '../editor/partGeometry.js';
+import { displayScreenCorners } from './cockpitDisplays.js';
 
 /** Metres and degrees, measured in the pilot's eye frame (-Z forward). */
 export const COCKPIT_LIMITS = Object.freeze({
@@ -42,7 +43,7 @@ export function pilotViewpointPose(document, anchor = new THREE.Vector3()) {
     !hasPilotViewpoint(document.version)
   )
     throw new TypeError(
-      'Gameplay cockpits require a version-2 or version-3 cockpit design with a pilot viewpoint.',
+      'Gameplay cockpits require a version-2, version-3 or version-5 cockpit design with a pilot viewpoint.',
     );
   return {
     position: new THREE.Vector3(...document.pilotViewpoint.position).add(
@@ -134,6 +135,12 @@ export function inspectCockpitDesign(document) {
         bounds = geometry.boundingBox.clone();
       } finally {
         geometry.dispose();
+      }
+      const part = document.parts.find((item) => item.id === mesh.name);
+      if (part.mesh && part.instrument) {
+        const matrix = new THREE.Matrix4().multiplyMatrices(inverseEye, mesh.matrixWorld);
+        for (const corner of displayScreenCorners(part).corners)
+          bounds.expandByPoint(new THREE.Vector3(...corner).applyMatrix4(matrix));
       }
       const first = issues.length;
       const conflict = (rule, reason, message) =>

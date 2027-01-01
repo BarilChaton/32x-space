@@ -67,6 +67,15 @@ export function createCatalogueFloraGeometry(asset) {
       let geometry = createPartGeometry(part);
       geometry.computeBoundingBox();
       const box = geometry.boundingBox;
+      if (
+        part.mesh &&
+        box.getSize(new THREE.Vector3()).toArray().some((size) => size < 1e-6)
+      ) {
+        geometry.dispose();
+        throw new RangeError(
+          `Flora part ${part.id} must have non-zero thickness for its collision box.`,
+        );
+      }
       const rotation = new THREE.Quaternion().setFromEuler(
         new THREE.Euler(...part.rotation.map(THREE.MathUtils.degToRad)),
       );

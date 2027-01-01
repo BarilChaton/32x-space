@@ -10,8 +10,17 @@ import {
   validateDocument,
   COCKPIT_DESIGN_VERSION,
   COCKPIT_DISPLAY_VERSION,
+  MESH_DESIGN_VERSION,
+  COCKPIT_MESH_VERSION,
+  hasPilotViewpoint,
   PILOT_VIEWPOINT_ID,
 } from './design.js';
+import {
+  validateMeshData,
+  vertexSelectionCenter,
+  withVertexSelectionCoordinate,
+} from './meshData.js';
+import { mirrorPartFaceTriangles } from './partGeometry.js';
 import { AssetPreview } from './preview.js';
 import { DISPLAY_PURPOSES, screenFacesAway } from '../ships/cockpitDisplays.js';
 import {
@@ -58,6 +67,19 @@ export function applyMeshTransform(design, mesh) {
     (radians) => (radians * 180) / Math.PI,
   );
   if (!isPilot) target.scale = mesh.scale.toArray();
+}
+
+function upgradeForMesh(design) {
+  design.version = hasPilotViewpoint(design.version)
+    ? COCKPIT_MESH_VERSION : MESH_DESIGN_VERSION;
+}
+
+/** Commits the local-space vertex data without altering the part transform. */
+export function applyVertexTransform(design, pivot) {
+  const part = design.parts.find((item) => item.id === pivot.userData.partId);
+  if (!part) throw new Error('Selected part no longer exists.');
+  part.mesh = structuredClone(validateMeshData(pivot.userData.meshData));
+  upgradeForMesh(design);
 }
 
 const presets = {
@@ -173,12 +195,22 @@ export class AssetEditor {
         <div class="asset-viewport">
           <canvas data-field="canvas" tabindex="0" aria-label="3D asset preview"></canvas>
           <div class="asset-modes"><button data-mode="translate">MOVE</button><button data-mode="rotate">ROTATE</button><button data-mode="scale">SCALE</button>
+            <button data-action="vertex-mode" aria-pressed="false">EDIT VERTICES</button><button data-action="part-mode">EDIT PART</button>
             <label data-field="overlay-toggle"><input type="checkbox" data-field="overlay" checked> Cockpit validation overlay</label></div>
+          <p data-field="vertex-state"></p>
           <p data-field="flora-ground-hint">Flora ground: gold/cyan wireframe = Y = 0, with 1-unit squares across X/Z +/-3. Place the base on this plane. Editor-only; not exported.</p>
           <p>Left drag: orbit / handles. Shift + left drag: box-select part centers. Right drag: pan. Cyan arrow: forward (-Z). Group move/rotate preserves relative placement.</p>
         </div>
         <aside data-field="inspector">
           <h2>SELECTED PART</h2>
+          <div data-field="vertex-fields" hidden>
+            <h2>VERTEX POSITION / LOCAL</h2>
+            <p data-field="vertex-selection"></p>
+            <label>X <input type="number" step="any" aria-label="Vertex local X" data-field="vertex-x" data-vertex-axis="0"></label>
+            <label>Y <input type="number" step="any" aria-label="Vertex local Y" data-field="vertex-y" data-vertex-axis="1"></label>
+            <label>Z <input type="number" step="any" aria-label="Vertex local Z" data-field="vertex-z" data-vertex-axis="2"></label>
+            <button type="button" data-action="mirror-triangles">MIRROR LEGACY FACE TRIANGLES</button>
+          </div>
           <div data-field="part-fields">
             <label>Color <input type="color" data-value="color"></label>
             <label>Display shows <select data-value="instrument"></select></label>
@@ -250,6 +282,7 @@ export class AssetEditor {
       },
       (mesh) => this.applyTransform(mesh),
       (mesh) => this.previewTransform(mesh),
+      () => this.updateVertexFields(),
     );
     const signal = this.abort.signal;
     container.addEventListener('click', (event) => this.click(event), {
@@ -381,7 +414,12 @@ export class AssetEditor {
   }
   applyTransform(mesh) {
     try {
-      this.commit((design) => applyMeshTransform(design, mesh));
+      if (mesh.userData.vertexEdit) {
+        if (mesh.userData.vertexError) throw new Error(mesh.userData.vertexError);
+        if (JSON.stringify(mesh.userData.initialVertices) ===
+          JSON.stringify(mesh.userData.meshData.vertices)) return;
+        this.commit((design) => applyVertexTransform(design, mesh));
+      } else this.commit((design) => applyMeshTransform(design, mesh));
     } catch (error) {
       this.status(error.message);
       this.refresh();
@@ -389,10 +427,40 @@ export class AssetEditor {
   }
   /** Revalidates during a handle drag without adding undo history. */
   previewTransform(mesh) {
+    if (mesh.userData.vertexEdit) this.updateVertexFields();
+    if (mesh.userData.vertexError) {
+      this.status(mesh.userData.vertexError);
+      return;
+    }
+    if (mesh.userData.vertexEdit) this.status('');
     if (this.design.category !== 'cockpits') return;
     const next = structuredClone(this.design);
-    applyMeshTransform(next, mesh);
-    this.showValidation(next);
+    try {
+      if (mesh.userData.vertexEdit) applyVertexTransform(next, mesh);
+      else applyMeshTransform(next, mesh);
+      this.showValidation(next);
+    } catch (error) {
+      this.status(error.message);
+    }
+  }
+  updateVertexFields() {
+    const active =
+      this.preview.vertexMode && this.preview.vertexPartId === this.selectedId;
+    const indices = active ? this.preview.vertexSelection ?? [] : [];
+    this.field('vertex-fields').hidden = !active;
+    this.field('vertex-selection').textContent = indices.length > 1
+      ? `${indices.length} vertices selected; values move the selection center.`
+      : indices.length === 1
+        ? '1 vertex selected.'
+        : 'Select a vertex to edit its local position.';
+    const center = indices.length
+      ? vertexSelectionCenter(this.preview.vertexData, indices)
+      : null;
+    for (const [axis, name] of ['x', 'y', 'z'].entries()) {
+      const input = this.field(`vertex-${name}`);
+      input.disabled = !center;
+      input.value = center ? String(center[axis]) : '';
+    }
   }
   showValidation(design) {
     const panel = this.field('cockpit-validation');
@@ -466,14 +534,21 @@ export class AssetEditor {
     );
     list.value = this.selectedId ?? '';
     const selected = this.selected;
+    const vertexMode = this.preview.vertexMode && this.preview.vertexPartId === this.selectedId;
+    this.container.querySelector('[data-action="vertex-mode"]').setAttribute('aria-pressed', String(Boolean(vertexMode)));
+    this.field('vertex-state').textContent = vertexMode
+      ? 'VERTEX EDIT: click a handle; Ctrl/Cmd-click adds or removes. Shift-drag selects a box. Move with the gizmo.'
+      : 'PART EDIT: select one part to edit its vertices.';
     this.field('inspector').querySelector('h2').textContent = pilot
       ? 'PILOT VIEWPOINT / EYES'
       : 'SELECTED PART';
     this.field('part-fields').hidden = !selected;
     for (const name of ['color', 'parentId', 'parentPort', 'port'])
       this.value(name).closest('label').hidden = Boolean(pilot);
-    for (const name of ['width', 'height', 'length', 'taper', 'angle'])
+    for (const name of ['width', 'height', 'length', 'taper', 'angle']) {
       this.value(`shape.${name}`).closest('label').hidden = Boolean(pilot);
+      this.value(`shape.${name}`).disabled = Boolean(selected?.mesh);
+    }
     for (let i = 0; i < 3; i++)
       this.value(`scale.${i}`).closest('label').hidden = Boolean(pilot);
     const isDisplay = !pilot && selected?.type === 'display';
@@ -521,6 +596,7 @@ export class AssetEditor {
           : ''
       }`;
     this.preview.show(design, this.selectedId, this.selectedIds);
+    this.updateVertexFields();
     this.showValidation(design);
   }
   change(event) {
@@ -554,6 +630,28 @@ export class AssetEditor {
         });
         return;
       }
+      if (target.dataset.vertexAxis !== undefined) {
+        const axis = Number(target.dataset.vertexAxis);
+        const indices = this.preview.vertexSelection;
+        if (
+          !this.preview.vertexMode ||
+          this.preview.vertexPartId !== this.selectedId ||
+          !indices?.length
+        )
+          throw new Error('Select one or more vertices.');
+        if (!target.value.trim() || !Number.isFinite(Number(target.value)))
+          throw new TypeError('Enter a finite vertex coordinate.');
+        const value = Number(target.value);
+        const mesh = this.preview.vertexData;
+        if (value !== vertexSelectionCenter(mesh, indices)[axis]) {
+          const next = withVertexSelectionCoordinate(mesh, indices, axis, value);
+          this.commit((design) => applyVertexTransform(design, {
+            userData: { partId: this.selectedId, meshData: next },
+          }));
+        } else this.updateVertexFields();
+        this.status('');
+        return;
+      }
       const key = target.dataset.value;
       if (!key || !this.selected) return;
       this.commit((design) => {
@@ -564,7 +662,8 @@ export class AssetEditor {
         if (key === 'color') part.color = target.value;
         else if (key === 'instrument') {
           if (target.value) {
-            design.version = COCKPIT_DISPLAY_VERSION;
+            if (design.version !== COCKPIT_MESH_VERSION)
+              design.version = COCKPIT_DISPLAY_VERSION;
             part.instrument = target.value;
           } else delete part.instrument;
         } else if (['parentId', 'parentPort', 'port'].includes(key)) {
@@ -618,6 +717,22 @@ export class AssetEditor {
     try {
       if (action === 'check-publishing') {
         await this.checkPublishing();
+      } else if (action === 'vertex-mode' || action === 'part-mode') {
+        this.preview.setVertexMode(action === 'vertex-mode');
+        this.refresh();
+        this.status(action === 'vertex-mode'
+          ? 'Vertex edit enabled. Select handles, then drag MOVE or enter local coordinates.'
+          : 'Part editing restored.');
+      } else if (action === 'mirror-triangles') {
+        if (!this.preview.vertexMode || this.preview.vertexPartId !== this.selectedId)
+          throw new Error('Select a part in vertex edit mode first.');
+        const mesh = mirrorPartFaceTriangles(this.selected);
+        if (mesh) {
+          this.commit((design) => applyVertexTransform(design, {
+            userData: { partId: this.selectedId, meshData: mesh },
+          }));
+          this.status('Face triangles mirrored. Use UNDO to restore the previous layout.');
+        } else this.status('Face triangles are already mirrored.');
       } else if (action === 'rotate-ship') {
         this.commit(rotateShipExterior);
         this.status(
@@ -679,7 +794,8 @@ export class AssetEditor {
           throw new Error('Select a cockpit design first.');
         if (!this.design.pilotViewpoint)
           this.commit((design) => {
-            design.version = COCKPIT_DESIGN_VERSION;
+            design.version = design.version === MESH_DESIGN_VERSION
+              ? COCKPIT_MESH_VERSION : COCKPIT_DESIGN_VERSION;
             design.pilotViewpoint = {
               position: [0, 0, 0],
               rotation: [0, 0, 0],
@@ -756,9 +872,17 @@ export class AssetEditor {
             -this.selected.rotation[2],
           ];
           part.shape.angle = -this.selected.shape.angle;
+          if (part.mesh) {
+            for (const vertex of part.mesh.vertices) vertex[0] = -vertex[0];
+            for (const triangle of part.mesh.triangles)
+              [triangle[1], triangle[2]] = [triangle[2], triangle[1]];
+          }
           part.attachment = null;
         }
-        this.commit((design) => design.parts.push(part));
+        this.commit((design) => {
+          if (part.mesh) upgradeForMesh(design);
+          design.parts.push(part);
+        });
         this.selectedId = part.id;
         this.refresh();
         this.status(

@@ -30,7 +30,7 @@ export function screenFacesAway(part, viewpoint) {
  * Screen corners in the part's local space, on its +Z face, ordered
  * bottom-left, bottom-right, top-left, top-right. Follows taper and angle.
  */
-function screenCorners(part) {
+export function displayScreenCorners(part) {
   const { width, height, length, taper, angle } = part.shape;
   const shear = Math.tan(THREE.MathUtils.degToRad(angle));
   const rows = [-0.5 * FACE_FILL, 0.5 * FACE_FILL].map((y) => {
@@ -87,7 +87,7 @@ export function createDisplayScreen(
   part,
   createCanvas = () => document.createElement('canvas'),
 ) {
-  const { corners, aspect } = screenCorners(part);
+  const { corners, aspect } = displayScreenCorners(part);
   const canvas = createCanvas();
   canvas.width = CANVAS_WIDTH;
   canvas.height = Math.round(CANVAS_WIDTH / aspect);

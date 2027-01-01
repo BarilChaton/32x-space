@@ -11,6 +11,8 @@ import official from '../src/game/assets/officialAssets.json' with { type: 'json
 import initial from '../src/game/assets/officialCatalogue.json' with { type: 'json' };
 import { loadAssetCatalogue } from '../src/game/assets/assetCatalogue.js';
 import phantom from '../src/game/assets/Phantom-Shard.json' with { type: 'json' };
+import { editablePartMesh } from '../src/game/editor/partGeometry.js';
+import { applyVertexTransform } from '../src/game/editor/assetEditor.js';
 
 test(
   'Electron editor imports, validates, publishes four categories, revises and exports through isolated preload IPC',
@@ -44,6 +46,18 @@ test(
         ).document,
       );
       document.id = `electron-${category}`;
+      const part = document.parts.find((item) => !item.instrument);
+      const mesh = editablePartMesh(part);
+      if (category === 'ships') {
+        for (const offset of [2, 6, 10]) {
+          const [a, b, d] = mesh.triangles[offset];
+          const [, , c] = mesh.triangles[offset + 1];
+          mesh.triangles[offset] = [a, b, c];
+          mesh.triangles[offset + 1] = [b, d, c];
+        }
+      }
+      mesh.vertices[0][0] += 0.01;
+      applyVertexTransform(document, { userData: { partId: part.id, meshData: mesh } });
       return document;
     });
     await Promise.all(

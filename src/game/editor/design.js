@@ -1,3 +1,5 @@
+import { validateMeshData } from './meshData.js';
+
 export const CATEGORIES = {
   ships: ['hull', 'cockpit', 'engine', 'wing', 'fin'],
   rocks: ['rock', 'shard'],
@@ -11,9 +13,11 @@ export const VERSION = 1;
 export const COCKPIT_DESIGN_VERSION = 2;
 /** Version 2 plus an optional `instrument` purpose on display parts. */
 export const COCKPIT_DISPLAY_VERSION = 3;
+export const MESH_DESIGN_VERSION = 4;
+export const COCKPIT_MESH_VERSION = 5;
 export const COCKPIT_DISPLAY_PURPOSES = ['flight', 'navigation'];
 export const hasPilotViewpoint = (version) =>
-  [COCKPIT_DESIGN_VERSION, COCKPIT_DISPLAY_VERSION].includes(version);
+  [COCKPIT_DESIGN_VERSION, COCKPIT_DISPLAY_VERSION, COCKPIT_MESH_VERSION].includes(version);
 export const PILOT_VIEWPOINT_ID = '@pilot-viewpoint';
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const PORTS = ['left', 'right'];
@@ -88,7 +92,7 @@ function vector(value, label, min, max) {
 
 function checkPart(part, category, version) {
   const instrument =
-    version === COCKPIT_DISPLAY_VERSION &&
+    [COCKPIT_DISPLAY_VERSION, COCKPIT_MESH_VERSION].includes(version) &&
     part?.type === 'display' &&
     Object.hasOwn(part, 'instrument');
   keys(
@@ -103,6 +107,8 @@ function checkPart(part, category, version) {
       'color',
       'attachment',
       ...(instrument ? ['instrument'] : []),
+      ...(Object.hasOwn(part ?? {}, 'mesh') &&
+        [MESH_DESIGN_VERSION, COCKPIT_MESH_VERSION].includes(version) ? ['mesh'] : []),
     ],
     'Part',
   );
@@ -110,6 +116,7 @@ function checkPart(part, category, version) {
     throw new TypeError(
       `Invalid display purpose; expected ${COCKPIT_DISPLAY_PURPOSES.join(' or ')}.`,
     );
+  if (Object.hasOwn(part, 'mesh')) validateMeshData(part.mesh);
   identifier(part.id, 'part ID');
   if (!CATEGORIES[category].includes(part.type))
     throw new TypeError(`Invalid part type for ${category}: ${part.type}.`);
@@ -169,7 +176,7 @@ export function validateDocument(document) {
   );
   if (
     document.schema !== FORMAT ||
-    !(document.version === VERSION || hasViewpoint) ||
+    !(document.version === VERSION || document.version === MESH_DESIGN_VERSION || hasViewpoint) ||
     (hasViewpoint &&
       (document.category !== 'cockpits' || document.kind !== 'design')) ||
     !['design', 'part'].includes(document.kind)
@@ -206,8 +213,16 @@ export function validateDocument(document) {
   )
     throw new TypeError('Invalid part count (maximum 256).');
   const ids = new Set();
+  let totalVertices = 0;
+  let totalTriangles = 0;
   for (const part of document.parts) {
     checkPart(part, document.category, document.version);
+    if (part.mesh) {
+      totalVertices += part.mesh.vertices.length;
+      totalTriangles += part.mesh.triangles.length;
+      if (totalVertices > 4096 || totalTriangles > 8192)
+        throw new RangeError('Edited meshes exceed the document geometry limit.');
+    }
     if (ids.has(part.id)) throw new TypeError(`Duplicate part ID: ${part.id}.`);
     ids.add(part.id);
   }
@@ -238,6 +253,9 @@ export function validateDocument(document) {
 }
 
 export function parseDocument(text) {
+  if (typeof text !== 'string' || text.length > 2 * 1024 * 1024 ||
+    new TextEncoder().encode(text).length > 2 * 1024 * 1024)
+    throw new RangeError('Asset file exceeds 2 MB or is not text.');
   let document;
   try {
     document = JSON.parse(text);
@@ -249,7 +267,10 @@ export function parseDocument(text) {
 
 export function serializeDocument(document) {
   validateDocument(document);
-  return JSON.stringify(document, null, 2);
+  const text = JSON.stringify(document, null, 2);
+  if (new TextEncoder().encode(text).length > 2 * 1024 * 1024)
+    throw new RangeError('Asset file exceeds 2 MB.');
+  return text;
 }
 
 export function partDocument(design, part) {
@@ -260,7 +281,7 @@ export function partDocument(design, part) {
   delete base.pilotViewpoint;
   return validateDocument({
     ...base,
-    version: VERSION,
+    version: copy.mesh ? MESH_DESIGN_VERSION : VERSION,
     kind: 'part',
     name: `${design.name.slice(0, 95)} part`,
     parts: [copy],
@@ -318,3 +339,4 @@ export class DesignHistory {
     return structuredClone(this.current);
   }
 }
+

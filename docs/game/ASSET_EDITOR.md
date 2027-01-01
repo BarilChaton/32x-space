@@ -31,6 +31,58 @@ rock and cockpit samples are bundled through the [asset catalogue](./ASSET_CATAL
 6. Reopen each saved file, verify shape and transforms, try undo/redo and
    return to the menu. Unsaved work is lost on return or new design.
 
+### Reshape a part
+
+1. Select one part, then choose **EDIT VERTICES**. Cyan handles show its
+   vertices. Click a handle to select it; Ctrl-click (Cmd-click on macOS)
+   adds or removes a handle, and Shift-drag box-selects handles. Selected
+   handles are gold.
+2. Drag the existing MOVE gizmo, or enter X, Y and Z in **VERTEX POSITION /
+   LOCAL**. Values are in the part's local coordinates, before its position,
+   rotation and scale. For several selected vertices the fields show their
+   center; changing one coordinate translates the whole selection along that
+   local axis. Each completed drag or numeric change is one UNDO/REDO
+   operation; invalid or degenerate results are rejected.
+   The part's position, rotation and scale are unchanged. Choose **EDIT PART**
+   to return to regular part transforms.
+3. **SAVE DESIGN** or **SAVE PART**, then import and check the result. For
+   supported gameplay categories use **VALIDATE FOR GAME** and **PUBLISH TO
+   GAME** as usual; select a new game after restarting to use a publication.
+
+The first vertex movement bakes the primitive's dimensions, taper and shear
+into local-space geometry. Those shape fields are then disabled for that part;
+its normal position, rotation and scale remain editable. Coincident primitive
+corners (within 0.000001 local units) are welded when baked, so all faces
+sharing a corner move together. Imported edited meshes can contain intentionally
+separate vertex indices at the same position; those remain independent. Move
+one overlapping handle first to expose another. The editor does not split
+vertices, check self-intersections, or offer edge beveling.
+
+New vertex edits use matching diagonals on opposing box faces and mirrored
+left/right side diagonals on cylinder-based parts. Vertex movement itself is
+not mirrored. Previously edited meshes keep their saved triangles; for an
+edited box or cylinder that still has its original primitive topology, select
+it in vertex mode and choose **MIRROR LEGACY FACE TRIANGLES**. This changes
+the surface without moving vertices and can be undone. Custom triangle layouts
+cannot be converted by this action. Existing published snapshots are unaffected.
+
+Edited data is versioned: ordinary designs and reusable parts use document
+version 4; cockpit designs with a pilot viewpoint use version 5, including
+version-3 display purposes. Existing versions and published snapshots are
+unchanged. Each edited part is limited to 512 vertices and 1,024 triangles,
+with coordinates within ±10,000 local units. A document permits at most 4,096
+edited vertices and 8,192 edited triangles and remains subject to the 2 MiB
+file limit. Invalid indices, unused vertices, duplicate or degenerate
+triangles, and non-finite coordinates are rejected.
+
+The game and editor use the same edited triangles. Ship and cockpit checks
+use their actual transformed bounds; rock and flora publication use the
+existing bounded normalization and conservative collision envelopes. Editing
+a mesh does not create per-triangle collision. Live cockpit screen overlays
+still use their original shape parameters, so reshaping a display does not
+reshape its screen; clearance checks include that screen, and manual visibility
+review remains essential.
+
 For **flora**, the preview shows a gold/cyan wireframe ground plane at
 **Y = 0**, with one-unit squares spanning X/Z -3..3. It stays fixed while
 parts move, so you can align the asset's base with the ground. The guide is
