@@ -9,6 +9,7 @@ import { createUniverseManifest } from '../../engine/persistence/saveManager.js'
 import {
   PlanetarySystemGenerator,
   SOLAR_SYSTEM_GENERATOR_VERSION,
+  validateSolarSystemVersion,
 } from './planetarySystemGenerator.js';
 import {
   PLANETARY_TERRAIN_GENERATOR_VERSION,
@@ -38,9 +39,11 @@ export class UniverseGenerator {
       surfacePlacementVersion = SURFACE_PLACEMENT_VERSION,
       stationGeneratorVersion = STATION_GENERATOR_VERSION,
       assetCatalogueVersion = CURRENT_ASSET_CATALOGUE_VERSION,
+      solarSystemVersion = SOLAR_SYSTEM_GENERATOR_VERSION,
     } = {},
   ) {
     if (seed === undefined) throw new TypeError('Universe seed is required.');
+    validateSolarSystemVersion(solarSystemVersion);
     validatePlanetaryTerrainVersion(planetaryTerrainVersion);
     validateSurfacePlacementVersion(surfacePlacementVersion);
     const assetCatalogue = loadAssetCatalogue(assetCatalogueVersion);
@@ -62,7 +65,7 @@ export class UniverseGenerator {
         universe: UNIVERSE_GENERATOR_VERSION,
         sector: UNIVERSE_GENERATOR_VERSION,
         stars: UNIVERSE_GENERATOR_VERSION,
-        solarSystems: SOLAR_SYSTEM_GENERATOR_VERSION,
+        solarSystems: solarSystemVersion,
         planetaryTerrain: planetaryTerrainVersion,
         ...(surfacePlacementVersion === '1'
           ? {}
@@ -108,7 +111,9 @@ export class UniverseGenerator {
         : systemIdentifier;
     if (!system)
       throw new RangeError('Unknown star system for solar-system generation.');
-    return new PlanetarySystemGenerator(universe.config).generate(system);
+    return new PlanetarySystemGenerator(universe.config).generate(system, {
+      version: universe.generatorVersions?.solarSystems,
+    });
   }
 
   serialize(universe) {

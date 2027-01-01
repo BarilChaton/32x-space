@@ -255,15 +255,15 @@ test('solar simulation time and stable selected IDs round-trip through gameState
   );
 });
 
-test('all 250 systems across multiple universe seeds support deterministic solar generation', () => {
+test('all 2,500 systems across multiple universe seeds support deterministic solar generation', () => {
   const generator = new UniverseGenerator();
   for (const seed of ['all-systems-solar-a', 'all-systems-solar-b']) {
     const universe = generator.generate(seed);
-    assert.equal(universe.systems.length, 250);
+    assert.equal(universe.systems.length, 2500);
     for (const system of universe.systems) {
       const solar = generator.generateSolarSystem(universe, system.id);
       assert.equal(solar.systemId, system.id);
-      assert.equal(solar.generatorVersion, '2');
+      assert.equal(solar.generatorVersion, '3');
       assert.ok(solar.planets.length <= 12);
       assertGeneratedOrbitalShells(solar);
       assert.equal(

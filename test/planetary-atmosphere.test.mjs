@@ -131,7 +131,14 @@ test('generated planet and moon atmospheres preserve original bodies and old sav
     habitableZoneAu: solar.habitableZoneAu,
   });
   const { atmosphere, ...unchangedPlanet } = planet;
-  assert.deepEqual(unchangedPlanet, original);
+  // Tidal rotation is applied by the system generator, after the planet's own.
+  const { rotationPeriodHours, axialTiltRad } = unchangedPlanet;
+  delete unchangedPlanet.synchronousSpin;
+  assert.deepEqual(unchangedPlanet, {
+    ...original,
+    rotationPeriodHours,
+    axialTiltRad,
+  });
   assert.deepEqual(atmosphere, createPlanetaryAtmosphereDescriptor(original));
   for (const moon of solar.moons) {
     assert.deepEqual(
@@ -156,7 +163,7 @@ test('generated planet and moon atmospheres preserve original bodies and old sav
     true,
   );
   assert.equal(state.selectedBodyId, planet.id);
-  assert.equal(solar.generatorVersion, '2');
+  assert.equal(solar.generatorVersion, '3');
 });
 
 test('dominant stellar direction uses evaluated positions and incident flux', () => {

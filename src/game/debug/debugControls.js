@@ -604,7 +604,7 @@ export function debugCommand(demo, line) {
 
     return (
       'Commands: help; list; goto <number>; ' +
-      'time <1|2|5|10>; credits <amount>; ' +
+      'time <1|2|5|10|50|100>; credits <amount>; ' +
       'give <good_id> <quantity>.'
     );
   }
@@ -634,8 +634,8 @@ export function debugCommand(demo, line) {
   if (command === 'time') {
     count(1);
 
-    if (!['1', '2', '5', '10'].includes(parts[0])) {
-      throw new Error('Time speed must be 1, 2, 5 or 10.');
+    if (!['1', '2', '5', '10', '50', '100'].includes(parts[0])) {
+      throw new Error('Time speed must be 1, 2, 5, 10, 50 or 100.');
     }
 
     const speed = Number(parts[0]);

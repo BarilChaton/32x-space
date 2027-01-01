@@ -1,12 +1,23 @@
 import { deriveSeed, SeededRandom } from '../../engine/procedural/index.js';
 import { AsteroidBeltGenerator } from './asteroidBeltGenerator.js';
+import { generateBodyRotation } from './bodyRotation.js';
 import { MoonGenerator } from './moonGenerator.js';
 import { PlanetGenerator } from './planetGenerator.js';
 import { PlanetaryRingGenerator } from './planetaryRingGenerator.js';
 import { createOrbitalConfiguration } from './orbitalConfiguration.js';
 import { createPlanetaryAtmosphereDescriptor } from '../planets/planetaryAtmosphere.js';
 
-export const SOLAR_SYSTEM_GENERATOR_VERSION = '2';
+/** Version 3 added tidal rotation; versions 1 and 2 keep their recorded spin. */
+export const SOLAR_SYSTEM_GENERATOR_VERSION = '3';
+
+export function validateSolarSystemVersion(version) {
+  if (!['1', '2', SOLAR_SYSTEM_GENERATOR_VERSION].includes(version)) {
+    throw new RangeError(`Unsupported solar-system version: ${version}`);
+  }
+  return version;
+}
+
+const SOLAR_MASS_KG = 1.98847e30;
 
 export class PlanetarySystemGenerator {
   constructor(config = {}) {
@@ -18,7 +29,8 @@ export class PlanetarySystemGenerator {
   }
 
   /** Generates a JSON-compatible stellar neighborhood without runtime objects. */
-  generate(system) {
+  generate(system, { version = SOLAR_SYSTEM_GENERATOR_VERSION } = {}) {
+    validateSolarSystemVersion(version);
     if (
       !system?.id ||
       system.seed === undefined ||
@@ -94,6 +106,35 @@ export class PlanetarySystemGenerator {
       if (ring) rings.push(ring);
     }
 
+    if (version === SOLAR_SYSTEM_GENERATOR_VERSION) {
+      // Circumbinary tides are not modelled, so those planets never lock.
+      const starMassKg =
+        system.stars.length === 1 ? centralMassSolar * SOLAR_MASS_KG : null;
+      for (const moon of moons) {
+        const parent = planets.find(
+          (planet) => planet.id === moon.parentPlanetId,
+        );
+        Object.assign(
+          moon,
+          generateBodyRotation({
+            body: moon,
+            parentMassKg: parent.massKg,
+            ageByr,
+          }),
+        );
+      }
+      for (const planet of planets) {
+        Object.assign(
+          planet,
+          generateBodyRotation({
+            body: planet,
+            parentMassKg: starMassKg,
+            ageByr,
+          }),
+        );
+      }
+    }
+
     const asteroidBelts = this.generateBelts({
       system,
       seed,
@@ -105,7 +146,7 @@ export class PlanetarySystemGenerator {
       id: `${system.id}:solar-system`,
       systemId: system.id,
       seed,
-      generatorVersion: SOLAR_SYSTEM_GENERATOR_VERSION,
+      generatorVersion: version,
       coordinates: {
         frame: 'stellar',
         unit: 'astronomicalUnits',

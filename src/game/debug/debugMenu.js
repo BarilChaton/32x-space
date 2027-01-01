@@ -171,6 +171,8 @@ export class DebugMenu {
           <option value="2">2x</option>
           <option value="5">5x</option>
           <option value="10">10x</option>
+          <option value="50">50x</option>
+          <option value="100">100x</option>
         </select>
       </div>
 

@@ -175,6 +175,7 @@ export class PlanetaryExplorationEnvironment {
       surfacePlacementVersion: this.options.surfacePlacementVersion,
       stationGeneratorVersion: this.options.stationGeneratorVersion,
       assetCatalogueVersion: this.options.assetCatalogueVersion,
+      solarSystemVersion: this.options.solarSystemVersion,
     });
     validateCatalogueFloraAssets(universe.assetCatalogue);
     validateCatalogueRockAssets(universe.assetCatalogue);

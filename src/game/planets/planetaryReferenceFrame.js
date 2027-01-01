@@ -15,21 +15,34 @@ export function planetaryRotation(body, timeSeconds) {
       'Planetary rotation requires a finite tilt and positive period.',
     );
   }
-  const tilt = new THREE.Quaternion().setFromAxisAngle(
-    new THREE.Vector3(1, 0, 0),
-    body.axialTiltRad ?? 0,
-  );
-  const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(tilt);
+  const spin = body.synchronousSpin;
+  const orientation = spin
+    ? synchronousOrientation(spin)
+    : new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(1, 0, 0),
+        body.axialTiltRad ?? 0,
+      );
+  const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(orientation);
   const angularSpeed = (2 * Math.PI) / period;
   return {
-    rotation: tilt.multiply(
+    rotation: orientation.multiply(
       new THREE.Quaternion().setFromAxisAngle(
         new THREE.Vector3(0, 1, 0),
-        (timeSeconds * angularSpeed) % (2 * Math.PI),
+        ((spin?.phaseRad ?? 0) + timeSeconds * angularSpeed) % (2 * Math.PI),
       ),
     ),
     angularVelocity: axis.multiplyScalar(angularSpeed),
   };
+}
+
+/** Points local +X at the parent when the orbit's mean anomaly is zero. */
+function synchronousOrientation({ periapsis, quarterOrbit }) {
+  const x = new THREE.Vector3(...periapsis).negate();
+  const z = new THREE.Vector3(...quarterOrbit);
+  const y = z.clone().cross(x);
+  return new THREE.Quaternion().setFromRotationMatrix(
+    new THREE.Matrix4().makeBasis(x, y, z),
+  );
 }
 
 /** Converts world vectors to the body's local axes. */

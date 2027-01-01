@@ -1313,6 +1313,8 @@ const handlePlanetaryLoad = () =>
           universeConfig: save.manifest.configuration,
           planetaryTerrainVersion: terrainVersion,
           surfacePlacementVersion,
+          solarSystemVersion:
+            save.manifest.generatorVersions.solarSystems ?? '2',
           floraAppearanceVersion,
           stationGeneratorVersion: save.manifest.generatorVersions.stations,
           assetCatalogueVersion,

@@ -52,6 +52,31 @@ is recorded separately in the universe manifest's `generatorVersions`.
 Version 2 corrects moon orbital spacing without changing universe seeds,
 star-system IDs, planet IDs or planet orbits. Older saved moon selections that
 no longer resolve are cleared during restore.
+Version 3 changes only rotation (below). Saves recorded with version 1 or 2 keep
+their original planet periods and tilts, and 24-hour moons.
+
+## Rotation and tidal locking
+
+`bodyRotation.js` estimates rotation for new universes. These are plausibility
+rules, not predictions. Each body uses its own `rotation` seed stream.
+
+- The locking time is `t = w0 a^6 I Q / (3 G M^2 k2 R^5)` (Gladman et al.
+  1996): `a` is the semi-major axis, `M` the parent mass, `R` the radius, and
+  `w0` an assumed 12-hour initial spin.
+- `I`, tidal quality factor `Q` and Love number `k2` are not generated. Typical
+  values are assumed for rocky, icy, ice-giant and gas-giant interiors; solid
+  bodies derive `k2` from density, gravity and an assumed rigidity.
+- The estimate is scattered by a seeded factor from 0.1 to 10, then compared
+  with the mean stellar age. Distance and mass alone do not decide locking.
+- Locked bodies spin once per orbit about the orbit normal, facing their parent
+  (a moon faces its planet). Eccentric orbits librate around that direction.
+- Unlocked bodies draw a primordial period (gas giants 9-14 h, ice giants
+  13-20 h, solid bodies 8-40 h, or 48-240 h for one in ten), slowed in
+  proportion to any partial braking.
+
+Planets in multiple-star systems never lock to their stars. Spin-orbit
+resonances, thermal tides, moon-induced braking of planets, obliquity damping
+short of locking, and changes to orbits are not modelled.
 
 ## Planet classes and physical properties
 
