@@ -1668,6 +1668,13 @@ newGameSettings = new NewGameSettings(
           throw new Error(gameStatus.textContent || 'Unable to start game.');
         }
         if (!mainMenu.hidden) hideMainMenu();
+        engine.pauseSimulation();
+        try {
+          newGameSettings.setStatus('PREPARING STARTING SYSTEM...');
+          await planetaryExplorationDemo.waitForNewGameReady();
+        } finally {
+          engine.resumeSimulation();
+        }
       } catch (error) {
         if (replacingGame && !isGameMode && mainMenu.hidden) showMainMenu();
         if (!mainMenu.hidden && flightDemo) flightDemo.enabled = false;

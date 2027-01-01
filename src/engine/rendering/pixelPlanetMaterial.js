@@ -5,7 +5,13 @@ import * as THREE from 'three';
  * body-local sunlight. Set sunDirection from the planet toward its light.
  */
 export class PixelPlanetMaterial extends THREE.MeshBasicMaterial {
-  constructor({ data, width, height, averageColor }) {
+  constructor({
+    data,
+    width,
+    height,
+    averageColor,
+    colorSpace = THREE.SRGBColorSpace,
+  }) {
     if (
       !(data instanceof Uint8Array) ||
       !Number.isInteger(width) ||
@@ -22,7 +28,7 @@ export class PixelPlanetMaterial extends THREE.MeshBasicMaterial {
       throw new TypeError('Pixel planets require valid RGBA texture data.');
     }
     const map = new THREE.DataTexture(data, width, height);
-    map.colorSpace = THREE.SRGBColorSpace;
+    map.colorSpace = colorSpace;
     map.wrapS = THREE.RepeatWrapping;
     map.wrapT = THREE.ClampToEdgeWrapping;
     map.magFilter = THREE.NearestFilter;
@@ -31,10 +37,7 @@ export class PixelPlanetMaterial extends THREE.MeshBasicMaterial {
     map.needsUpdate = true;
     super({ map, transparent: true, toneMapped: false });
     this.sunDirection = new THREE.Vector3(1, 0, 0);
-    this.averageColor = new THREE.Color().setRGB(
-      ...averageColor,
-      THREE.SRGBColorSpace,
-    );
+    this.averageColor = new THREE.Color().setRGB(...averageColor, colorSpace);
     this.onBeforeCompile = (shader) => {
       shader.uniforms.planetSunDirection = { value: this.sunDirection };
       shader.vertexShader =

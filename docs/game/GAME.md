@@ -10,6 +10,12 @@ exactly 157 systems. The starting system has a verified reachable flora patch
 that accounts for giant rocks; the starting body is its first solid planet or
 moon. Older saves retain their original generation rules
 (see [UNIVERSE.md](./UNIVERSE.md)). GAME starts at its generated home station.
+
+A loading screen stays up after **START GAME** until the universe and starting
+system exist, any nearby terrain has a visible surface with collision cover, and
+30 consecutive frames each took under 100 ms (or 60 seconds pass). The simulation
+is paused during the terrain wait. Finer terrain, distant surface maps and other
+streaming continue during play. Loading a save does not use this screen.
 **DEMOS** remains available for development; choosing a demo leaves GAME.
 The development-only `?demos` URL starts the previous flight demonstration.
 

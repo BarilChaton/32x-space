@@ -89,6 +89,7 @@ import {
 import { validateCatalogueFloraAssets } from './planetaryFloraRenderer.js';
 import { AsteroidFieldRenderer } from '../universe/asteroidFieldRenderer.js';
 import { AsteroidFieldColliders } from '../universe/asteroidFieldColliders.js';
+import { waitForStableStart } from '../ui/startupReadiness.js';
 
 /** Composes interplanetary travel with the existing streamed planetary terrain. */
 export class PlanetaryExplorationEnvironment {
@@ -2451,6 +2452,36 @@ export class PlanetaryExplorationEnvironment {
         );
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
+  }
+
+  /**
+   * Resolves when a new game is ready to show. Finer terrain and distant
+   * surface maps keep streaming afterwards.
+   */
+  async waitForNewGameReady() {
+    const ready = await waitForStableStart(
+      () => this.disposed || this.prepareStartTerrain(),
+    );
+    if (!ready) console.warn('Showing the game before loading has settled.');
+  }
+
+  /** Requires a visible surface and collision cover only for a nearby body. */
+  prepareStartTerrain() {
+    const body = this.getDynamicsBody();
+    if (!body) return true;
+    const ship = this.engine.world.getComponent(
+      this.travel.flight.entity,
+      TransformComponent,
+    );
+    if (
+      ship.position.distanceTo(body.position) >
+      body.descriptor.radiusMetres * 8
+    ) {
+      return true;
+    }
+    if (!this.terrain.currentVisibleLeaves.length) return false;
+    this.updateCollisionCover();
+    return true;
   }
 
   refreshSystem() {

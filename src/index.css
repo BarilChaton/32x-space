@@ -1142,6 +1142,30 @@ button:focus-visible {
 }
 .new-game-settings :focus-visible { outline: 2px solid #71f6dc; }
 
+/* Loading screen: only the heading, status and progress bar remain. */
+.new-game-settings.is-loading { background: rgb(3 12 21); cursor: wait; }
+.new-game-settings.is-loading form > :not(h1, output, .new-game-settings__progress),
+.new-game-settings__progress { display: none; }
+.new-game-settings.is-loading .new-game-settings__progress {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  border: 1px solid #347184;
+}
+/* Transform animation keeps moving while generation blocks the main thread. */
+.new-game-settings__progress::after {
+  content: '';
+  display: block;
+  width: 25%;
+  height: 100%;
+  background: #71f6dc;
+  animation: new-game-progress 1.2s steps(16) infinite;
+}
+@keyframes new-game-progress {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+
 .asset-editor[hidden], .asset-editor [hidden] { display: none; }
 .asset-editor {
   position: absolute;

@@ -103,6 +103,10 @@ export class NewGameSettings {
     return true;
   }
 
+  setStatus(message) {
+    this.status.textContent = message;
+  }
+
   async submit() {
     if (this.busy) return;
     let options;
@@ -118,6 +122,7 @@ export class NewGameSettings {
     this.seed.disabled = true;
     this.count.disabled = true;
     this.status.textContent = 'GENERATING UNIVERSE... PLEASE WAIT.';
+    this.root.classList?.add('is-loading');
     try {
       await this.paint();
       await this.start(options);
@@ -127,6 +132,7 @@ export class NewGameSettings {
       console.error('Unable to start a new game:', error);
       this.status.textContent = `START FAILED: ${error.message}`;
     } finally {
+      this.root.classList?.remove('is-loading');
       this.busy = false;
       this.startButton.disabled = false;
       this.backButton.disabled = false;

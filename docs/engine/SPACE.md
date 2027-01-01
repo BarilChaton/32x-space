@@ -103,8 +103,10 @@ visualization registers with the active floating origin so its scene group
 shifts with the local ship, while generated descriptors and interstellar
 directions remain unchanged.
 
-`PixelPlanetMaterial({ data, width, height, averageColor })` accepts a baked RGBA
-`Uint8Array` and a three-channel sRGB average in [0, 1]. It owns the resulting
+`PixelPlanetMaterial({ data, width, height, averageColor, colorSpace })` accepts a
+baked RGBA `Uint8Array` and a three-channel average in [0, 1]. `colorSpace`
+defaults to `THREE.SRGBColorSpace`; use `THREE.LinearSRGBColorSpace` for maps and
+averages sampled from linear terrain colors. It owns the resulting
 texture, repeats longitude, clamps latitude, magnifies with nearest-neighbor
 sampling and minifies with trilinear mipmaps. Direction-based texture coordinates
 and explicit longitude derivatives prevent wrap seams and polar mip artifacts.

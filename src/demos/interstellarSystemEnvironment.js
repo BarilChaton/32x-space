@@ -10,7 +10,8 @@ import {
   createGasGiantTextureData,
 } from '../game/planets/gasGiantAppearance.js';
 import { PixelPlanetMaterial } from '../engine/rendering/pixelPlanetMaterial.js';
-import { createPlanetarySurfaceAppearance } from '../game/planets/planetarySurfaceAppearance.js';
+import { createPlanetaryTextureWorker } from '../game/planets/planetaryTextureWorkerFactory.js';
+import { WorkerPool } from '../engine/streaming/workerPool.js';
 import { planetaryRotation } from '../game/planets/planetaryReferenceFrame.js';
 import { createStellarVisuals } from '../engine/rendering/stellarVisuals.js';
 import { celestialRadiusMetres, METRES_PER_AU } from './celestialScale.js';
@@ -32,6 +33,7 @@ export class InterstellarSystemEnvironment {
     coordinates,
     floatingOrigin = null,
     terrainVersion,
+    textureWorkerFactory = createPlanetaryTextureWorker,
   }) {
     this.scene = scene;
     this.solarSystem = solarSystem;
@@ -48,11 +50,16 @@ export class InterstellarSystemEnvironment {
     this.stellarVisuals = new Map();
     this.bodyRadiiMetres = new Map();
     this.fieldRenderBodyPosition = null;
+    this.solidBodies = new Map();
+    this.simulationTime = 0;
+    this.textureWorkers = null;
     this.disposed = false;
     this.build();
     scene.add(this.group);
     this.releaseOrigin = floatingOrigin?.registerObject(this.group);
     this.update(0);
+    /** Settles once every background surface map is applied or abandoned. */
+    this.surfaceTexturesReady = this.loadSurfaceTextures(textureWorkerFactory);
   }
 
   build() {
@@ -83,28 +90,19 @@ export class InterstellarSystemEnvironment {
         );
         continue;
       }
-      const color = planet.baseColorPalette?.[0] ?? '#81715e';
-      if (planet.seed !== undefined) {
-        this.addSolidBody(planet, radius, 2);
-        continue;
-      }
-      this.addBody(
+      this.addSolidBody(
         planet,
-        new THREE.IcosahedronGeometry(radius, 2),
-        new THREE.MeshBasicMaterial({ color }),
+        radius,
+        2,
+        planet.baseColorPalette?.[0] ?? '#81715e',
       );
     }
     for (const moon of this.solarSystem.moons) {
-      if (moon.seed !== undefined) {
-        this.addSolidBody(moon, celestialRadiusMetres(moon), 1);
-        continue;
-      }
-      this.addBody(
+      this.addSolidBody(
         moon,
-        new THREE.IcosahedronGeometry(celestialRadiusMetres(moon), 1),
-        new THREE.MeshBasicMaterial({
-          color: moon.composition === 'icy' ? 0x92cad4 : 0x9b8c76,
-        }),
+        celestialRadiusMetres(moon),
+        1,
+        moon.composition === 'icy' ? 0x92cad4 : 0x9b8c76,
       );
     }
     for (const ring of this.solarSystem.rings) {
@@ -179,33 +177,49 @@ export class InterstellarSystemEnvironment {
     this.fieldPatches.set(id, patch);
   }
 
-  addSolidBody(body, radius, detail) {
-    const geometry = new THREE.IcosahedronGeometry(radius, detail);
-    const positions = geometry.getAttribute('position');
-    const colors = new Float32Array(positions.count * 3);
-    const sample = createPlanetarySurfaceAppearance(body, {
-      version: this.terrainVersion,
+  /** Starts as a plain ball; seeded bodies receive a surface map later. */
+  addSolidBody(body, radius, detail, color) {
+    this.addBody(
+      body,
+      new THREE.IcosahedronGeometry(radius, detail),
+      new THREE.MeshBasicMaterial({ color, toneMapped: false }),
+    );
+    if (body.seed !== undefined) this.solidBodies.set(body.id, body);
+  }
+
+  /** One worker per system, so disposal cancels all of its pending maps. */
+  async loadSurfaceTextures(workerFactory) {
+    if (!workerFactory || !this.solidBodies.size) return;
+    this.textureWorkers = new WorkerPool({ workerCount: 1, workerFactory });
+    await Promise.all(
+      [...this.solidBodies.values()].map(async (body) => {
+        try {
+          const texture = await this.textureWorkers.submit('planet.texture', {
+            body,
+            version: this.terrainVersion,
+          }).promise;
+          this.applySurfaceTexture(body.id, texture);
+        } catch (error) {
+          if (!this.disposed) {
+            console.warn(`Surface map unavailable for ${body.id}:`, error);
+          }
+        }
+      }),
+    );
+    this.textureWorkers.dispose();
+  }
+
+  applySurfaceTexture(id, texture) {
+    if (this.disposed) return;
+    const mesh = this.meshes.get(id);
+    const material = new PixelPlanetMaterial({
+      ...texture,
+      colorSpace: THREE.LinearSRGBColorSpace,
     });
-    const cache = new Map();
-    const direction = new THREE.Vector3();
-    const average = [0, 0, 0];
-    for (let index = 0; index < positions.count; index += 1) {
-      direction.fromBufferAttribute(positions, index).normalize();
-      const key = direction.toArray().join(',');
-      let color = cache.get(key);
-      if (!color) {
-        color = sample(direction.toArray()).color;
-        cache.set(key, color);
-      }
-      colors.set(color, index * 3);
-      for (let channel = 0; channel < 3; channel += 1) {
-        average[channel] += color[channel] / positions.count;
-      }
-    }
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    const material = new THREE.MeshBasicMaterial({ vertexColors: true });
-    material.averageColor = new THREE.Color().setRGB(...average);
-    this.addBody(body, geometry, material);
+    mesh.material.dispose();
+    mesh.material = material;
+    this.points.get(id)?.material.color.copy(material.averageColor);
+    this.update(this.simulationTime);
   }
 
   addBody(body, geometry, material, object = null) {
@@ -246,6 +260,7 @@ export class InterstellarSystemEnvironment {
 
   update(simulationTimeSeconds) {
     if (this.disposed) return;
+    this.simulationTime = simulationTimeSeconds;
     const positions = calculateSolarSystemPositions(
       this.solarSystem,
       simulationTimeSeconds,
@@ -263,7 +278,7 @@ export class InterstellarSystemEnvironment {
       const position = positions.get(body.id);
       if (position) {
         mesh.position.fromArray(scaleAu(position));
-        if (mesh.material?.vertexColors && body.seed !== undefined) {
+        if (this.solidBodies.has(id)) {
           mesh.quaternion.copy(
             planetaryRotation(body, simulationTimeSeconds).rotation,
           );
@@ -275,13 +290,18 @@ export class InterstellarSystemEnvironment {
           stellar.billboard.position.copy(mesh.position);
           stellar.time.value = (simulationTimeSeconds * 0.015) % (Math.PI * 2);
         }
-        if (['gasGiant', 'iceGiant'].includes(body.classification)) {
+        if (mesh.material instanceof PixelPlanetMaterial) {
           const starPosition = positions.get(this.solarSystem.stars[0]?.id);
           if (starPosition) {
             mesh.material.sunDirection
               .fromArray(starPosition)
               .sub(new THREE.Vector3(...position))
               .normalize();
+            if (this.solidBodies.has(id)) {
+              mesh.material.sunDirection.applyQuaternion(
+                mesh.quaternion.clone().invert(),
+              );
+            }
           }
         }
       }
@@ -499,6 +519,7 @@ export class InterstellarSystemEnvironment {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.textureWorkers?.dispose();
     this.releaseOrigin?.();
     this.scene.remove(this.group);
     const geometries = new Set();
@@ -519,6 +540,7 @@ export class InterstellarSystemEnvironment {
     this.points.clear();
     this.stellarVisuals.clear();
     this.bodyRadiiMetres.clear();
+    this.solidBodies.clear();
     this.fieldRenderBodyPosition = null;
   }
 }

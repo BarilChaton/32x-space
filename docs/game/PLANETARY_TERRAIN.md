@@ -85,13 +85,27 @@ and ice instead.
 Worker-generated terrain is colored when each mesh is built. Both orbital and
 surface views use the same samples; shared vertices agree across faces and
 LODs. Between vertices, colors are interpolated, so coarse orbital meshes
-approximate fine boundaries. Normal-flight distant solid-body meshes sample
-the same height and climate at their low-poly vertices using the save's terrain
-version and rotate with the same body frame. Their coarse interpolation is an
-approximation, not a detailed terrain map. Terrain color generation runs on
-the main thread within the existing chunk-build budget; distant colors are
-generated when a system is prepared. Terrain geometry and collision remain
-unchanged. The fixed-sphere diagnostic keeps its face colors.
+approximate fine boundaries. Normal-flight distant solid bodies bake the same
+height and climate samplers into 64-by-32 maps using the save's terrain version.
+Subtle elevation-based tonal contrast exposes relief even on uniform biomes.
+These are coarse samples of actual terrain and climate, not separate terrain
+generation; small features and fine boundaries are approximated or omitted.
+Body-local directional mapping keeps features fixed during rotation, wraps
+longitude without UV-triangle seams and uses constant polar caps. Nearest
+magnification, mipmapped minification and stepped sunlight preserve the retro
+style without adding per-frame procedural sampling.
+
+Terrain color generation runs on the main thread within the existing chunk-build
+budget. Distant maps take 2,048 samples per body and are generated one body at a
+time in a per-system module worker
+(`planetaryTextureWorker.js`), so a body shows its plain palette colour until its
+map arrives. Maps remain cached on each mesh's material for that environment's
+lifetime. Leaving the system terminates the worker and abandons pending maps.
+Materials
+own their textures and dispose them when the environment is released; revisits
+regenerate identical maps rather than retaining an unbounded universe cache.
+Close-up terrain geometry, colors and collision remain unchanged. The
+fixed-sphere diagnostic keeps its face colors.
 
 Climate is regenerated from body data on load or revisit, without adding save
 fields or changing terrain versions. These are illustrative static climate
