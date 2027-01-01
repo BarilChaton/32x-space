@@ -141,14 +141,49 @@ and mouse deltas, preventing stuck flight controls.
 ## Local system map
 
 Open LOCAL SYSTEM from the sector map. T or the right bumper switches between
-the rotatable 3D orbital view and a 2D schematic hierarchy of stars, planets,
-moons and generated stations. The schematic is not to scale; drag or use the
-wheel or sticks to scroll it. In either view, click a marker or row, or use
+the rotatable 3D orbital view and a vertical 2D system overview. Stars are at the
+top, with planets below ordered by orbital distance. Moons sit horizontally
+beside their planet, and selectable station dots connect to their own star,
+planet or moon. Stations without a recognized local body have a separate
+SYSTEM STATIONS area. Subtle lines show these relationships, not current
+orbital positions.
+
+The overview uses flat, pixel-textured discs, not interactive 3D models.
+Larger planets have larger discs, with bounded sizes keeping small moons
+readable; sizes and spacing are explicitly labelled as exaggerated. Drag in
+either direction, use the wheel vertically or Shift-wheel horizontally, or use
+arrows and either stick to scroll. Scroll indicators show overflow. Selection
+navigation automatically brings the selected disc and label into view, and
+the drawing area avoids the details panel. In either view, click a disc, station
+dot or label, or use
 comma/period or the D-pad and confirm with Enter or the south button. The
 target list provides the same selection. The selected local target stays on the
 flight HUD even when offscreen or outside cruise; other local and interstellar
 markers are shown during cruise. An interstellar destination remains visible
 outside cruise when no local target is selected.
+
+The 3D view keeps overview dots and smoothly reveals pixel-textured spheres as
+their projected size grows. Stars reveal their existing seeded, emissive
+stellar surfaces too. Focusing a star, planet or moon recentres and smoothly
+zooms toward it. All body radii use one system-wide scale, at most **100x orbital
+scale**, labelled in the panel. The scale is reduced so combined planet/moon
+radii occupy at most 60% of the moon's closest orbital separation; the same
+clearance is applied between stars and planetary orbits where their orbital
+extents are separate. Relative body sizes and orbital positions are preserved.
+Projected overlaps during transits are still possible: rotate the map to see
+the separation. Orthographic zoom is capped for the focused body so its surface
+cannot be crossed.
+
+Spheres reuse the distant-body pixel material, solid surface generation and
+seeded gas/ice-giant appearance. Surface maps are requested once per visible
+body in a module worker and cached for the open map; a shaded colour is shown
+until ready. Closing the map or changing systems cancels its worker tasks and
+releases its materials, textures, shared sphere geometry and offscreen renderer.
+The 2D overview shares pending or completed surface texture requests with the
+3D view, converts them to cached flat canvas images once, and displays simple
+coloured discs until ready. It does not allocate a WebGL renderer. Overview-owned
+workers and images are released on map close or system change; borrowed texture
+data does not transfer GPU ownership.
 
 Clear targets in flight with X, Backspace, right-stick click (R3), or the HUD
 button (release mouse capture with Alt first). In the local map, use the clear

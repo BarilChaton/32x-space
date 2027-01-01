@@ -32,6 +32,44 @@ function gasGiant(seed = 5) {
   };
 }
 
+test('local map texture worker supports both giant appearances off the main thread', async () => {
+  const previousSelf = globalThis.self;
+  let listener;
+  const messages = [];
+  globalThis.self = {
+    addEventListener: (_type, callback) => {
+      listener = callback;
+    },
+    postMessage: (message) => {
+      messages.push(message);
+    },
+  };
+  try {
+    await import('../src/game/planets/planetaryTextureWorker.js');
+    for (const classification of ['gasGiant', 'iceGiant']) {
+      const body = { ...gasGiant(), classification };
+      listener({ data: { taskId: classification, payload: { body } } });
+      const message = messages.at(-1);
+      assert.equal(message.kind, 'result');
+      assert.equal(message.taskId, classification);
+      const appearance =
+        classification === 'iceGiant'
+          ? createIceGiantAppearance(body)
+          : createGasGiantAppearance(body);
+      assert.deepEqual(
+        message.result,
+        createGasGiantTextureData(appearance, {
+          width: 128,
+          height: 64,
+        }),
+      );
+    }
+  } finally {
+    if (previousSelf === undefined) delete globalThis.self;
+    else globalThis.self = previousSelf;
+  }
+});
+
 function createEnvironment(body = gasGiant()) {
   return new InterstellarSystemEnvironment({
     scene: new THREE.Scene(),

@@ -1,8 +1,63 @@
 import { SectorMap } from './sectorMap.js';
 import { calculateOrbitalPosition } from '../universe/orbitalMechanics.js';
 import { calculateSolarSystemPositions } from '../universe/solarSystemPositions.js';
+import { METRES_PER_UNIT } from '../../engine/coordinates/astronomicalCoordinates.js';
+import { LocalMapBodyVisuals } from './localMapBodyVisuals.js';
+import { LocalSystemOverview } from './localSystemOverview.js';
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+export const LOCAL_MAP_BODY_SCALE = 100;
+
+export function localMapRadiusAu(body, bodyScale = LOCAL_MAP_BODY_SCALE) {
+  const radiusMetres = Number.isFinite(body.radiusKm)
+    ? body.radiusKm * 1_000
+    : Number.isFinite(body.radiusSolar)
+      ? body.radiusSolar * 695_700_000
+      : 0;
+  return (
+    (Math.max(0, radiusMetres) * bodyScale) / METRES_PER_UNIT.astronomicalUnits
+  );
+}
+
+/** One system-wide scale leaves clearance even at each moon's periapsis. */
+export function calculateLocalMapBodyScale(system) {
+  let scale = LOCAL_MAP_BODY_SCALE;
+  const limit = (separationAu, a, b) => {
+    const radiiAu = localMapRadiusAu(a, 1) + localMapRadiusAu(b, 1);
+    if (separationAu > 0 && radiiAu > 0) {
+      scale = Math.min(scale, (separationAu * 0.6) / radiiAu);
+    }
+  };
+  for (const moon of system.moons) {
+    const parent = system.planets.find(
+      (planet) => planet.id === moon.parentPlanetId,
+    );
+    if (parent && moon.orbit) {
+      limit(
+        moon.orbit.semiMajorAxisAu * (1 - moon.orbit.eccentricity),
+        parent,
+        moon,
+      );
+    }
+  }
+  for (const planet of system.planets) {
+    if (!planet.orbit) continue;
+    const periapsis =
+      planet.orbit.semiMajorAxisAu * (1 - planet.orbit.eccentricity);
+    for (const star of system.stars) {
+      const stellarExtent = star.orbit
+        ? star.orbit.semiMajorAxisAu * (1 + star.orbit.eccentricity)
+        : 0;
+      limit(periapsis - stellarExtent, star, planet);
+    }
+  }
+  return scale;
+}
+
+export function localMapSphereBlend(radiusPixels) {
+  const progress = clamp((radiusPixels - 3) / 9, 0, 1);
+  return progress * progress * (3 - 2 * progress);
+}
 
 export class LocalSystemMap extends SectorMap {
   constructor({
@@ -14,6 +69,7 @@ export class LocalSystemMap extends SectorMap {
     getSelectedDestinationId = () => null,
     setLocalDestination,
     clearLocalDestination,
+    terrainVersion,
     onSectorMap,
     onClose,
   }) {
@@ -26,6 +82,10 @@ export class LocalSystemMap extends SectorMap {
     this.setLocalDestination = setLocalDestination;
     this.clearLocalDestination = clearLocalDestination;
     this.onSectorMap = onSectorMap;
+    this.terrainVersion = terrainVersion;
+    this.bodyVisuals = null;
+    this.overview = null;
+    this.visualsUnavailable = false;
 
     this.record = null;
     this.bodies = [];
@@ -55,6 +115,7 @@ export class LocalSystemMap extends SectorMap {
     panel.innerHTML = `
       <h3 data-role="selection">LOCAL SYSTEM</h3>
       <p data-role="destination"></p>
+      <p data-role="overview-details" hidden></p>
 
       <label>
         SELECT TARGET
@@ -84,22 +145,34 @@ export class LocalSystemMap extends SectorMap {
 
       <p class="navigation-map__help">
         3D: DRAG ROTATE / SHIFT-DRAG PAN / WHEEL ZOOM<br>
-        2D: DRAG OR WHEEL SCROLL<br>
-        ARROWS ROTATE / COMMA-PERIOD SELECT<br>
+        2D: DRAG / WHEEL SCROLL / SHIFT-WHEEL HORIZONTAL<br>
+        ARROWS ROTATE IN 3D / SCROLL IN 2D<br>
+        COMMA-PERIOD SELECT<br>
         T / RB SWITCH VIEW / ENTER / SOUTH CONFIRM<br>
         X / WEST CLEAR TARGET<br>
         F FOCUS BODY / C FOCUS CENTRE / ESC CLOSE
       </p>
 
-      <p class="navigation-map__help">
-        MARKERS ARE ENLARGED. MOON ORBITS ARE SHOWN AROUND
+      <p class="navigation-map__help" data-role="orbital-help">
+        <span data-role="body-scale"></span><br>
+        DOT MARKERS ARE ENLARGED. MOON ORBITS ARE SHOWN AROUND
         THEIR PLANET'S CURRENT POSITION.
+      </p>
+      <p class="navigation-map__help" data-role="schematic-help" hidden>
+        2D SYSTEM RELATIONSHIPS / NOT ORBITAL POSITIONS.<br>
+        SIZES AND SPACING EXAGGERATED FOR READABILITY.
       </p>
     `;
 
     this.selectionText = panel.querySelector('[data-role="selection"]');
     this.destinationText = panel.querySelector('[data-role="destination"]');
+    this.overviewDetails = panel.querySelector(
+      '[data-role="overview-details"]',
+    );
     this.bodyList = panel.querySelector('[data-role="body-list"]');
+    this.bodyScaleText = panel.querySelector('[data-role="body-scale"]');
+    this.orbitalHelp = panel.querySelector('[data-role="orbital-help"]');
+    this.schematicHelp = panel.querySelector('[data-role="schematic-help"]');
 
     this.bodyList.addEventListener('change', () => {
       this.selectedId = this.bodyList.value;
@@ -113,8 +186,17 @@ export class LocalSystemMap extends SectorMap {
   setRecord(record) {
     if (!record) return;
 
+    this.bodyVisuals?.dispose();
+    this.overview?.dispose();
+    this.bodyVisuals = null;
+    this.overview = null;
+    this.visualsUnavailable = false;
     this.record = record;
     this.system = record.solarSystem;
+    this.bodyScale = calculateLocalMapBodyScale(this.system);
+    if (this.bodyScaleText) {
+      this.bodyScaleText.textContent = `3D BODY RADII: ${Number(this.bodyScale.toPrecision(3))}x ORBITAL SCALE / ORBIT CLEARANCE.`;
+    }
 
     this.bodies = [
       ...this.system.stars.map((body) => ({
@@ -174,6 +256,8 @@ export class LocalSystemMap extends SectorMap {
     this.destinationText.textContent = '';
     this.focusId = null;
     this.zoom = 1;
+    this.displayZoom = 1;
+    this.lastDrawTime = 0;
     this.pan = { x: 0, y: 0 };
   }
 
@@ -182,6 +266,8 @@ export class LocalSystemMap extends SectorMap {
 
     if (action('View').pressed) this.toggleView();
     if (this.viewMode === '2d') {
+      this.pan.x -=
+        (action('PanX').value + action('RotateX').value) * delta * 180;
       this.pan.y -=
         (action('PanY').value + action('RotateY').value) * delta * 180;
     } else {
@@ -193,11 +279,7 @@ export class LocalSystemMap extends SectorMap {
         1.35,
       );
 
-      this.zoom = clamp(
-        this.zoom * Math.exp(action('Zoom').value * delta * 1.5),
-        0.2,
-        100_000,
-      );
+      this.setZoom(this.zoom * Math.exp(action('Zoom').value * delta * 1.5));
 
       this.pan.x += (action('PanX').value * delta * 180) / this.zoom;
       this.pan.y += (action('PanY').value * delta * 180) / this.zoom;
@@ -230,6 +312,11 @@ export class LocalSystemMap extends SectorMap {
     context.fillStyle = '#050a12';
     context.fillRect(0, 0, width, height);
 
+    if (this.viewMode === '2d') {
+      this.drawSchematic(width, height);
+      return;
+    }
+
     const positions = calculateSolarSystemPositions(
       this.system,
       record.elapsed,
@@ -240,24 +327,21 @@ export class LocalSystemMap extends SectorMap {
       if (destination) positions.set(body.id, destination.positionAu);
     }
 
-    if (this.viewMode === '2d') {
-      this.drawSchematic(width, height);
-      return;
-    }
-
     const focus = this.focusId
       ? (positions.get(this.focusId) ?? [0, 0, 0])
       : [0, 0, 0];
 
-    const orbitExtents = this.bodies.map(({ body }) =>
-      body.orbit && !body.parentPlanetId
-        ? body.orbit.semiMajorAxisAu * (1 + body.orbit.eccentricity)
-        : 0,
-    );
-
-    const extentAu = Math.max(1, ...orbitExtents);
-
-    const scale = (Math.min(width, height) * 0.4 * this.zoom) / extentAu;
+    this.setZoom(this.zoom);
+    const now = performance.now();
+    const delta = this.lastDrawTime
+      ? Math.min((now - this.lastDrawTime) / 1000, 0.1)
+      : 0;
+    this.lastDrawTime = now;
+    this.displayZoom ??= this.zoom;
+    this.displayZoom +=
+      (this.zoom - this.displayZoom) * (1 - Math.exp(-delta * 12));
+    const scale =
+      (Math.min(width, height) * 0.4 * this.displayZoom) / this.extentAu();
 
     const project = (position) => {
       const x = position[0] - focus[0];
@@ -277,6 +361,7 @@ export class LocalSystemMap extends SectorMap {
       return {
         x: width / 2 + this.pan.x + horizontalX * scale,
         y: height / 2 + this.pan.y - vertical * scale,
+        depth: y * sinPitch + horizontalZ * cosPitch,
       };
     };
 
@@ -318,19 +403,79 @@ export class LocalSystemMap extends SectorMap {
 
     this.projected = [];
 
-    for (const { body, kind } of this.bodies) {
-      const position = positions.get(body.id);
-      if (!position) continue;
+    const entries = this.bodies
+      .map(({ body, kind }) => {
+        const position = positions.get(body.id);
+        return position
+          ? { body, kind, position, point: project(position) }
+          : null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.point.depth - b.point.depth);
 
-      const point = project(position);
+    for (const { body, kind, position, point } of entries) {
+      const radius = ['STAR', 'PLANET', 'MOON'].includes(kind)
+        ? localMapRadiusAu(body, this.bodyScale) * scale
+        : 0;
+      const blend = localMapSphereBlend(radius);
+      const visible =
+        point.x + Math.max(radius, 13) >= 0 &&
+        point.x - Math.max(radius, 13) <= width &&
+        point.y + Math.max(radius, 13) >= 0 &&
+        point.y - Math.max(radius, 13) <= height;
 
       this.projected.push({
         system: body,
         x: point.x,
         y: point.y,
+        radius: blend > 0 ? radius : 0,
       });
 
       const selected = body.id === this.selectedId;
+      if (!visible) continue;
+
+      if (blend > 0 && !this.visualsUnavailable) {
+        try {
+          this.bodyVisuals ??= new LocalMapBodyVisuals({
+            terrainVersion: this.terrainVersion,
+            getSurfaceTexture: (body) =>
+              this.overview?.textureFor(body) ?? null,
+          });
+        } catch (error) {
+          this.visualsUnavailable = true;
+          console.warn('Local map sphere renderer unavailable:', error);
+        }
+      }
+      if (blend > 0) {
+        context.globalAlpha = blend;
+        if (this.bodyVisuals) {
+          const image = this.bodyVisuals.render(body, {
+            kind,
+            yaw: this.yaw,
+            pitch: this.pitch,
+            elapsed: record.elapsed,
+            position,
+            sunPosition: positions.get(this.system.stars[0]?.id) ?? [0, 0, 0],
+          });
+          context.imageSmoothingEnabled = false;
+          context.drawImage(
+            image,
+            point.x - radius,
+            point.y - radius,
+            radius * 2,
+            radius * 2,
+          );
+        } else {
+          context.fillStyle =
+            kind === 'STAR'
+              ? (body.color ?? '#ffcf79')
+              : (body.baseColorPalette?.[0] ?? '#9b8c76');
+          context.beginPath();
+          context.arc(point.x, point.y, radius, 0, Math.PI * 2);
+          context.fill();
+        }
+      }
+      context.globalAlpha = 1 - blend;
 
       context.fillStyle =
         kind === 'STAR'
@@ -350,6 +495,7 @@ export class LocalSystemMap extends SectorMap {
         Math.PI * 2,
       );
       context.fill();
+      context.globalAlpha = 1;
       if (kind === 'STATION') {
         context.strokeStyle = '#71f6dc';
         context.strokeRect(point.x - 5, point.y - 5, 10, 10);
@@ -358,7 +504,7 @@ export class LocalSystemMap extends SectorMap {
       if (selected) {
         context.strokeStyle = '#ffffff';
         context.beginPath();
-        context.arc(point.x, point.y, 8, 0, Math.PI * 2);
+        context.arc(point.x, point.y, Math.max(8, radius + 3), 0, Math.PI * 2);
         context.stroke();
       }
     }
@@ -395,38 +541,34 @@ export class LocalSystemMap extends SectorMap {
       ))
         append(moon, 'MOON', 2);
     }
+    const includedIds = new Set(entries.map(({ body }) => body.id));
+    for (const entry of this.bodies) {
+      if (entry.kind === 'STATION' && !includedIds.has(entry.body.id)) {
+        entries.push({ ...entry, depth: 0 });
+      }
+    }
     return entries;
   }
 
+  getOverview() {
+    this.overview ??= new LocalSystemOverview({
+      system: this.system,
+      stations: this.bodies
+        .filter(({ kind }) => kind === 'STATION')
+        .map(({ body }) => body),
+      terrainVersion: this.terrainVersion,
+      getSurfaceTexture: (body) => this.bodyVisuals?.textureFor(body) ?? null,
+    });
+    return this.overview;
+  }
+
   drawSchematic(width, height) {
-    const context = this.context;
-    const entries = this.schematicEntries();
-    const top = this.schematicTop();
-    this.pan.y = clamp(
-      this.pan.y,
-      Math.min(0, height - top - 10 - entries.length * 28),
-      0,
+    this.projected = this.getOverview().draw(
+      this.context,
+      this.schematicViewport(width, height),
+      this.pan,
+      this.selectedId,
     );
-    this.projected = [];
-    context.font = '12px monospace';
-    for (let index = 0; index < entries.length; index += 1) {
-      const { body, kind, depth } = entries[index];
-      const y = top + index * 28 + this.pan.y;
-      if (y < top - 5 || y > height - 5) continue;
-      const x = 25 + depth * 24;
-      const selected = body.id === this.selectedId;
-      if (selected) {
-        context.fillStyle = '#153b48';
-        context.fillRect(10, y - 14, Math.max(0, width - 20), 25);
-      }
-      context.fillStyle = selected ? '#ffffff' : '#71f6dc';
-      context.fillText(
-        `${depth ? '|- ' : ''}${kind} / ${body.name ?? body.id}`,
-        x,
-        y,
-      );
-      this.projected.push({ system: body, x, y: y - 5, row: true });
-    }
   }
 
   toggleView() {
@@ -437,9 +579,17 @@ export class LocalSystemMap extends SectorMap {
     this.canvas.setAttribute(
       'aria-label',
       this.viewMode === '2d'
-        ? 'Schematic hierarchy of the current star system'
+        ? 'Scrollable vertical system relationship overview'
         : 'Rotatable map of the current star system',
     );
+    if (this.orbitalHelp) this.orbitalHelp.hidden = this.viewMode === '2d';
+    if (this.schematicHelp) this.schematicHelp.hidden = this.viewMode !== '2d';
+    if (this.overviewDetails)
+      this.overviewDetails.hidden = this.viewMode !== '2d';
+    this.root.querySelector('.navigation-map__header p').textContent =
+      this.viewMode === '2d'
+        ? 'SCHEMATIC RELATIONSHIPS / NOT CURRENT ORBITAL POSITIONS'
+        : 'CURRENT ORBITAL POSITIONS / FLIGHT SIMULATION CONTINUES';
     if (this.viewMode === '2d') this.scrollSelectionIntoView();
   }
 
@@ -451,6 +601,34 @@ export class LocalSystemMap extends SectorMap {
     this.selectionText.textContent = selected
       ? `${selected.kind} / ${selected.body.name ?? selected.body.id}`
       : 'NO BODY SELECTED';
+    if (this.viewMode === '2d' && this.overviewDetails) {
+      const details = [];
+      if (selected) {
+        const { body } = selected;
+        if (body.classification)
+          details.push(body.classification.toUpperCase());
+        if (Number.isFinite(body.radiusKm))
+          details.push(
+            `RADIUS ${Math.round(body.radiusKm).toLocaleString()} KM`,
+          );
+        if (Number.isFinite(body.radiusSolar))
+          details.push(`RADIUS ${body.radiusSolar.toFixed(2)} SOLAR RADII`);
+        const parentId =
+          selected.kind === 'STATION' ? body.bodyId : body.parentPlanetId;
+        if (parentId) {
+          const parent = this.bodies.find(
+            (entry) => entry.body.id === parentId,
+          );
+          details.push(
+            parent
+              ? `PARENT / ${parent.body.name ?? parentId}`
+              : 'NO LOCAL PARENT',
+          );
+        } else if (selected.kind === 'STATION')
+          details.push('SYSTEM STATION / NO LOCAL BODY');
+      }
+      this.overviewDetails.textContent = details.join('\n');
+    }
   }
 
   focusSystem(id) {
@@ -461,38 +639,89 @@ export class LocalSystemMap extends SectorMap {
 
     this.focusId = id;
     this.pan = { x: 0, y: 0 };
-    if (this.viewMode === '2d') this.scrollSelectionIntoView();
+    if (this.viewMode === '2d') {
+      this.scrollSelectionIntoView();
+    } else {
+      const radius = localMapRadiusAu(
+        this.bodies.find(({ body }) => body.id === id).body,
+        this.bodyScale,
+      );
+      if (radius > 0) this.setZoom((this.extentAu() * 0.3) / radius);
+    }
+  }
+
+  extentAu() {
+    return Math.max(
+      1,
+      ...this.bodies.map(({ body }) =>
+        body.orbit && !body.parentPlanetId
+          ? body.orbit.semiMajorAxisAu * (1 + body.orbit.eccentricity)
+          : 0,
+      ),
+    );
+  }
+
+  setZoom(value) {
+    const focused = this.bodies.find(({ body }) => body.id === this.focusId);
+    const radius =
+      focused && ['STAR', 'PLANET', 'MOON'].includes(focused.kind)
+        ? localMapRadiusAu(focused.body, this.bodyScale)
+        : 0;
+    // Orthographic inspection never crosses a surface; cap its screen radius.
+    const maximum = radius > 0 ? (this.extentAu() * 0.95) / radius : 100_000;
+    this.zoom = clamp(value, 0.2, maximum);
+    if (radius > 0 && this.displayZoom > maximum) {
+      this.displayZoom = maximum;
+    }
   }
 
   stepSelection(direction) {
-    if (!this.bodies.length) return;
+    const entries =
+      this.viewMode === '2d' ? this.getOverview().layout.entries : this.bodies;
+    if (!entries.length) return;
 
-    const index = this.bodies.findIndex(
-      ({ body }) => body.id === this.selectedId,
-    );
+    const index = entries.findIndex(({ body }) => body.id === this.selectedId);
 
     const next =
       index < 0
         ? direction < 0
-          ? this.bodies.length - 1
+          ? entries.length - 1
           : 0
-        : (index + direction + this.bodies.length) % this.bodies.length;
+        : (index + direction + entries.length) % entries.length;
 
-    this.selectedId = this.bodies[next].body.id;
+    this.selectedId = entries[next].body.id;
     this.bodyList.value = this.selectedId;
     if (this.viewMode === '2d') this.scrollSelectionIntoView();
   }
 
   scrollSelectionIntoView() {
-    const index = this.schematicEntries().findIndex(
-      ({ body }) => body.id === this.selectedId,
+    const { width, height } = this.canvas.getBoundingClientRect();
+    this.getOverview().scrollSelectionIntoView(
+      this.selectedId,
+      this.schematicViewport(width, height),
+      this.pan,
     );
-    if (index < 0) return;
-    const height = this.canvas.getBoundingClientRect().height;
+  }
+
+  schematicViewport(width, height) {
     const top = this.schematicTop();
-    const y = top + index * 28 + this.pan.y;
-    if (y < top) this.pan.y += top - y;
-    if (y > height - 10) this.pan.y -= y - (height - 10);
+    let right = width - 12;
+    let bottom = height - 12;
+    const canvas = this.canvas.getBoundingClientRect();
+    const panel = this.root
+      .querySelector('.navigation-map__panel')
+      .getBoundingClientRect();
+    if (Number.isFinite(panel.left)) {
+      if (panel.left - canvas.left >= 204)
+        right = Math.min(right, panel.left - canvas.left - 12);
+      else bottom = Math.min(bottom, panel.top - canvas.top - 12);
+    }
+    return {
+      left: 12,
+      top,
+      width: Math.max(1, right - 12),
+      height: Math.max(1, bottom - top),
+    };
   }
 
   schematicTop() {
@@ -513,13 +742,22 @@ export class LocalSystemMap extends SectorMap {
     let nearestDistance = 13;
 
     for (const entry of this.projected) {
-      const distance = entry.row
-        ? x >= 10 && x <= bounds.width - 10
-          ? Math.abs(entry.y - y)
+      const distance = entry.bounds
+        ? x >= entry.bounds.left &&
+          x <= entry.bounds.right &&
+          y >= entry.bounds.top &&
+          y <= entry.bounds.bottom
+          ? 0
           : Infinity
-        : Math.hypot(entry.x - x, entry.y - y);
+        : Math.max(
+            0,
+            Math.hypot(entry.x - x, entry.y - y) - (entry.radius ?? 0),
+          );
 
-      if (distance < nearestDistance) {
+      if (
+        distance < nearestDistance ||
+        (!entry.row && distance === 0 && nearestDistance === 0)
+      ) {
         nearest = entry.system;
         nearestDistance = distance;
       }
@@ -565,15 +803,23 @@ export class LocalSystemMap extends SectorMap {
   wheel(event) {
     event.preventDefault();
     if (this.viewMode === '2d') {
-      this.pan.y -= event.deltaY;
+      if (event.shiftKey) this.pan.x -= event.deltaY;
+      else {
+        this.pan.x -= event.deltaX ?? 0;
+        this.pan.y -= event.deltaY;
+      }
       return;
     }
 
-    this.zoom = clamp(
-      this.zoom * (event.deltaY > 0 ? 0.88 : 1.14),
-      0.2,
-      100_000,
-    );
+    this.setZoom(this.zoom * (event.deltaY > 0 ? 0.88 : 1.14));
+  }
+
+  dispose() {
+    this.bodyVisuals?.dispose();
+    this.overview?.dispose();
+    this.bodyVisuals = null;
+    this.overview = null;
+    super.dispose();
   }
 
   buttonClick(event) {

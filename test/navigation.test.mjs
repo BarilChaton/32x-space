@@ -15,7 +15,19 @@ import {
   projectNavigationMarker,
 } from '../src/game/navigation/navigationHud.js';
 import { NavigationState } from '../src/game/navigation/navigationState.js';
-import { LocalSystemMap } from '../src/game/navigation/localSystemMap.js';
+import {
+  LocalSystemMap,
+  calculateLocalMapBodyScale,
+  localMapRadiusAu,
+  localMapSphereBlend,
+} from '../src/game/navigation/localSystemMap.js';
+import { LocalMapBodyVisuals } from '../src/game/navigation/localMapBodyVisuals.js';
+import {
+  LocalSystemOverview,
+  createLocalSystemOverviewLayout,
+  clampOverviewPan,
+} from '../src/game/navigation/localSystemOverview.js';
+import { PixelPlanetMaterial } from '../src/engine/rendering/pixelPlanetMaterial.js';
 import { SectorNavigationDemo } from '../src/demos/sectorNavigationDemo.js';
 import { SectorMap } from '../src/game/navigation/sectorMap.js';
 import { CruiseDriveSystem } from '../src/game/travel/cruiseDriveSystem.js';
@@ -492,6 +504,594 @@ test('interstellar markers yield to a selected local target outside cruise', () 
   ]);
 });
 
+test('local map overview orders planets and keeps every station with its own parent', () => {
+  const system = {
+    stars: [{ id: 'sun', radiusSolar: 1 }],
+    planets: [
+      { id: 'far', radiusKm: 60_000, orbit: { semiMajorAxisAu: 12 } },
+      { id: 'near', radiusKm: 6_000, orbit: { semiMajorAxisAu: 1 } },
+      { id: 'middle', radiusKm: 3_000, orbit: { semiMajorAxisAu: 5 } },
+    ],
+    moons: [
+      { id: 'moon', parentPlanetId: 'near', radiusKm: 100 },
+      { id: 'far-moon', parentPlanetId: 'far', radiusKm: 1_000 },
+    ],
+  };
+  const stations = [
+    { id: 'sun-port', bodyId: 'sun' },
+    { id: 'planet-port', bodyId: 'near' },
+    { id: 'moon-port', bodyId: 'moon' },
+    { id: 'independent' },
+    { id: 'unknown-parent', bodyId: 'missing' },
+  ];
+  const layout = createLocalSystemOverviewLayout(system, stations);
+  const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+    system,
+    bodies: stations.map((body) => ({ body, kind: 'STATION' })),
+  });
+  assert.deepEqual(
+    map
+      .schematicEntries()
+      .filter(({ kind }) => kind === 'STATION')
+      .map(({ body }) => body.id)
+      .sort(),
+    stations.map(({ id }) => id).sort(),
+  );
+  const entry = (id) => layout.entries.find(({ body }) => body.id === id);
+  assert.deepEqual(
+    layout.entries
+      .filter(({ kind }) => kind === 'PLANET')
+      .map(({ body }) => body.id),
+    ['near', 'middle', 'far'],
+  );
+  assert.deepEqual(
+    system.planets.map(({ id }) => id),
+    ['far', 'near', 'middle'],
+  );
+  assert.ok(entry('sun').y < entry('near').y);
+  assert.equal(entry('moon').y, entry('near').y);
+  assert.ok(entry('moon').x > entry('near').x);
+  for (const station of stations.slice(0, 3)) {
+    assert.equal(entry(station.id).parentId, station.bodyId);
+    assert.ok(
+      layout.links.some(
+        ({ from, to }) =>
+          from.body.id === station.bodyId && to.body.id === station.id,
+      ),
+    );
+  }
+  assert.equal(entry('independent').parentId, null);
+  assert.equal(entry('unknown-parent').parentId, null);
+  assert.ok(
+    layout.sections.some(({ label }) => label.startsWith('SYSTEM STATIONS')),
+  );
+  assert.equal(new Set(layout.entries.map(({ body }) => body.id)).size, 11);
+  assert.ok(entry('far').radius > entry('near').radius);
+  assert.ok(
+    entry('moon').radius >= 10 && entry('moon').radius < entry('near').radius,
+  );
+  for (let index = 0; index < layout.entries.length; index += 1) {
+    for (const other of layout.entries.slice(index + 1)) {
+      const a = layout.entries[index].bounds;
+      const b = other.bounds;
+      assert.ok(
+        a.right <= b.left ||
+          b.right <= a.left ||
+          a.bottom <= b.top ||
+          b.bottom <= a.top,
+        `${layout.entries[index].body.id} overlaps ${other.body.id}`,
+      );
+    }
+  }
+});
+
+test('local map overview scrolls in both axes and reveals keyboard-selected objects without changing 3D controls', () => {
+  const planets = Array.from({ length: 8 }, (_, index) => ({
+    id: `planet-${index}`,
+    orbit: { semiMajorAxisAu: index + 1 },
+  }));
+  const moons = Array.from({ length: 8 }, (_, index) => ({
+    id: `moon-${index}`,
+    parentPlanetId: 'planet-7',
+    radiusKm: 1_000,
+  }));
+  const station = { id: 'last-port', bodyId: 'moon-7' };
+  const overview = new LocalSystemOverview({
+    system: { stars: [{ id: 'sun' }], planets, moons },
+    stations: [station],
+    workerFactory: null,
+  });
+  const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+    overview,
+    viewMode: '2d',
+    selectedId: station.id,
+    bodyList: {},
+    pan: { x: 0, y: 0 },
+    yaw: 0.3,
+    pitch: 0.4,
+    zoom: 23,
+    canvas: {
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 400,
+      }),
+    },
+    root: {
+      querySelector: (selector) => ({
+        getBoundingClientRect: () =>
+          selector === '.navigation-map__panel'
+            ? { left: 640, top: 100 }
+            : { bottom: 60 },
+      }),
+    },
+  });
+  map.scrollSelectionIntoView();
+  const viewport = map.schematicViewport(800, 400);
+  const selected = overview.layout.entries.find(
+    ({ body }) => body.id === station.id,
+  );
+  assert.ok(map.pan.x < 0 && map.pan.y < 0);
+  assert.ok(selected.bounds.left + map.pan.x >= 0);
+  assert.ok(selected.bounds.right + map.pan.x <= viewport.width);
+  assert.ok(selected.bounds.top + map.pan.y >= 0);
+  assert.ok(selected.bounds.bottom + map.pan.y <= viewport.height);
+  map.stepSelection(1);
+  assert.equal(map.selectedId, 'sun');
+  map.fixedUpdate(1, {
+    getAction: (name) => ({
+      value: name === 'mapRotateX' || name === 'mapPanY' ? 1 : 0,
+      pressed: false,
+    }),
+  });
+  assert.equal(map.yaw, 0.3);
+  assert.equal(map.pitch, 0.4);
+  assert.equal(map.zoom, 23);
+  const oldY = map.pan.y;
+  const oldX = map.pan.x;
+  map.wheel({ shiftKey: true, deltaY: 70, preventDefault() {} });
+  assert.equal(map.pan.x, oldX - 70);
+  assert.equal(map.pan.y, oldY);
+  map.pan = { x: -1e8, y: -1e8 };
+  clampOverviewPan(overview.layout, viewport, map.pan);
+  assert.equal(map.pan.x, viewport.width - overview.layout.width);
+  assert.equal(map.pan.y, viewport.height - overview.layout.height);
+  overview.dispose();
+});
+
+test('local map overview and 3D view share pending textures and release only owned resources', async () => {
+  const previousDocument = globalThis.document;
+  const canvases = [];
+  globalThis.document = {
+    createElement: () => {
+      const canvas = {
+        getContext: () => ({
+          createImageData: (width, height) => ({
+            data: new Uint8ClampedArray(width * height * 4),
+          }),
+          putImageData: (pixels) => {
+            canvas.pixels = pixels.data;
+          },
+        }),
+      };
+      canvases.push(canvas);
+      return canvas;
+    },
+  };
+  try {
+    const handlers = new Map();
+    const requests = [];
+    let terminations = 0;
+    const worker = {
+      addEventListener: (name, callback) => handlers.set(name, callback),
+      postMessage: (message) => requests.push(message),
+      terminate: () => {
+        terminations += 1;
+      },
+    };
+    const body = { id: 'planet', seed: 7 };
+    const system = { stars: [], planets: [body], moons: [] };
+    const overview = new LocalSystemOverview({
+      system,
+      stations: [],
+      workerFactory: () => worker,
+    });
+    assert.equal(overview.imageFor(body), null);
+    assert.equal(overview.imageFor(body), null);
+    assert.equal(requests.length, 1);
+    const visuals = Object.assign(
+      Object.create(LocalMapBodyVisuals.prototype),
+      {
+        materials: new Map(),
+        stellarTimes: new Map(),
+        surfaceTextures: new Map(),
+        getSurfaceTexture: (item) => overview.textureFor(item),
+        workers: {
+          submit() {
+            assert.fail('A shared texture must not be generated twice');
+          },
+          dispose() {},
+        },
+        geometry: { dispose() {} },
+        placeholderMaterial: { dispose() {} },
+        renderer: { dispose() {}, forceContextLoss() {} },
+      },
+    );
+    visuals.materialFor(body);
+    const texture = {
+      width: 4,
+      height: 2,
+      data: new Uint8Array([
+        ...Array.from({ length: 4 }, () => [64, 0, 0, 255]).flat(),
+        ...Array.from({ length: 4 }, () => [0, 0, 128, 255]).flat(),
+      ]),
+      averageColor: [0.125, 0, 0.25],
+    };
+    handlers.get('message')({
+      data: { kind: 'result', taskId: requests[0].taskId, result: texture },
+    });
+    await new Promise((accept) => setImmediate(accept));
+    assert.equal(canvases.length, 1);
+    assert.equal(overview.imageFor(body), canvases[0]);
+    assert.equal(canvases[0].pixels[0], 0);
+    assert.equal(canvases[0].pixels[2], 188);
+    assert.equal(canvases[0].pixels[16], 137);
+    const material = visuals.materialFor(body);
+    assert.ok(material instanceof PixelPlanetMaterial);
+    assert.equal(material.map.image.data, texture.data);
+    const otherOverview = new LocalSystemOverview({
+      system,
+      stations: [],
+      getSurfaceTexture: (item) => visuals.textureFor(item),
+      workerFactory: () => {
+        assert.fail('Completed 3D textures must be reused');
+      },
+    });
+    otherOverview.imageFor(body);
+    await new Promise((accept) => setImmediate(accept));
+    assert.equal(canvases.length, 2);
+    const giantOverview = new LocalSystemOverview({
+      system,
+      stations: [],
+      workerFactory: null,
+      getSurfaceTexture: () => Promise.resolve(texture),
+    });
+    giantOverview.imageFor({ id: 'ice', seed: 9, classification: 'iceGiant' });
+    await new Promise((accept) => setImmediate(accept));
+    assert.equal(canvases[2].pixels[2], 128);
+    let released = false;
+    material.map.addEventListener('dispose', () => {
+      released = true;
+    });
+    overview.dispose();
+    otherOverview.dispose();
+    giantOverview.dispose();
+    assert.equal(terminations, 1);
+    assert.equal(canvases[0].width, 0);
+    assert.equal(released, false);
+    visuals.dispose();
+    assert.equal(released, true);
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test('local map overview cancels pending worker generation on close', async () => {
+  const requests = [];
+  let terminations = 0;
+  const worker = {
+    addEventListener() {},
+    postMessage: (message) => requests.push(message),
+    terminate: () => {
+      terminations += 1;
+    },
+  };
+  const body = { id: 'moon', seed: 8 };
+  const overview = new LocalSystemOverview({
+    system: { stars: [], planets: [], moons: [] },
+    stations: [],
+    workerFactory: () => worker,
+  });
+  overview.imageFor(body);
+  overview.imageFor(body);
+  assert.equal(requests.length, 1);
+  overview.dispose();
+  await new Promise((accept) => setImmediate(accept));
+  assert.equal(terminations, 1);
+  assert.equal(overview.textures.size, 0);
+  overview.dispose();
+  assert.equal(terminations, 1);
+});
+
+test('local map spheres preserve radius ratios, overview dots and bounded focus zoom', () => {
+  const planet = { id: 'planet', radiusKm: 6_000 };
+  const moon = { id: 'moon', radiusKm: 1_500 };
+  const giant = { id: 'giant', radiusKm: 60_000, classification: 'gasGiant' };
+  assert.equal(localMapRadiusAu(planet) / localMapRadiusAu(moon), 4);
+  assert.equal(localMapRadiusAu(giant) / localMapRadiusAu(planet), 10);
+  assert.equal(localMapSphereBlend(2.5), 0);
+  assert.equal(localMapSphereBlend(12), 1);
+  assert.equal(localMapSphereBlend(7.5), 0.5);
+  const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+    bodies: [
+      { body: planet, kind: 'PLANET' },
+      { body: moon, kind: 'MOON' },
+    ],
+    viewMode: '3d',
+    zoom: 1,
+    displayZoom: 1,
+    pan: { x: 50, y: 10 },
+  });
+  map.focusSystem('moon');
+  assert.deepEqual(map.pan, { x: 0, y: 0 });
+  const pixelsPerAu = (600 * 0.4 * map.zoom) / map.extentAu();
+  assert.equal(localMapSphereBlend(localMapRadiusAu(moon) * pixelsPerAu), 1);
+  assert.ok(Math.abs(localMapRadiusAu(moon) * pixelsPerAu - 72) < 1e-8);
+  map.setZoom(1e12);
+  assert.ok(
+    Math.abs(localMapRadiusAu(moon) * 600 * 0.4 * map.zoom - 228) < 1e-8,
+  );
+  map.viewMode = '2d';
+  map.zoom = 17;
+  map.scrollSelectionIntoView = () => {};
+  map.focusSystem('planet');
+  assert.equal(map.zoom, 17);
+});
+
+test('local map uses one radius scale that leaves clearance at moon periapsis', () => {
+  const giant = { id: 'giant', radiusKm: 60_000 };
+  const otherPlanet = { id: 'other', radiusKm: 6_000 };
+  const moon = {
+    id: 'moon',
+    parentPlanetId: giant.id,
+    radiusKm: 1_500,
+    orbit: { semiMajorAxisAu: 0.001, eccentricity: 0.5 },
+  };
+  const system = { stars: [], planets: [giant, otherPlanet], moons: [moon] };
+  const scale = calculateLocalMapBodyScale(system);
+  assert.ok(scale > 0 && scale < 100);
+  const combinedRadius =
+    localMapRadiusAu(giant, scale) + localMapRadiusAu(moon, scale);
+  const periapsis = moon.orbit.semiMajorAxisAu * (1 - moon.orbit.eccentricity);
+  assert.ok(Math.abs(combinedRadius / periapsis - 0.6) < 1e-12);
+  assert.equal(
+    localMapRadiusAu(giant, scale) / localMapRadiusAu(otherPlanet, scale),
+    10,
+  );
+  assert.equal(calculateLocalMapBodyScale(structuredClone(system)), scale);
+});
+
+test('local map includes solar radii in clearance and bounded star focus', () => {
+  const star = { id: 'sun', radiusSolar: 1 };
+  const planet = {
+    id: 'planet',
+    radiusKm: 6_000,
+    orbit: { semiMajorAxisAu: 0.1, eccentricity: 0.2 },
+  };
+  const bodyScale = calculateLocalMapBodyScale({
+    stars: [star],
+    planets: [planet],
+    moons: [],
+  });
+  assert.ok(bodyScale < 100);
+  assert.ok(
+    Math.abs(
+      (localMapRadiusAu(star, bodyScale) +
+        localMapRadiusAu(planet, bodyScale)) /
+        0.08 -
+        0.6,
+    ) < 1e-12,
+  );
+  const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+    bodies: [{ body: star, kind: 'STAR' }],
+    bodyScale,
+    viewMode: '3d',
+    zoom: 1,
+    displayZoom: 1,
+  });
+  map.focusSystem(star.id);
+  const radius = localMapRadiusAu(star, bodyScale);
+  assert.ok(Math.abs(radius * map.zoom * 600 * 0.4 - 72) < 1e-8);
+  map.setZoom(1e12);
+  assert.ok(Math.abs(radius * map.zoom * 600 * 0.4 - 228) < 1e-8);
+});
+
+test('local map caches emissive star surfaces without requesting planet textures', () => {
+  let submissions = 0;
+  const visuals = Object.assign(Object.create(LocalMapBodyVisuals.prototype), {
+    materials: new Map(),
+    stellarTimes: new Map(),
+    surfaceTextures: new Map(),
+    workers: {
+      submit() {
+        submissions += 1;
+      },
+      dispose() {},
+    },
+    mesh: { quaternion: new THREE.Quaternion() },
+    viewRotation: new THREE.Quaternion(),
+    renderer: { render() {}, dispose() {}, forceContextLoss() {} },
+    geometry: { dispose() {} },
+    placeholderMaterial: { dispose() {} },
+  });
+  const star = { id: 'sun', seed: 1, color: '#ffaa55', radiusSolar: 1 };
+  const options = { kind: 'STAR', yaw: 0, pitch: 0, elapsed: 12 };
+  visuals.render(star, options);
+  const material = visuals.mesh.material;
+  assert.ok(material.color.equals(new THREE.Color(star.color)));
+  assert.equal(visuals.stellarTimes.get(star.id).value, 12 * 0.015);
+  visuals.render(star, { ...options, elapsed: 24 });
+  assert.equal(visuals.mesh.material, material);
+  assert.equal(visuals.stellarTimes.get(star.id).value, 24 * 0.015);
+  assert.equal(submissions, 0);
+  let released = false;
+  material.addEventListener('dispose', () => {
+    released = true;
+  });
+  visuals.dispose();
+  assert.equal(released, true);
+  assert.equal(visuals.stellarTimes.size, 0);
+});
+
+test('local map caches background materials and ignores results after disposal', async () => {
+  let resolve;
+  let submissions = 0;
+  const visuals = Object.assign(Object.create(LocalMapBodyVisuals.prototype), {
+    materials: new Map(),
+    stellarTimes: new Map(),
+    surfaceTextures: new Map(),
+    getSurfaceTexture: () => null,
+    disposed: false,
+    workers: {
+      submit: () => {
+        submissions += 1;
+        return {
+          promise: new Promise((accept) => {
+            resolve = accept;
+          }),
+        };
+      },
+    },
+  });
+  const body = { id: 'planet', seed: 1 };
+  const fallback = visuals.materialFor(body);
+  assert.equal(visuals.materialFor(body), fallback);
+  assert.equal(submissions, 1);
+  let releases = 0;
+  fallback.addEventListener('dispose', () => {
+    releases += 1;
+  });
+  const texture = {
+    width: 4,
+    height: 2,
+    data: new Uint8Array(32).fill(255),
+    averageColor: [1, 1, 1],
+  };
+  resolve(texture);
+  await new Promise((accept) => setImmediate(accept));
+  const textured = visuals.materialFor(body);
+  assert.ok(textured instanceof PixelPlanetMaterial);
+  assert.equal(textured.map.colorSpace, THREE.LinearSRGBColorSpace);
+  assert.equal(submissions, 1);
+  assert.equal(releases, 1);
+  let textureReleases = 0;
+  textured.map.addEventListener('dispose', () => {
+    textureReleases += 1;
+  });
+  visuals.materialFor({ id: 'giant', seed: 2, classification: 'iceGiant' });
+  Object.assign(visuals, {
+    geometry: {
+      dispose() {
+        releases += 1;
+      },
+    },
+    placeholderMaterial: {
+      dispose() {
+        releases += 1;
+      },
+    },
+    renderer: {
+      dispose() {
+        releases += 1;
+      },
+      forceContextLoss() {},
+    },
+  });
+  visuals.workers.dispose = () => {
+    releases += 1;
+  };
+  visuals.dispose();
+  resolve(texture);
+  await new Promise((accept) => setImmediate(accept));
+  assert.equal(visuals.materials.size, 0);
+  assert.equal(textureReleases, 1);
+  assert.equal(releases, 5);
+  visuals.dispose();
+  assert.equal(releases, 5);
+});
+
+test('local map selects the visible sphere surface rather than only its centre', () => {
+  const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+    canvas: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 800 }) },
+    projected: [
+      { system: { id: 'back' }, x: 400, y: 300, radius: 90 },
+      { system: { id: 'front' }, x: 400, y: 300, radius: 70 },
+    ],
+    bodyList: {},
+    confirmSelection() {},
+  });
+  map.selectAt(460, 300);
+  assert.equal(map.selectedId, 'front');
+  map.selectAt(480, 300);
+  assert.equal(map.selectedId, 'back');
+});
+
+test('local map draws textured spheres at proportional sizes with selection rings', () => {
+  const orbit = {
+    semiMajorAxisAu: 0.001,
+    eccentricity: 0,
+    inclinationRad: 0,
+    ascendingNodeRad: 0,
+    argumentOfPeriapsisRad: 0,
+    meanAnomalyAtEpochRad: 0,
+    periodSeconds: 100,
+  };
+  const planet = { id: 'planet', radiusKm: 6_000, orbit };
+  const star = { id: 'star', radiusSolar: 0.1 };
+  const moon = {
+    id: 'moon',
+    parentPlanetId: 'planet',
+    radiusKm: 1_500,
+    orbit: { ...orbit, semiMajorAxisAu: 0.0001 },
+  };
+  const images = [];
+  const arcs = [];
+  const rendered = [];
+  const noop = () => {};
+  const map = Object.assign(Object.create(LocalSystemMap.prototype), {
+    record: { elapsed: 0 },
+    system: { stars: [star], planets: [planet], moons: [moon] },
+    bodies: [
+      { body: star, kind: 'STAR' },
+      { body: planet, kind: 'PLANET' },
+      { body: moon, kind: 'MOON' },
+    ],
+    orbitPaths: new Map(),
+    context: {
+      fillRect: noop,
+      beginPath: noop,
+      fill: noop,
+      stroke: noop,
+      arc: (...args) => arcs.push(args),
+      drawImage: (...args) => images.push(args),
+    },
+    getStationDestination: () => null,
+    getShipPositionAu: () => null,
+    bodyVisuals: {
+      render: (body) => {
+        rendered.push(body.id);
+        return body.id;
+      },
+    },
+    viewMode: '3d',
+    zoom: 100,
+    displayZoom: 100,
+    yaw: 0,
+    pitch: 0,
+    pan: { x: 0, y: 0 },
+    selectedId: planet.id,
+  });
+  map.getRecord = () => map.record;
+  map.draw(800, 600);
+  assert.deepEqual(rendered, ['star', 'planet', 'moon']);
+  assert.equal(images[1][3] / images[2][3], 4);
+  const radius = map.projected[1].radius;
+  assert.ok(arcs.some((arc) => arc[2] === radius + 3));
+  assert.equal(map.context.globalAlpha, 1);
+});
+
 test('local map selects shared targets in 3D and schematic views and refreshes on system change', () => {
   const previousDocument = globalThis.document;
   globalThis.document = { createElement: () => ({}) };
@@ -523,6 +1123,12 @@ test('local map selects shared targets in 3D and schematic views and refreshes o
       destinationText: {},
       orbitPaths: new Map(),
       context: {
+        save: noop,
+        restore: noop,
+        rect: noop,
+        clip: noop,
+        moveTo: noop,
+        lineTo: noop,
         fillRect: noop,
         beginPath: noop,
         arc: noop,
@@ -587,12 +1193,23 @@ test('local map selects shared targets in 3D and schematic views and refreshes o
       getAction: (name) => ({ value: 0, pressed: name === 'mapClear' }),
     });
     assert.equal(map.destinationText.textContent, 'TARGET CLEARED');
+    let visualReleases = 0;
+    const oldOverview = map.overview;
+    map.bodyVisuals = {
+      dispose: () => {
+        visualReleases += 1;
+      },
+    };
     activeRecord = {
       system: { id: 'away' },
       solarSystem: { stars: [{ id: 'other' }], planets: [], moons: [] },
       elapsed: 0,
     };
     map.draw(800, 600);
+    assert.equal(visualReleases, 1);
+    assert.equal(oldOverview.disposed, true);
+    assert.equal(map.overview.disposed, false);
+    assert.equal(map.bodyVisuals, null);
     assert.deepEqual(
       map.bodies.map(({ body }) => body.id),
       ['other'],

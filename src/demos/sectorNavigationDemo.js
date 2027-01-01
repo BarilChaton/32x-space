@@ -935,6 +935,7 @@ export class SectorNavigationDemo {
     this.map = new LocalSystemMap({
       universe: this.universe,
       navigation: this.navigation,
+      terrainVersion: this.universe.generatorVersions?.planetaryTerrain,
 
       getRecord: () => this.currentPresentation,
       getStationDestination: (id) => this.getCruiseDestination(id),
