@@ -332,7 +332,6 @@ test('targetless cruise starts at minimum speed and can be cancelled', () => {
     config: {
       chargingSeconds: 1,
       proximityEnabled: true,
-      initialSpeed: 300_000,
       proximityMinimumSpeed: 300_000,
       proximityAccelerationFactor: 0.5,
       acceleration: 1_000_000,
@@ -347,9 +346,41 @@ test('targetless cruise starts at minimum speed and can be cancelled', () => {
   assert.equal(drive.state, PROPULSION_STATES.CRUISE_CHARGING);
   world.fixedUpdate(1);
   assert.equal(drive.cruiseSpeed, 300_000);
+  assert.equal(
+    world.getComponent(entity, SpaceshipFlightComponent).speed,
+    300_000,
+  );
+  const hudStatus = SectorNavigationDemo.prototype.getTravelStatus.call({
+    world,
+    flight: { entity, throttle: 0 },
+    cruise,
+    getCruiseDestination: () => null,
+    metresPerLocalUnit: 1,
+    navigation: { currentSystem: { name: 'Test' }, destination: null },
+    engine: {
+      environments: {
+        getStats: () => ({
+          environments: [],
+          resources: { resources: 0, references: 0 },
+        }),
+      },
+      fpsCounter: { fps: 60 },
+    },
+  });
+  assert.equal(hudStatus.velocity, 300_000);
+  assert.equal(hudStatus.cruiseSpeed, 300_000);
   assert.equal(drive.destinationId, null);
   world.fixedUpdate(1);
   assert.equal(drive.cruiseSpeed, 450_000);
+  const astronomical = world.getComponent(
+    entity,
+    AstronomicalPositionComponent,
+  ).position;
+  assert.ok(Math.abs(astronomical.toVector3().z + 375_000) < 1e-6);
+  assert.equal(
+    world.getComponent(entity, TransformComponent).position.z,
+    astronomical.toVector3().z,
+  );
   assert.equal(cruise.disengage(entity, 'CRUISE CANCELLED'), true);
   world.fixedUpdate(1);
   assert.equal(drive.state, PROPULSION_STATES.COOLDOWN);
@@ -400,6 +431,48 @@ test('GAME cruise supports a selected moon 10,000 km away', () => {
   assert.ok(ship.distanceTo(moon.position) >= 1_060_000 - 1e-6);
   assert.match(drive.warning, /AUTOMATIC EXIT/);
   world.dispose();
+});
+
+test('minimum-speed cruise safety blocks inward activation but permits departure', () => {
+  for (const kind of ['moon', 'station']) {
+    const obstacle = {
+      id: kind,
+      kind,
+      position: new SegmentedPosition([0, 0, -50]),
+      nextPosition: new SegmentedPosition([0, 0, -50]),
+      radiusMetres: kind === 'moon' ? 20 : 0,
+    };
+    const { world, entity, cruise } = createCruiseFixture({
+      safetyBodies: [obstacle],
+      config: {
+        chargingSeconds: 0,
+        proximityEnabled: true,
+        proximityMinimumSpeed: 100,
+        maximumSpeed: 200,
+        acceleration: 100,
+        deceleration: 100,
+        stationArrivalDistance: 25,
+      },
+    });
+    assert.equal(cruise.engage(entity), false, kind);
+    assert.match(
+      world.getComponent(entity, PropulsionStateComponent).warning,
+      /OBSTRUCTION/,
+    );
+    world.getComponent(entity, TransformComponent).rotation.setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      Math.PI,
+    );
+    assert.equal(cruise.engage(entity), true, kind);
+    world.fixedUpdate(0);
+    assert.equal(world.getComponent(entity, SpaceshipFlightComponent).speed, 100);
+    world.fixedUpdate(0.1);
+    assert.ok(
+      world.getComponent(entity, AstronomicalPositionComponent).position
+        .distanceTo(obstacle.position) > 50,
+    );
+    world.dispose();
+  }
 });
 
 test('targetless cruise exits for untargeted bodies and stations and permits outward departure', () => {
@@ -986,7 +1059,7 @@ test('proximity cruise accelerates in open space and smoothly slows for a moving
   cruise.engage(entity, { destinationId: fixture.body.id });
   world.fixedUpdate(0);
   for (let i = 0; i < 8; i += 1) world.fixedUpdate(1);
-  assert.equal(drive.cruiseSpeed, 80);
+  assert.equal(drive.cruiseSpeed, 90);
   const rotation = world.getComponent(entity, TransformComponent).rotation;
   assert.ok(rotation.angleTo(new THREE.Quaternion()) < 1e-8);
   assert.equal(drive.cruiseInfluenceName, 'Moving Moon');
@@ -998,13 +1071,13 @@ test('proximity cruise accelerates in open space and smoothly slows for a moving
   moon.position.copy(ship).addMeters(new THREE.Vector3(30, 0, 0));
   moon.nextPosition.copy(moon.position);
   world.fixedUpdate(1);
-  assert.equal(drive.cruiseSpeed, 70);
+  assert.equal(drive.cruiseSpeed, 80);
   assert.equal(drive.state, PROPULSION_STATES.CRUISE_DECELERATION);
   assert.equal(drive.cruiseInfluenceName, 'Moving Moon');
   moon.position.copy(ship).addMeters(new THREE.Vector3(10_000, 0, 0));
   moon.nextPosition.copy(moon.position);
   world.fixedUpdate(1);
-  assert.equal(drive.cruiseSpeed, 80);
+  assert.equal(drive.cruiseSpeed, 90);
   world.getComponent(entity, SpaceshipFlightComponent).controls.yaw = 1;
   world.fixedUpdate(0.1);
   assert.ok(rotation.angleTo(new THREE.Quaternion()) > 0);
@@ -2222,6 +2295,104 @@ test('failed environment transition keeps the committed source and can be retrie
   fixture.jump.fixedUpdate(0);
   await waitFor(() => fixture.navigation.currentSystemId === 'near');
   fixture.world.dispose();
+});
+
+test('cruise particles follow actual speed smoothly without changing their buffer or placement', () => {
+  const scene = new THREE.Scene();
+  const effect = new RetroTravelEffects(scene);
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(20, -10, 40);
+  camera.rotation.set(0.4, -0.8, 0.6);
+  const config = {
+    initialSpeed: 300_000,
+    proximityMinimumSpeed: 300_000,
+    maximumSpeed: 500_000_000_000,
+  };
+  const drive = {
+    state: PROPULSION_STATES.CRUISE_ACCELERATION,
+    cruiseSpeed: 0,
+  };
+  const uniforms = effect.points.material.uniforms;
+  const geometry = effect.points.geometry;
+  const positions = geometry.getAttribute('position').array.slice();
+  effect.update(1, drive, camera, null, config);
+  assert.equal(effect.group.visible, false);
+  drive.cruiseSpeed = config.initialSpeed;
+  effect.update(0, drive, camera, null, config);
+  assert.equal(effect.group.visible, true);
+  const lowIntensity = uniforms.uIntensity.value;
+  const lowDensity = uniforms.uDensity.value;
+  assert.ok(lowIntensity > 0 && lowIntensity < 0.25);
+  assert.ok(lowDensity < 0.2);
+  const entryDistance = uniforms.uCruiseDistance.value;
+  effect.update(0.1, drive, camera, null, config);
+  const lowMovement =
+    (uniforms.uCruiseDistance.value - entryDistance + 1000) % 1000;
+  assert.ok(Math.abs(lowMovement - 7) < 1e-8);
+  drive.cruiseSpeed = config.maximumSpeed;
+  const beforeSpeedChange = uniforms.uCruiseDistance.value;
+  effect.update(0, drive, camera, null, config);
+  assert.equal(uniforms.uIntensity.value, lowIntensity);
+  assert.equal(uniforms.uCruiseDistance.value, beforeSpeedChange);
+  effect.update(0.1, drive, camera, null, config);
+  const acceleratingIntensity = uniforms.uIntensity.value;
+  assert.ok(acceleratingIntensity > lowIntensity);
+  effect.update(2, drive, camera, null, config);
+  const highIntensity = uniforms.uIntensity.value;
+  const highDensity = uniforms.uDensity.value;
+  assert.ok(highIntensity > acceleratingIntensity && highIntensity <= 0.85);
+  assert.ok(highDensity > lowDensity && highDensity <= 0.75);
+  const highDistance = uniforms.uCruiseDistance.value;
+  effect.update(0.1, drive, camera, null, config);
+  const highMovement =
+    (uniforms.uCruiseDistance.value - highDistance + 1000) % 1000;
+  assert.ok(highMovement > lowMovement * 5);
+  assert.ok(highMovement <= 42 + 1e-8);
+  drive.cruiseSpeed = config.maximumSpeed * 10;
+  effect.update(2, drive, camera, null, config);
+  assert.ok(uniforms.uIntensity.value <= 0.85);
+  drive.cruiseSpeed = config.initialSpeed;
+  effect.update(0.1, drive, camera, null, config);
+  assert.ok(uniforms.uIntensity.value > lowIntensity);
+  assert.ok(uniforms.uIntensity.value < highIntensity);
+  assert.ok(uniforms.uDensity.value < highDensity);
+  const deceleratingDistance = uniforms.uCruiseDistance.value;
+  effect.update(0.1, drive, camera, null, config);
+  const slowerMovement =
+    (uniforms.uCruiseDistance.value - deceleratingDistance + 1000) % 1000;
+  assert.ok(slowerMovement < highMovement);
+  assert.ok(slowerMovement > lowMovement);
+  assert.equal(effect.points.geometry, geometry);
+  assert.deepEqual(geometry.getAttribute('position').array, positions);
+  effect.group.updateMatrixWorld(true);
+  assert.ok(effect.group.position.distanceTo(camera.position) < 1e-10);
+  assert.ok(effect.group.quaternion.angleTo(camera.quaternion) < 1e-7);
+  drive.state = PROPULSION_STATES.COOLDOWN;
+  drive.cruiseSpeed = 0;
+  const beforeExit = uniforms.uIntensity.value;
+  effect.update(0.1, drive, camera, null, config);
+  assert.equal(effect.group.visible, true);
+  assert.ok(uniforms.uIntensity.value > 0);
+  assert.ok(uniforms.uIntensity.value < beforeExit);
+  effect.update(2, drive, camera, null, config);
+  assert.equal(effect.group.visible, false);
+  assert.equal(uniforms.uIntensity.value, 0);
+  effect.dispose();
+});
+
+test('cruise effects reject invalid speed instead of silently presenting it', () => {
+  const effect = new RetroTravelEffects(new THREE.Scene());
+  const camera = new THREE.PerspectiveCamera();
+  for (const cruiseSpeed of [NaN, -1, Infinity, undefined]) {
+    assert.throws(
+      () => effect.update(0.1, {
+        state: PROPULSION_STATES.CRUISE_TRAVEL,
+        cruiseSpeed,
+      }, camera),
+      RangeError,
+    );
+  }
+  effect.dispose();
 });
 
 test('procedural travel effect supports reduced flashing and disposes its resources', () => {

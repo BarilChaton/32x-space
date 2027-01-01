@@ -169,6 +169,10 @@ the travel demo retains its existing behavior. `arrivalSafetyDistance` is
 a target, not a guarantee of instantaneous compliance; emergency boundary
 stops can be abrupt. ETA remains a rough estimate and does not predict the
 proximity curve or future orbits.
+On charge completion, both propulsion and flight velocity immediately receive
+the entry speed: the greater of `initialSpeed` and the enabled proximity
+minimum. The same speed is used by activation safety checks. Subsequent fixed
+steps move the ship and accelerate it using the existing proximity limits.
 
 GAME's `cruiseMouseSteeringScale` option defaults to `0.35`, applied to both
 mouse movement and virtual-joystick steering output while cruise is active.
@@ -359,6 +363,18 @@ demo.
 Cruise charging/travel and jump charging/transit/arrival use deterministic
 procedural pixel streaks with distinct cyan and violet modes. Arrival feedback
 is adjustable and reduced-flashing mode suppresses the pulsing modulation.
+Cruise uses actual speed relative to the drive's minimum and maximum, with a
+logarithmic curve across the large speed range. At minimum speed, brightness
+is capped at about 21% of configured intensity and roughly 12% of the existing
+360 particles participate; at maximum speed these reach 85% and 75%.
+Particle visibility blends over stable ranks rather than abruptly adding
+points. Intensity and density smooth toward their speed-dependent levels with
+a 0.25-second response time after entry, and brightness fades out after cruise
+ends. Entry shows the minimum-speed effect immediately, without a density or
+brightness fade-in. Particle motion increases smoothly from 70 to 420 local
+units per second as cruise speed rises; an integrated, wrapped phase prevents
+position jumps when speed changes. Charging at zero speed has no cruise
+particles. Placement, pixel style and jump effects remain unchanged.
 All shader materials, geometries, celestial meshes, and environment-owned
 systems are released when their environment or demo is unloaded. The existing
 retro renderer and low-resolution nearest-neighbor pipeline are unchanged.

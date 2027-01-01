@@ -914,6 +914,7 @@ export class SectorNavigationDemo {
       drive,
       this.engine.camera,
       shipTransform.rotation,
+      this.cruise.config,
     );
   }
 

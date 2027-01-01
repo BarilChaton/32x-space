@@ -169,7 +169,7 @@ export class CruiseDriveSystem {
           body,
           position.position,
           forward,
-          this.config.initialSpeed,
+          this.getEntrySpeed(),
           this.config.activationSafetySeconds,
           null,
         ),
@@ -342,7 +342,9 @@ export class CruiseDriveSystem {
           drive.progress = 0;
           const target = this.targets.get(entity);
           if (target) target.departing = true;
-          drive.cruiseSpeed = this.config.initialSpeed;
+          drive.cruiseSpeed = this.getEntrySpeed();
+          this.world.getComponent(entity, SpaceshipFlightComponent).speed =
+            drive.cruiseSpeed;
         }
       } else if (isCruising(drive.state)) {
         this.advanceCruise(entity, delta);
@@ -982,6 +984,13 @@ export class CruiseDriveSystem {
     return (
       contactTime !== null &&
       contactTime <= speed / this.config.deceleration + delta
+    );
+  }
+
+  getEntrySpeed() {
+    return Math.max(
+      this.config.initialSpeed,
+      this.config.proximityEnabled ? this.config.proximityMinimumSpeed : 0,
     );
   }
 
