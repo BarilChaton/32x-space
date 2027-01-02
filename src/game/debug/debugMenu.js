@@ -195,6 +195,11 @@ export class DebugMenu {
 
       <h2>DIAGNOSTICS</h2>
 
+      <label>
+        <input type="checkbox" data-action="collider-view" />
+        SHOW COLLIDERS INSTEAD OF TERRAIN
+      </label>
+
       <button type="button" data-action="slow-frame-report">
         SHOW RECENT SLOW FRAMES
       </button>
@@ -281,6 +286,12 @@ export class DebugMenu {
     };
 
     window.addEventListener('keydown', this.onKeyDown, true);
+
+    this.root
+      .querySelector('[data-action="collider-view"]')
+      .addEventListener('change', (event) => {
+        this.demo.setColliderView(event.target.checked);
+      });
 
     this.root
       .querySelector('[data-action="slow-frame-report"]')

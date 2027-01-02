@@ -27,7 +27,8 @@ export class Engine {
    *   config?: object,
    *   assetOptions?: object,
    *   proceduralAssetOptions?: object,
-   *   workerOptions?: object
+   *   workerOptions?: object,
+   *   fullscreenHandler?: (() => Promise<void>) | null
    * }} options
    */
   constructor({
@@ -37,10 +38,15 @@ export class Engine {
     assetOptions = {},
     proceduralAssetOptions = {},
     workerOptions = {},
+    fullscreenHandler = null,
   }) {
     if (!canvas) {
       throw new Error('Engine requires a rendering canvas.');
     }
+    if (fullscreenHandler !== null && typeof fullscreenHandler !== 'function') {
+      throw new TypeError('Engine fullscreen handler must be a function.');
+    }
+    this.fullscreenHandler = fullscreenHandler;
 
     this.config = {
       ...DEFAULT_ENGINE_CONFIG,
@@ -141,8 +147,12 @@ export class Engine {
     this.accumulator = 0;
   }
 
-  /** Enters or exits fullscreen mode for the application window. */
+  /** Uses the supplied host handler, or browser fullscreen when absent. */
   async toggleFullscreen() {
+    if (this.fullscreenHandler) {
+      await this.fullscreenHandler();
+      return;
+    }
     if (document.fullscreenElement) {
       await document.exitFullscreen();
       return;

@@ -156,7 +156,7 @@ test('reports bounded long tasks and worker message handling between frames', (t
   const previousObserver = globalThis.PerformanceObserver;
   const observers = new Map();
   globalThis.PerformanceObserver = class {
-    static supportedEntryTypes = ['longtask', 'gc'];
+    static supportedEntryTypes = ['longtask', 'gc', 'long-animation-frame'];
     constructor(callback) { this.callback = callback; }
     observe({ entryTypes }) { observers.set(entryTypes[0], this); }
     disconnect() { this.disconnected = true; }
@@ -191,6 +191,20 @@ test('reports bounded long tasks and worker message handling between frames', (t
   observers.get('gc').callback({
     getEntries: () => [{ startTime: 50, duration: 3 }],
   });
+  observers.get('long-animation-frame').callback({
+    getEntries: () => Array.from({ length: 10 }, (_, index) => ({
+      startTime: index * 100,
+      duration: 70,
+      blockingDuration: 20,
+      scripts: Array.from({ length: 10 }, () => ({
+        startTime: index * 100,
+        duration: 60,
+        invoker: 'Promise.resolve',
+        sourceURL: 'local-test.js',
+        sourceFunctionName: 'generationCompleted',
+      })),
+    })),
+  });
   const report = JSON.parse(overlay.getSlowFrameReport());
   assert.equal(report.recent[0].intervalCpuMs.workerMessages, 1);
   assert.equal(report.recent[0].intervalCpuMs.workerMessageMs, 12);
@@ -198,7 +212,110 @@ test('reports bounded long tasks and worker message handling between frames', (t
   assert.equal(report.recentLongTasks.length, 8);
   assert.deepEqual(report.recentLongTasks[0], { startMs: 200, durationMs: 60 });
   assert.deepEqual(report.recentGc, [{ startMs: 50, durationMs: 3 }]);
+  assert.equal(report.animationFrameObservation, 'available');
+  assert.equal(report.recentAnimationFrames.length, 8);
+  assert.equal(report.recentAnimationFrames[0].scripts.length, 8);
+  assert.equal(report.recentAnimationFrames[0].scripts[0].sourceFunctionName, 'generationCompleted');
   overlay.dispose();
   assert.equal(workerPool.handleWorkerMessage, original);
   assert.equal(observers.get('longtask').disconnected, true);
+  assert.equal(observers.get('long-animation-frame').disconnected, true);
 });
+
+test('work timings include result promise callbacks, uploads and body-manager replacement', async (t) => {
+    let now = 0;
+    t.mock.method(performance, 'now', () => now);
+    const gl = {
+      bufferData() { now += 5; },
+      bufferSubData() { now += 2; },
+    };
+    const makeManager = () => ({
+      chunks: new Map(),
+      pendingBuilds: [],
+      generationCompleted() { now += 6; },
+      processFrame() { now += 7; },
+    });
+    const firstManager = makeManager();
+    const firstCallback = firstManager.generationCompleted;
+    const demo = {
+      currentVisibleIds: new Set(),
+      chunkManager: firstManager,
+      selectBody() { this.chunkManager = makeManager(); now += 8; },
+      buildChunk() { now += 9; },
+      exploration: { getPerformanceSnapshot: () => ({ physicsStatus: 'operating-after-rebuild' }) },
+    };
+    const originalSelect = demo.selectBody;
+    const originalUpload = gl.bufferData;
+    const overlay = new PlanetaryPerformanceOverlay({
+      engine: {
+        renderer: {
+          render() {},
+          renderer: {
+            getContext: () => gl,
+            info: { memory: { geometries: 0, textures: 0 } },
+          },
+        },
+      },
+      demo,
+    });
+    assert.equal(JSON.parse(overlay.getSlowFrameReport()).currentContext.physicsStatus, 'operating-after-rebuild');
+    overlay.update(0);
+    await Promise.resolve().then(() => firstManager.generationCompleted({ id: 'chunk-a' }));
+    gl.bufferData(0, new Float32Array(12), 0);
+    gl.bufferSubData(0, 0, new Float32Array(6));
+    firstManager.processFrame();
+    demo.buildChunk({}, { id: 'chunk-a' });
+    now = 300;
+    overlay.update(0);
+    const report = JSON.parse(overlay.getSlowFrameReport());
+    const work = report.recent[0].intervalWork;
+    assert.deepEqual(work.terrainResultCallback, { calls: 1, totalMs: 6, maxMs: 6, bytes: 0 });
+    assert.deepEqual(work.uploadBufferData, { calls: 1, totalMs: 5, maxMs: 5, bytes: 48 });
+    assert.deepEqual(work.uploadBufferSubData, { calls: 1, totalMs: 2, maxMs: 2, bytes: 24 });
+    assert.equal(work.terrainBuild.maxMs, 9);
+    assert.equal(work.terrainBuildBudget.totalMs, 7);
+    assert.equal(report.recent[0].pendingTerrainBuilds, 0);
+    assert.equal(report.recentWork[0].context.chunkId, 'chunk-a');
+    demo.selectBody();
+    assert.equal(firstManager.generationCompleted, firstCallback);
+    for (let index = 0; index < 10; index += 1) {
+      demo.chunkManager.generationCompleted({ id: `chunk-${index}` });
+    }
+    now = 600;
+    overlay.update(0);
+    const next = JSON.parse(overlay.getSlowFrameReport());
+    assert.equal(next.recentWork.length, 8);
+    assert.equal(next.recent[1].intervalWork.terrainResultCallback.calls, 10);
+    assert.equal(next.recent[1].intervalWork.uploadBufferData.calls, 0);
+    overlay.dispose();
+    assert.equal(demo.selectBody, originalSelect);
+    assert.equal(gl.bufferData, originalUpload);
+    assert.equal(overlay.chunkTimingRestorers.length, 0);
+  });
+
+test('GPU timing caps unresolved queries without suppressing rendering', () => {
+    let queries = 0;
+    let renders = 0;
+    let deleted = 0;
+    const gl = {
+      createQuery() { return ++queries; },
+      getExtension() { return { TIME_ELAPSED_EXT: 1 }; },
+      beginQuery() {},
+      endQuery() {},
+      deleteQuery() { deleted += 1; },
+    };
+    const renderer = {
+      render() { renders += 1; },
+      renderer: { getContext: () => gl },
+    };
+    const overlay = new PlanetaryPerformanceOverlay({
+      engine: { renderer }, demo: {},
+    });
+    overlay.enabled = true;
+    for (let index = 0; index < 20; index += 1) renderer.render();
+    assert.equal(renders, 20);
+    assert.equal(queries, 8);
+    assert.equal(overlay.pendingGpuQueries.length, 8);
+    overlay.dispose();
+    assert.equal(deleted, 8);
+  });

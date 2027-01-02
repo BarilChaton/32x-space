@@ -24,6 +24,13 @@ positions, or serialize generated meshes.
   patches and selects leaves by projected geometric error. The selector
   considers camera distance, viewport/FOV, movement direction and speed,
   subdivision limits, active-chunk budgets and hysteresis.
+  Exploration and inspection use the canvas drawing-buffer height for
+  screen-space error, not its CSS display height. Enlarging a retro-upscaled
+  window therefore does not request finer terrain solely due to display size.
+  Changing the actual rendering height or camera FOV refreshes selection,
+  including a pending traversal. Physical surface-detail spacing and collision
+  rules are unchanged. This fixes LOD/resolution consistency; it is not a
+  verified fix for fullscreen presentation stutters.
 - `src/engine/streaming/generationWorker.js` accepts
   `terrain.spherical.generate` and returns typed arrays. The existing
   `WorkerPool`, `ChunkManager` and `ResourceManager` own task cancellation,
@@ -480,7 +487,40 @@ footprint, not only triangles inside it. `getChunk(id)` returns the resident
 value containing `originalPositions` (Float64), `originalIndices` (Uint32),
 `localOrigin`, and `resolution`, or null while it is unavailable. The manager
 reuses the renderer's edge-stitching rules. A missing replacement returns
-`false` and leaves the entire previous collision cover active. Construction
+`false` and leaves the entire previous collision cover active.
+
+#### Deferred activation in planetary exploration
+
+Exploration builds the terrain cover only when it can be needed. Visible
+terrain streaming is unaffected. Clearance is altitude above the sampled local
+terrain, not the planet-wide relief bound. Speed is the larger of inward
+surface-relative radial velocity and the measured decrease in surface altitude
+(including rising terrain). Samples reset on a change of body or cruise.
+
+- The cover is created within `surfaceDetailDistanceMetres` (the finest-detail
+  streaming band: 64 m at High quality), plus 5 s of terrain-closing travel.
+  Fast approaches intentionally prepare earlier; sideways or outward speed
+  alone does not activate collision.
+- Initial flight collider creation waits for the resident leaf under the ship
+  to reach `targetVertexSpacingMetres` or the configured subdivision limit.
+  Colliders reuse the balanced visible cover, including stitched LOD boundary
+  neighbors. Existing coverage is retained during refinement; on-foot,
+  landing, takeoff and save restoration bypass this initial-detail wait.
+- It is released above 1.5 times that distance, or beyond eight body radii.
+- It is kept while on foot on a planet, landing, landed, taking off or
+  restoring a save (still within eight radii).
+- Cruise drive speed is ignored, because cruise moves the ship itself and
+  stops 10 km above the relief bound. The altitude rule still applies.
+
+If render chunks are not ready in time, the radial clearance clamp in
+`PlanetaryFlightDynamicsSystem` still keeps the ship above the sampled terrain,
+and landing is refused without coverage. The slow-frame report's
+`currentContext.terrainCollision` shows the activation state, inputs and
+`waitingForDetail` when initial creation is deferred for finer resident terrain;
+`terrainCollisionMs` reports time spent updating the cover. This removes
+high-altitude collider work but has not been measured to fix approach stalls.
+
+Construction
 errors are thrown and partial replacements are removed. A successful update
 creates the complete new cover before removing the old one; callers must not
 step physics or issue queries during that synchronous handoff. Step physics

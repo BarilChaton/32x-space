@@ -18,6 +18,11 @@ import {
   terrainReliefBound,
 } from './planetaryTerrain.js';
 import { PlanetaryTerrainColliderManager } from './planetaryTerrainColliderManager.js';
+import { ColliderWireframe } from '../../engine/debug/colliderWireframe.js';
+import {
+  evaluateTerrainCollision,
+  isTerrainCollisionDetailReady,
+} from './terrainCollisionActivation.js';
 import { validateCatalogueRockAssets } from './planetaryCatalogueRocks.js';
 import { PlanetaryFloraColliders } from './planetaryFloraColliders.js';
 import {
@@ -360,9 +365,22 @@ export class PlanetaryExplorationEnvironment {
               this.surface?.interactions?.currentTarget === flight.entity,
             floraColliders: this.floraColliders?.active.size ?? 0,
             terrainColliders: this.colliders?.active.size ?? 0,
+            terrainCollision: this.terrainCollisionStatus ?? null,
             physicsColliders: this.physics?.colliders.size ?? 0,
             collisionError: this.error,
             physicsError: this.physics?.lastStepError?.message ?? null,
+            physicsStatus: this.physics?.fatalStepError
+              ? 'stopped'
+              : this.physics?.stepFaultCount
+                ? this.physics.successfulStepsSinceFault > 0
+                  ? 'operating-after-rebuild'
+                  : 'rebuilt-awaiting-step'
+                : 'operating',
+            successfulPhysicsStepsSinceFault:
+              this.physics?.successfulStepsSinceFault ?? 0,
+            selectedBodyId: this.terrain?.selectedBody?.id ?? null,
+            planetFrameBodyId: this.planetFrameBodyId ?? null,
+            externalMovement: flight.externalMovement,
             firstPhysicsFault: this.physics?.firstStepFault ?? null,
             lastPhysicsFault: this.physics?.lastStepFault ?? null,
           };
@@ -564,13 +582,14 @@ export class PlanetaryExplorationEnvironment {
     });
     this.system = this.engine.world.addSystem({
       fixedUpdate: (delta) => {
-        this.updateCollisionCover();
+        this.updateCollisionCover(delta);
         this.updateRockColliders(delta);
         this.updateFloraColliders(delta);
         this.traffic.update(delta);
       },
       update: (delta, _input, alpha) => {
         this.updateExploration();
+        this.updateColliderView(alpha);
         const record = this.travel.currentPresentation;
         this.asteroidFields.setSystem(record?.solarSystem ?? null);
         if (record) {
@@ -2557,7 +2576,8 @@ export class PlanetaryExplorationEnvironment {
     const point = record.presentation.points.get(body.id);
     const terrainVisible =
       distance < closeRange && this.terrain.currentVisibleLeaves.length > 0;
-    this.terrain.terrainGroup.visible = terrainVisible;
+    // The debug collider view replaces the terrain, which keeps streaming.
+    this.terrain.terrainGroup.visible = terrainVisible && !this.colliderView;
     if (terrainVisible) {
       if (mesh) mesh.visible = false;
       if (point) point.visible = false;
@@ -2566,7 +2586,28 @@ export class PlanetaryExplorationEnvironment {
     this.travel.simulationRate = 1;
   }
 
-  updateCollisionCover() {
+  /** Debug only: outline physics colliders instead of drawing the terrain. */
+  setColliderView(enabled) {
+    if (enabled && !this.colliderView) {
+      this.colliderView = new ColliderWireframe(this.engine.scene);
+    } else if (!enabled && this.colliderView) {
+      this.colliderView.dispose();
+      this.colliderView = null;
+    }
+  }
+
+  updateColliderView(alpha) {
+    if (!this.colliderView || !this.physics) return;
+    const bodyId = this.terrain.selectedBody?.id;
+    const body = this.getDynamicsBody();
+    const rendered = body && this.getRenderBodyPosition(bodyId, alpha);
+    this.colliderView.update(
+      this.physics.getDebugLines(),
+      rendered ? rendered.clone().sub(body.position) : null,
+    );
+  }
+
+  updateCollisionCover(delta) {
     const configKey = `${this.terrain.config.collisionRegionRadiusMetres}:${this.terrain.config.collisionResolution}`;
     if (this.collisionConfigKey !== configKey) {
       if (!this.surface?.onFoot) {
@@ -2586,11 +2627,26 @@ export class PlanetaryExplorationEnvironment {
       observer.position.clone().sub(body.position),
       body,
     );
-    if (relative.length() > body.descriptor.radiusMetres * 8) {
+    const required = this.isTerrainCollisionRequired(body, relative, delta);
+    if (
+      !required ||
+      relative.length() > body.descriptor.radiusMetres * 8
+    ) {
       this.releaseCollisionCover();
       return;
     }
     if (!this.planetEntity) return;
+    const waitingForDetail =
+      !this.colliders &&
+      !this.terrainCollisionStatus.forced &&
+      !isTerrainCollisionDetailReady(
+        this.terrain.currentVisibleLeaves,
+        relative,
+        body.descriptor.radiusMetres,
+        this.terrain.config,
+      );
+    this.terrainCollisionStatus.waitingForDetail = waitingForDetail;
+    if (waitingForDetail) return;
     if (!this.colliders) {
       this.colliders = new PlanetaryTerrainColliderManager({
         world: this.engine.world,
@@ -2619,6 +2675,83 @@ export class PlanetaryExplorationEnvironment {
       }
       this.error = error.message;
     }
+  }
+
+  /**
+   * Colliders are only needed near the ground. Visible terrain streaming does
+   * not depend on this decision.
+   */
+  isTerrainCollisionRequired(body, relative, delta) {
+    const world = this.engine.world;
+    const ship = this.travel.flight.entity;
+    const distance = relative.length();
+    const direction = relative.clone().divideScalar(distance || 1);
+    const altitude =
+      distance -
+      body.descriptor.radiusMetres -
+      body.heightSampler(direction.toArray());
+    const propulsion = world.getComponent(ship, PropulsionStateComponent);
+    // Cruise moves the ship itself and stops well above the terrain, so its
+    // drive speed must not pull activation forward.
+    const cruising =
+      propulsion &&
+      ![PROPULSION_STATES.CONVENTIONAL, PROPULSION_STATES.COOLDOWN].includes(
+        propulsion.state,
+      );
+
+    let speed = 0;
+    if (!cruising) {
+      const flight = world.getComponent(ship, SpaceshipFlightComponent);
+      if (flight) {
+        const velocity = toPlanetLocal(
+          surfaceVelocity(
+            world.getComponent(ship, TransformComponent),
+            flight,
+            this.dynamics.gravityVelocity,
+            this.dynamics.frameDrift,
+          ),
+          body,
+        );
+        speed = Math.max(0, -velocity.dot(direction));
+      }
+      const previous = this.terrainApproachSample;
+      if (delta > 0 && previous?.bodyId === body.id) {
+        // Sampling surface altitude also detects closing on rising terrain.
+        speed = Math.max(speed, (previous.altitude - altitude) / delta);
+      }
+    }
+    this.terrainApproachSample = cruising
+      ? null
+      : { bodyId: body.id, altitude };
+    const landingState = world.getComponent(
+      ship,
+      SpaceshipStateComponent,
+    )?.state;
+    const forced = Boolean(
+      this.restoringSurface ||
+      (this.surface?.onFoot && !this.surface.stationOnFoot) ||
+      (landingState &&
+        landingState !== SpaceshipStateComponent.IN_FLIGHT &&
+        !this.stationDocking?.busy),
+    );
+    const decision = evaluateTerrainCollision({
+      clearanceMetres: altitude,
+      speedMetresPerSecond: speed,
+      surfaceDetailDistanceMetres:
+        this.terrain.config.surfaceDetailDistanceMetres,
+      active: Boolean(this.colliders),
+      forced,
+    });
+    this.terrainCollisionStatus = {
+      active: decision.required,
+      forced,
+      altitudeMetres: Math.round(altitude),
+      clearanceMetres: Math.round(altitude),
+      speedMetresPerSecond: Math.round(speed),
+      activationClearanceMetres: Math.round(decision.activationClearanceMetres),
+      releaseClearanceMetres: Math.round(decision.releaseClearanceMetres),
+    };
+    return decision.required;
   }
 
   prepareSurfaceRenderCover(leaves) {
@@ -2926,6 +3059,7 @@ export class PlanetaryExplorationEnvironment {
     if (this.disposed) return;
     this.disposed = true;
     this.debugMenu?.dispose();
+    this.setColliderView(false);
     if (this.surface) {
       this.travel.floatingOrigin.getObserverPosition = this.previousObserver;
       this.surface.dispose();

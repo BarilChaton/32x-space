@@ -284,6 +284,11 @@ FRAMES**. It reports the latest eight intervals of at least 250 ms, their total
 count, terrain/render timings, resource counts, and ship/collider context. The
 report is local and is cleared when the environment reloads; copy it before
 reloading. GPU timing is included only when the performance overlay was enabled.
+On desktop, **F** and the fullscreen button toggle Electron-native window
+fullscreen, rather than HTML fullscreen. Localhost/browser execution retains
+HTML fullscreen. Restart Electron after updating the main process or preload
+bridge. This provides an alternative fullscreen path for comparison; it is
+not a verified fix for the intermittent presentation stalls.
 The report records every interval at or above 250 ms, retaining only the latest
 eight; the 250 ms display refresh is not a recording rate limit. It samples
 between terrain updates, not between frame starts. When consecutive frame
@@ -308,12 +313,51 @@ fault triggers one collision-world rebuild; a subsequent fault stops simulation
 rather than repeatedly rebuilding a potentially unsafe physics world. The report
 can contain error messages, stacks and entity names; review it before sharing.
 
+During one normal cruise approach, enable the performance overlay before
+approaching the planet (for optional GPU timing), then open backquote and select
+**SHOW RECENT SLOW FRAMES** after the pause. Copy the entire report before
+reloading; no profiling run or altered flight controls are needed.
+`currentContext` includes physics faults even if no slow frame was recorded,
+the selected/reference-frame body and external-movement state.
+`physicsStatus` distinguishes normal operation, a rebuilt world awaiting its
+first successful step, operation after rebuilding, and a stopped physics loop.
+The historical `physicsError` remains present after successful recovery; it
+does not by itself mean physics is still failing. Faults include the original
+untruncated stack, recovery duration/status/warnings, and the last eight collider
+creations/removals (mesh counts, not mesh buffers).
+
+`intervalWork` provides call counts, total/max CPU milliseconds and byte counts
+for available terrain colouring, geometry allocation, build-budget processing,
+publication/stitching, selection, scheduling, visibility, disposal, rock
+streaming, worker dispatch, result-promise callbacks, physics pose synchronization,
+trimesh creation, recovery, and WebGL buffer submissions. `pendingTerrainBuilds`
+shows the completed-result backlog. `recentWork` retains only the latest eight
+operations taking at least 4 ms, with performance-clock timestamps and bounded
+context. These nested timings overlap: do not sum them. Buffer bytes and geometry
+allocation bytes are partial accounting, not total memory or measured GPU cost.
+Upload timings measure CPU submission, not GPU completion; GPU query backlog is
+capped at eight. Worker-result callbacks exclude browser decoding and worker-side
+generation. Long-animation-frame script attribution is also included where
+Chromium supports it, with at most eight entries/scripts per entry. Unsupported
+sources are absent or explicitly marked unavailable.
+
+Large callback gaps with no comparable measured work remain unattributed.
+Long-task/script overlap, upload submission time, recovery time and result
+backlogs can narrow hypotheses, but do not alone establish that terrain,
+workers, GPU work, GC or a Rapier trap caused the pause. The message
+`unreachable` alone does not identify the underlying WebAssembly failure.
+
 The same menu shows the verified starting-system flora patch. **VISIT PATCH**
 places a piloted, undocked ship 35 m above the guarantee's stored landing site,
 level and nose toward the patch about 30 m away. Press **L** to land, then
 **E** to leave the seat; if collision cover is still streaming, wait and retry.
 The button works only while in the starting system. Saves that predate the
 verified patch have none, and the menu says so.
+
+Under **DIAGNOSTICS**, **SHOW COLLIDERS INSTEAD OF TERRAIN** hides the terrain,
+rocks and flora and outlines every physics collider, including the ship and
+stations. Close the menu to look around. No terrain lines means no terrain
+collider exists, as expected high above the surface. The setting is not saved.
 
 Use **DEMOS** to open the scrollable demo selector, and select a demo to close
 the menu. Tab and Enter/Space operate the menu and panel controls. Click the

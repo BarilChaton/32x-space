@@ -5,6 +5,7 @@ import { createSaveStorage } from './main/saveStorage.js';
 import { createAssetFiles } from './main/assetFiles.js';
 import { createAssetPublisher } from './main/assetPublisher.js';
 import { revealWhenReady } from './main/startupWindow.js';
+import { toggleNativeFullscreen } from './main/windowControls.js';
 
 const failStartup = (message) => {
   console.error(message);
@@ -114,6 +115,9 @@ app
       return assetPublisher.retire(request);
     });
     ipcMain.on('app:quit', () => app.quit());
+    ipcMain.handle('app:toggle-fullscreen', (event) =>
+      toggleNativeFullscreen(assetWindow, event),
+    );
     createWindow();
 
     // On OS X it's common to re-create a window in the app when the

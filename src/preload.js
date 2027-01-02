@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('saveSlots', {
 
 contextBridge.exposeInMainWorld('appControls', {
   quit: () => ipcRenderer.send('app:quit'),
+  toggleFullscreen: () => ipcRenderer.invoke('app:toggle-fullscreen'),
 });
 
 contextBridge.exposeInMainWorld('assetFiles', {

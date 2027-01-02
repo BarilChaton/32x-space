@@ -293,7 +293,11 @@ if (
   throw new Error('Sector demo controls were not found.');
 }
 
-const engine = new Engine({ canvas, fpsElement });
+const engine = new Engine({
+  canvas,
+  fpsElement,
+  fullscreenHandler: window.appControls?.toggleFullscreen ?? null,
+});
 let cubeDemo;
 let flightDemo = new FlightDemo(engine, flightStatus);
 let characterDemo;

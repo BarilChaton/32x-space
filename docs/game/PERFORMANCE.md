@@ -1,5 +1,18 @@
 # Planetary terrain performance
 
+## Normal-approach diagnostics
+
+The in-game slow-frame report now includes bounded main-thread work timings,
+result-promise callbacks, allocation/upload byte counts, optional
+long-animation-frame script attribution and explicit physics recovery status.
+See [capture instructions and interpretation](./PLANETARY_EXPLORATION.md).
+Mesh construction uses the transferred normal/colour arrays directly and avoids
+a second copy of the converted position array. Authoritative double-precision
+positions and original seam indices remain independent of mutable render
+buffers. This removes redundant allocations without changing terrain quality,
+collision readiness or replacement publication. It is not a measured fix for
+the reported 318-954 ms callback gaps; no new approach benchmark has been run.
+
 ## Profiling method
 
 Run `npm run profile:planetary` to launch the Planetary Terrain Demo in an

@@ -43,6 +43,14 @@ export class PlanetaryPerformanceOverlay {
     this.gcDurationMs = 0;
     this.recentLongTasks = [];
     this.recentGc = [];
+    this.recentAnimationFrames = [];
+    this.recentWork = [];
+    this.intervalWork = {};
+    this.workSources = new Set(
+      typeof demo.buildChunk === 'function' ? ['terrainColour', 'terrainGeometry'] : [],
+    );
+    this.chunkTimingRestorers = [];
+    this.timedChunkManager = null;
     this.slowFrames = [];
     this.slowFrameCount = 0;
     this.runtimeErrorCount = 0;
@@ -71,6 +79,7 @@ export class PlanetaryPerformanceOverlay {
     this.setEnabled(this.enabled);
     this.observeGarbageCollection();
     this.observeLongTasks();
+    this.observeAnimationFrames();
     this.installRendererTiming();
     this.installIntervalTiming();
     this.eventTarget?.addEventListener('error', this.onRuntimeError);
@@ -124,6 +133,119 @@ export class PlanetaryPerformanceOverlay {
     if (entries.length > 8) entries.shift();
   }
 
+  observeAnimationFrames() {
+    if (
+      typeof PerformanceObserver !== 'function' ||
+      !PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')
+    ) return;
+    try {
+      this.animationFrameObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          this.recentAnimationFrames.push({
+            startMs: Number(entry.startTime.toFixed(1)),
+            durationMs: Number(entry.duration.toFixed(1)),
+            blockingMs: Number(entry.blockingDuration.toFixed(1)),
+            scripts: Array.from(entry.scripts ?? []).slice(0, 8).map(
+              (script) => ({
+                startMs: Number(script.startTime.toFixed(1)),
+                durationMs: Number(script.duration.toFixed(1)),
+                invoker: String(script.invoker ?? '').slice(0, 300),
+                sourceURL: String(script.sourceURL ?? '').slice(0, 500),
+                sourceFunctionName: String(script.sourceFunctionName ?? '').slice(0, 300),
+              }),
+            ),
+          });
+          if (this.recentAnimationFrames.length > 8) {
+            this.recentAnimationFrames.shift();
+          }
+        }
+      });
+      this.animationFrameObserver.observe({
+        entryTypes: ['long-animation-frame'],
+      });
+    } catch (error) {
+      this.animationFrameError = error.message;
+    }
+  }
+
+  recordWork(name, startedAt, context = null) {
+    const durationMs = performance.now() - startedAt;
+    const summary = this.intervalWork[name] ??= {
+      calls: 0,
+      totalMs: 0,
+      maxMs: 0,
+      bytes: 0,
+    };
+    summary.calls += 1;
+    summary.totalMs += durationMs;
+    summary.maxMs = Math.max(summary.maxMs, durationMs);
+    summary.bytes += context?.bytes ?? context?.allocatedBytes ?? 0;
+    if (durationMs >= 4) {
+      this.recentWork.push({
+        name,
+        startMs: Number(startedAt.toFixed(1)),
+        durationMs: Number(durationMs.toFixed(1)),
+        context,
+      });
+      if (this.recentWork.length > 8) this.recentWork.shift();
+    }
+  }
+
+  measureWorkMethod(object, method, name, restorers = this.timingRestorers) {
+    if (typeof object?.[method] !== 'function') return;
+    this.workSources.add(name);
+    const original = object[method];
+    const wrapped = (...args) => {
+      const started = performance.now();
+      try {
+        return original.apply(object, args);
+      } finally {
+        let context = null;
+        if (method === 'generationCompleted') context = { chunkId: args[0]?.id };
+        if (method === 'buildChunk') context = { chunkId: args[1]?.id };
+        if (method === 'createTrimesh') {
+          context = {
+            entity: args[0],
+            vertices: args[1]?.length / 3,
+            triangles: args[2]?.length / 3,
+          };
+        }
+        if (method === 'bufferData' || method === 'bufferSubData') {
+          const data = args[method === 'bufferData' ? 1 : 2];
+          context = {
+            bytes: typeof data === 'number' ? data : (data?.byteLength ?? 0),
+          };
+        }
+        this.recordWork(name, started, context);
+        if (method === 'selectBody') this.installChunkTiming();
+      }
+    };
+    object[method] = wrapped;
+    restorers.push(() => {
+      if (object[method] === wrapped) object[method] = original;
+    });
+  }
+
+  installChunkTiming() {
+    const manager = this.demo.chunkManager;
+    if (manager === this.timedChunkManager) return;
+    for (const restore of this.chunkTimingRestorers.reverse()) restore();
+    this.chunkTimingRestorers.length = 0;
+    this.timedChunkManager = manager;
+    this.measureWorkMethod(
+      manager,
+      'generationCompleted',
+      'terrainResultCallback',
+      this.chunkTimingRestorers,
+    );
+    this.measureWorkMethod(
+      manager,
+      'processFrame',
+      'terrainBuildBudget',
+      this.chunkTimingRestorers,
+    );
+  }
+
   installRendererTiming() {
     const renderer = this.engine.renderer;
     this.originalRender = renderer.render;
@@ -136,7 +258,11 @@ export class PlanetaryPerformanceOverlay {
     renderer.render = (scene) => {
       const started = performance.now();
       let query = null;
-      if (this.enabled && this.gpuExtension) {
+      if (
+        this.enabled &&
+        this.gpuExtension &&
+        this.pendingGpuQueries.length < 8
+      ) {
         query = this.gl.createQuery();
         this.gl.beginQuery(this.gpuExtension.TIME_ELAPSED_EXT, query);
       }
@@ -227,6 +353,25 @@ export class PlanetaryPerformanceOverlay {
     this.timingAvailable.workerMessages = this.timingAvailable.workerMessageMs;
     this.timingAvailable.workerMessageMaxMs =
       this.timingAvailable.workerMessageMs;
+    for (const [method, name] of [
+      ['selectBody', 'terrainBodySetup'],
+      ['updateSelection', 'terrainSelection'],
+      ['scheduleIntermediateTerrain', 'terrainScheduling'],
+      ['buildChunk', 'terrainBuild'],
+      ['publishReadyTarget', 'terrainPublication'],
+      ['applyVisibility', 'terrainVisibility'],
+      ['disposeChunk', 'terrainDisposal'],
+      ['updateRockStream', 'rockStreaming'],
+    ]) this.measureWorkMethod(this.demo, method, name);
+    for (const [method, name] of [
+      ['syncColliderPoses', 'physicsPoseSync'],
+      ['createTrimesh', 'physicsTrimeshCreation'],
+      ['recoverFromStepError', 'physicsRecovery'],
+    ]) this.measureWorkMethod(sources?.physics, method, name);
+    this.measureWorkMethod(engine.workerPool, 'dispatch', 'workerDispatch');
+    this.measureWorkMethod(this.gl, 'bufferData', 'uploadBufferData');
+    this.measureWorkMethod(this.gl, 'bufferSubData', 'uploadBufferSubData');
+    this.installChunkTiming();
   }
 
   setEnabled(enabled) {
@@ -265,6 +410,7 @@ export class PlanetaryPerformanceOverlay {
     this.lastFrameAt = now;
     this.lastSampleFrame = this.currentFrame;
     this.intervalTimings = emptyIntervalTimings();
+    this.intervalWork = {};
     this.lastUpdateCpuMs = cpuUpdateMs;
     this.collectGpuQueries();
     if (this.enabled && now - this.lastRefreshAt >= 250) this.refresh(now);
@@ -299,6 +445,18 @@ export class PlanetaryPerformanceOverlay {
             ]),
           )
         : null,
+      intervalWork: Object.fromEntries(
+        [...this.workSources].map((name) => {
+          const work = this.intervalWork[name];
+          return [name, work ? {
+            calls: work.calls,
+            totalMs: Number(work.totalMs.toFixed(1)),
+            maxMs: Number(work.maxMs.toFixed(1)),
+            bytes: work.bytes,
+          } : { calls: 0, totalMs: 0, maxMs: 0, bytes: 0 }];
+        }),
+      ),
+      pendingTerrainBuilds: this.demo.chunkManager?.pendingBuilds?.length ?? null,
       recentGpuMs: this.enabled ? (this.gpuTimes.at(-1) ?? null) : null,
       gpuTimingEnabled: this.enabled,
       simulationPaused: this.engine.simulationPaused,
@@ -331,6 +489,13 @@ export class PlanetaryPerformanceOverlay {
           ? 'available'
           : (this.gcError ?? 'unavailable'),
         recentGc: this.recentGc,
+        animationFrameObservation: this.animationFrameObserver
+          ? 'available'
+          : (this.animationFrameError ?? 'unavailable'),
+        recentAnimationFrames: this.recentAnimationFrames,
+        recentWorkThresholdMs: 4,
+        recentWork: this.recentWork,
+        currentContext: this.demo.exploration?.getPerformanceSnapshot?.() ?? null,
         recent: this.slowFrames,
       },
       null,
@@ -437,6 +602,10 @@ export class PlanetaryPerformanceOverlay {
     );
     this.gcObserver?.disconnect();
     this.longTaskObserver?.disconnect();
+    this.animationFrameObserver?.disconnect();
+    for (const restore of this.chunkTimingRestorers.reverse()) restore();
+    this.chunkTimingRestorers.length = 0;
+    this.timedChunkManager = null;
     for (const restore of this.timingRestorers.reverse()) restore();
     this.timingRestorers.length = 0;
     if (this.originalRender) {

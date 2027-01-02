@@ -31,6 +31,17 @@ import {
   PlanetarySurfaceSession,
 } from '../src/demos/planetarySurfaceSession.js';
 import { PlanetaryShipSurface } from '../src/demos/planetaryShipSurface.js';
+import { ColliderWireframe } from '../src/engine/debug/colliderWireframe.js';
+import { PlanetaryExplorationEnvironment } from '../src/game/planets/planetaryExplorationEnvironment.js';
+import { isTerrainCollisionDetailReady } from '../src/game/planets/terrainCollisionActivation.js';
+import {
+  SpaceshipFlightComponent,
+  SpaceshipStateComponent,
+} from '../src/engine/controllers/flightSystem.js';
+import {
+  PROPULSION_STATES,
+  PropulsionStateComponent,
+} from '../src/game/travel/propulsionState.js';
 
 const descriptor = createPlanetTerrainDescriptor({
   id: 'collision-test',
@@ -649,12 +660,20 @@ test('physics reports a trapped Rapier step and stops after a repeated fault', a
   assert.equal(errors[0].context.phase, 'step');
   assert.deepEqual(errors[0].context.kinds, { box: 1 });
   assert.deepEqual(errors[0].context.samples[0].position, [5, 6, 7]);
+  assert.equal(errors[0].context.recovery.status, 'rebuilt-awaiting-step');
+  assert.ok(errors[0].context.recovery.durationMs >= 0);
+  assert.equal(physics.successfulStepsSinceFault, 0);
+  assert.deepEqual(
+    errors[0].context.recentColliderChanges.map(({ action, kind }) => [action, kind]),
+    [['create', 'box'], ['create', 'trimesh'], ['remove', 'trimesh']],
+  );
   assert.notEqual(physics.physics, trapped);
   assert.deepEqual([...physics.colliders.keys()], [ship]);
   const translation = physics.colliders.get(ship).translation();
   assert.deepEqual([translation.x, translation.y, translation.z], [5, 6, 7]);
   assert.doesNotThrow(() => physics.fixedUpdate(1 / 60));
   assert.equal(errors.length, 1);
+  assert.equal(physics.successfulStepsSinceFault, 1);
   const secondError = new WebAssembly.RuntimeError('second fault');
   let attempts = 0;
   physics.physics.step = () => {
@@ -667,5 +686,174 @@ test('physics reports a trapped Rapier step and stops after a repeated fault', a
   assert.equal(errors.length, 2);
   assert.equal(physics.firstStepFault.message, 'unreachable');
   assert.equal(physics.lastStepFault.message, 'second fault');
+  assert.equal(physics.lastStepFault.recovery.status, 'not-attempted-repeated-fault');
+  assert.equal(physics.successfulStepsSinceFault, 0);
   physics.dispose();
+});
+
+test('physics preserves the complete original stack and reports failed recovery', async () => {
+  const physics = await PhysicsSystem.create({ onStepError() {} });
+  const world = new World();
+  world.addSystem(physics);
+  world.initialize();
+  const original = new WebAssembly.RuntimeError('unreachable');
+  original.stack = `original stack\n${'wasm frame\n'.repeat(1500)}`;
+  physics.physics.step = () => { throw original; };
+  const recovery = new Error('rebuild failed');
+  physics.recoverFromStepError = () => { throw recovery; };
+  assert.throws(() => physics.fixedUpdate(1 / 60), (error) => error === recovery);
+  assert.equal(physics.firstStepFault.stack, original.stack);
+  assert.equal(physics.lastStepError, original);
+  assert.equal(physics.firstStepFault.recovery.status, 'failed');
+  assert.equal(physics.firstStepFault.recovery.stack, recovery.stack);
+  assert.throws(() => physics.fixedUpdate(1 / 60), (error) => error === recovery);
+  assert.equal(physics.stepFaultCount, 1);
+  physics.dispose();
+});
+
+test('collider wireframe follows physics colliders as they appear and vanish', async () => {
+  const physics = await PhysicsSystem.create();
+  const world = new World();
+  world.addSystem(physics);
+  world.initialize();
+  const scene = new THREE.Scene();
+  const view = new ColliderWireframe(scene);
+  const entity = world.createEntity('box');
+  const transform = world.addComponent(entity, new TransformComponent());
+  const drawn = () => view.lines.geometry.drawRange.count;
+
+  view.update(physics.getDebugLines());
+  assert.equal(drawn(), 0);
+  physics.createBox(entity, new THREE.Vector3(1, 1, 1), transform);
+  physics.fixedUpdate(1 / 60);
+  view.update(physics.getDebugLines(), new THREE.Vector3(1, 2, 3));
+  assert.ok(drawn() > 0);
+  assert.deepEqual(view.lines.position.toArray(), [1, 2, 3]);
+  physics.removeCollider(entity);
+  view.update(physics.getDebugLines());
+  assert.equal(drawn(), 0);
+
+  view.dispose();
+  assert.equal(scene.children.length, 0);
+  physics.dispose();
+});
+
+test('initial flight collision waits for the finest resident surface leaf', () => {
+  const roots = createSphericalQuadtree('detail');
+  const position = new THREE.Vector3(0, 0, 10_050);
+  const config = {
+    chunkResolution: 16,
+    targetVertexSpacingMetres: 2,
+    maxSubdivisionDepth: 22,
+  };
+  const ready = (leaves) =>
+    isTerrainCollisionDetailReady(leaves, position, 10_000, config);
+  assert.equal(ready(roots), false);
+  const root = roots.find((node) => node.face === 'positive-z');
+  assert.equal(
+    ready([{ ...root, level: 10, x: 512, y: 512 }]),
+    true,
+  );
+  assert.equal(ready([]), false);
+  assert.equal(
+    isTerrainCollisionDetailReady(roots, position, 10_000, {
+      ...config,
+      maxSubdivisionDepth: 0,
+    }),
+    true,
+    'respects the configured subdivision limit',
+  );
+});
+
+test('terrain collision waits for the approach and releases with hysteresis', () => {
+  const ship = new TransformComponent();
+  const flight = { speed: 0, strafeVelocity: new THREE.Vector2() };
+  const state = { state: SpaceshipStateComponent.IN_FLIGHT };
+  const propulsion = { state: PROPULSION_STATES.CONVENTIONAL };
+  const demo = Object.assign(
+    Object.create(PlanetaryExplorationEnvironment.prototype),
+    {
+      engine: {
+        world: {
+          getComponent: (_, type) =>
+            type === SpaceshipFlightComponent
+              ? flight
+              : type === SpaceshipStateComponent
+                ? state
+                : type === PropulsionStateComponent
+                  ? propulsion
+                  : ship,
+        },
+      },
+      travel: { flight: { entity: 1 } },
+      terrain: {
+        terrainReliefMetres: 2_000,
+        config: { surfaceDetailDistanceMetres: 64 },
+      },
+      dynamics: {
+        gravityVelocity: new THREE.Vector3(),
+        frameDrift: new THREE.Vector3(),
+      },
+      colliders: null,
+    },
+  );
+  const radius = 100_000;
+  const body = {
+    id: 'body',
+    descriptor: { radiusMetres: radius },
+    heightSampler: () => 500,
+  };
+  const required = (clearance, delta) => {
+    const relative = new THREE.Vector3(0, radius + 500 + clearance, 0);
+    const result = demo.isTerrainCollisionRequired(body, relative, delta);
+    demo.colliders = result ? {} : null;
+    return result;
+  };
+
+  assert.equal(required(20_000), false);
+  assert.equal(required(1_000), false, 'global relief does not activate early');
+  assert.equal(required(64), true);
+  assert.equal(required(90), true, 'retained inside the release band');
+  assert.equal(required(100), false);
+  assert.equal(required(90), false, 'not recreated inside the band');
+
+  flight.speed = 4_000;
+  assert.equal(required(20_000), false, 'tangential speed is not descent');
+  ship.rotation.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  assert.equal(required(20_000), true, 'fast flight activates earlier');
+  ship.rotation.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+  assert.equal(required(40_000), false, 'outward speed is not descent');
+  propulsion.state = PROPULSION_STATES.CRUISE_ACCELERATION;
+  assert.equal(required(20_000), false, 'cruise drive speed is ignored');
+  propulsion.state = PROPULSION_STATES.CONVENTIONAL;
+
+  flight.speed = 0;
+  required(40_000, 1);
+  assert.equal(required(30_000, 1), true, 'measured closing rate counts');
+  demo.colliders = null;
+  body.id = 'other-body';
+  assert.equal(required(1_000, 1), false, 'body changes reset measured descent');
+  demo.terrainApproachSample = { bodyId: body.id, altitude: 1_000 };
+  assert.equal(required(500, 1), true, 'rising terrain activates preparation');
+  demo.colliders = null;
+  demo.terrainApproachSample = null;
+  body.heightSampler = () => 10_000;
+  assert.equal(
+    demo.isTerrainCollisionRequired(
+      body,
+      new THREE.Vector3(0, radius + 10_050, 0),
+    ),
+    true,
+    'high terrain uses its local surface altitude',
+  );
+  body.heightSampler = () => 500;
+
+  demo.colliders = null;
+  demo.terrainApproachSample = null;
+  state.state = SpaceshipStateComponent.TAKING_OFF;
+  assert.equal(required(20_000), true);
+  state.state = SpaceshipStateComponent.IN_FLIGHT;
+  demo.colliders = null;
+  demo.surface = { onFoot: true };
+  assert.equal(required(20_000), true);
 });

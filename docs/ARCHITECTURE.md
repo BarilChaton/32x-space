@@ -61,6 +61,12 @@ content rather than engine samples.
 
 - `core/` constructs the engine and owns the fixed-step simulation and render
   loop. It composes reusable systems rather than implementing demo behavior.
+  `Engine` accepts an optional async `fullscreenHandler`; `toggleFullscreen()`
+  uses it when supplied and otherwise uses browser fullscreen. Renderer
+  composition supplies Electron's restricted preload handler on desktop.
+  The main process toggles `BrowserWindow` fullscreen only for requests from
+  the application window's own top-level renderer. Context isolation remains
+  enabled; the engine does not import Electron.
 - `ecs/` defines the `World`, components, and general-purpose ECS systems.
 - `rendering/`, `input/`, `cameras/`, and `physics/` isolate presentation and
   device/runtime integration from game rules.

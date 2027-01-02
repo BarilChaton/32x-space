@@ -36,6 +36,8 @@ export class PhysicsSystem {
     this.stepFaultCount = 0;
     this.fatalStepError = null;
     this.lastStepMs = 0;
+    this.successfulStepsSinceFault = 0;
+    this.recentColliderChanges = [];
   }
 
   initialize(world) {
@@ -60,6 +62,7 @@ export class PhysicsSystem {
     );
     this.colliders.set(entity, collider);
     this.colliderOwners.set(collider.handle, entity);
+    this.recordColliderChange('create', entity, 'box');
     return collider;
   }
 
@@ -91,6 +94,9 @@ export class PhysicsSystem {
     );
     this.colliders.set(entity, collider);
     this.colliderOwners.set(collider.handle, entity);
+    this.recordColliderChange('create', entity, 'convexHull', {
+      vertices: points.length / 3,
+    });
     if (continuous) this.continuous.add(entity);
     return collider;
   }
@@ -123,6 +129,10 @@ export class PhysicsSystem {
     );
     this.colliders.set(entity, collider);
     this.colliderOwners.set(collider.handle, entity);
+    this.recordColliderChange('create', entity, 'trimesh', {
+      vertices: vertices.length / 3,
+      triangles: indices.length / 3,
+    });
     return collider;
   }
 
@@ -170,6 +180,7 @@ export class PhysicsSystem {
     this.colliders.set(entity, collider);
     this.colliderOwners.set(collider.handle, entity);
     this.controllers.set(entity, controller);
+    this.recordColliderChange('create', entity, 'character');
   }
 
   assertAvailable(entity) {
@@ -377,23 +388,35 @@ export class PhysicsSystem {
       this.physics.timestep = delta;
       phase = 'step';
       this.physics.step();
+      if (this.stepFaultCount) this.successfulStepsSinceFault += 1;
     } catch (error) {
       this.lastStepError = error;
       this.stepFaultCount += 1;
+      this.successfulStepsSinceFault = 0;
       const fault = this.describeStepFault(error, delta, phase);
       this.firstStepFault ??= fault;
       this.lastStepFault = fault;
       if (this.onStepError) this.onStepError(error, fault);
       else console.error('Physics step failed:', error, fault);
       if (this.stepFaultCount > 1) {
+        fault.recovery = { status: 'not-attempted-repeated-fault' };
         this.fatalStepError = error;
         throw error;
       }
+      const recoveryStarted = globalThis.performance?.now?.() ?? Date.now();
+      fault.recovery = { status: 'rebuilding', warnings: [] };
       try {
         this.recoverFromStepError();
+        fault.recovery.status = 'rebuilt-awaiting-step';
       } catch (recoveryError) {
+        fault.recovery.status = 'failed';
+        fault.recovery.message = String(recoveryError?.message ?? recoveryError);
+        fault.recovery.stack = recoveryError?.stack ?? null;
         this.fatalStepError = recoveryError;
         throw recoveryError;
+      } finally {
+        fault.recovery.durationMs =
+          (globalThis.performance?.now?.() ?? Date.now()) - recoveryStarted;
       }
     } finally {
       this.lastStepMs =
@@ -434,29 +457,56 @@ export class PhysicsSystem {
     }
     return {
       count: this.stepFaultCount,
+      atMs: globalThis.performance?.now?.() ?? Date.now(),
       phase,
       delta,
       message: String(error?.message ?? error).slice(0, 1000),
-      stack:
-        typeof error?.stack === 'string' ? error.stack.slice(0, 12000) : null,
+      stack: typeof error?.stack === 'string' ? error.stack : null,
       colliderCount: this.colliders.size,
       controllerCount: this.controllers.size,
       kinds,
       samples,
       invalidPoses,
       largestPosition,
+      recentColliderChanges: this.recentColliderChanges.slice(),
     };
+  }
+
+  /** Bounded mutation context; never retains mesh buffers or collider objects. */
+  recordColliderChange(action, entity, kind, geometry = {}) {
+    this.recentColliderChanges.push({
+      atMs: globalThis.performance?.now?.() ?? Date.now(),
+      action,
+      entity,
+      name: this.world?.getEntityName(entity) ?? null,
+      kind,
+      ...geometry,
+    });
+    if (this.recentColliderChanges.length > 8) this.recentColliderChanges.shift();
+  }
+
+  /** Line-segment vertices outlining every collider, for debug drawing. */
+  getDebugLines() {
+    return this.physics.debugRender().vertices;
   }
 
   /** Replaces the Rapier world after a failed step, preserving every collider. */
   recoverFromStepError() {
+    const warnings = this.lastStepFault?.recovery?.warnings;
     const poses = new Map();
     for (const [entity, collider] of this.colliders) {
       const transform = this.world?.getComponent(entity, TransformComponent);
       let halfHeight = null;
       try {
         if (this.controllers.has(entity)) halfHeight = collider.halfHeight();
-      } catch {
+      } catch (error) {
+        if (warnings && warnings.length < 8) {
+          warnings.push({
+            operation: 'readCapsuleHeight',
+            entity,
+            message: String(error?.message ?? error),
+          });
+        }
         halfHeight = null;
       }
       poses.set(entity, {
@@ -468,7 +518,13 @@ export class PhysicsSystem {
     const descriptors = new Map(this.descriptors);
     try {
       this.physics.free();
-    } catch {
+    } catch (error) {
+      if (warnings && warnings.length < 8) {
+        warnings.push({
+          operation: 'freeTrappedWorld',
+          message: String(error?.message ?? error),
+        });
+      }
       // The trapped world may be unusable; it is replaced below.
     }
     this.physics = new RAPIER.World({ x: 0, y: 0, z: 0 });
@@ -497,6 +553,7 @@ export class PhysicsSystem {
 
   /** Removes the collider and any associated character controller. */
   removeCollider(entity) {
+    const kind = this.descriptors.get(entity)?.kind ?? null;
     this.descriptors.delete(entity);
     this.continuous.delete(entity);
     const controller = this.controllers.get(entity);
@@ -509,6 +566,7 @@ export class PhysicsSystem {
       this.colliderOwners.delete(collider.handle);
       this.physics.removeCollider(collider, true);
       this.colliders.delete(entity);
+      this.recordColliderChange('remove', entity, kind);
     }
   }
 

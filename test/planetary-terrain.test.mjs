@@ -61,6 +61,43 @@ const rockyBody = (overrides = {}) => ({
   ...overrides,
 });
 
+test('terrain mesh construction avoids redundant copies while preserving seam source buffers', async () => {
+  const descriptor = createPlanetTerrainDescriptor(rockyBody({ radiusKm: 10 }));
+  const payload = {
+    face: 'positive-z', level: 0, x: 0, y: 0,
+    radiusMetres: descriptor.radiusMetres,
+    profile: descriptor.profile,
+    resolution: 8,
+    skirtDepthMetres: 0,
+  };
+  const result = await generateSphericalTerrainChunk(payload, { yieldControl: async () => {} });
+  const originalPositions = result.positions.slice();
+  const originalIndices = result.indices.slice();
+  const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
+    elements: {},
+    descriptor,
+    climateSampler: () => ({ color: [0.25, 0.5, 0.75] }),
+    material: new THREE.MeshStandardMaterial(),
+    terrainGroup: new THREE.Group(),
+    meshes: new Map(),
+    engine: { resourceManager: { acquire() {} } },
+  });
+  const value = demo.buildChunk(result, { id: 'chunk', payload });
+  const geometry = value.mesh.geometry;
+  assert.equal(geometry.getAttribute('normal').array, result.normals);
+  assert.equal(geometry.getAttribute('color').array, result.colors);
+  assert.deepEqual(geometry.getAttribute('position').array, Float32Array.from(originalPositions));
+  assert.deepEqual(Array.from(geometry.getAttribute('color').array.slice(0, 3)), [0.25, 0.5, 0.75]);
+  assert.ok(Number.isFinite(geometry.boundingSphere.radius));
+  assert.equal(value.mesh.visible, false);
+  geometry.getAttribute('position').array.fill(0);
+  geometry.index.array.fill(0);
+  assert.deepEqual(value.originalPositions, originalPositions);
+  assert.deepEqual(value.originalIndices, originalIndices);
+  geometry.dispose();
+  demo.material.dispose();
+});
+
 test('cube-sphere faces share the exact same projected edge directions', () => {
   for (const v of [-1, -0.5, 0, 0.5, 1]) {
     const positiveZ = cubeSphereDirection('positive-z', 1, v);
@@ -424,7 +461,7 @@ test('moving an observer does not restart an in-progress quadtree traversal', ()
     descriptor: { radiusMetres: 6_371_000 },
     engine: {
       camera: { position, fov: 60 },
-      input: { canvas: { clientHeight: 720 } },
+      input: { canvas: { height: 720, clientHeight: 720 } },
     },
     elements: {},
     config: {
@@ -451,6 +488,76 @@ test('moving an observer does not restart an in-progress quadtree traversal', ()
   }
   assert.ok(demo.result);
   assert.ok(demo.selectionObserverPosition.distanceTo(position) > 0);
+});
+
+test('terrain LOD follows drawing-buffer resolution rather than CSS upscaling', () => {
+  const radius = 10_000;
+  const position = new THREE.Vector3(0, 0, radius * 2);
+  const canvas = { height: 270, clientHeight: 720 };
+  const demo = Object.assign(Object.create(PlanetaryTerrainDemo.prototype), {
+    descriptor: { radiusMetres: radius },
+    engine: { camera: { position, fov: 60 }, input: { canvas } },
+    elements: {},
+    config: {
+      ...DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
+      maxActiveChunks: 128,
+      maxQueuedGenerationTasks: 128,
+      screenSpaceErrorPixels: 20,
+    },
+    roots: createSphericalQuadtree('planet'),
+    heightSampler: () => 0,
+    currentVisibleIds: new Set(),
+    selectionTraversal: null,
+    selections: 0,
+    applySelection(selected) {
+      this.result = selected.map(node => node.id).sort();
+      this.selections++;
+    },
+  });
+  const finish = () => {
+    do demo.updateSelection();
+    while (demo.selectionTraversal);
+  };
+  const expected = () => selectSphericalQuadtree({
+    roots: demo.roots,
+    bodyRadiusMetres: radius,
+    observerPosition: position.toArray(),
+    fieldOfViewRadians: THREE.MathUtils.degToRad(demo.engine.camera.fov),
+    viewportHeight: canvas.height,
+    pixelError: demo.config.screenSpaceErrorPixels,
+    maxDepth: demo.config.maxSubdivisionDepth,
+    chunkResolution: demo.config.chunkResolution,
+    targetVertexSpacingMetres: demo.config.targetVertexSpacingMetres,
+    surfaceDetailDistanceMetres: demo.config.surfaceDetailDistanceMetres,
+    maxChunks: 122,
+    hysteresis: demo.config.lodHysteresis,
+  }).map(node => node.id).sort();
+
+  finish();
+  const lowResolution = demo.result;
+  assert.deepEqual(lowResolution, expected());
+  canvas.clientHeight = 1080;
+  finish();
+  assert.equal(demo.selections, 1, 'CSS resizing does not restart selection');
+  assert.deepEqual(demo.result, lowResolution);
+
+  demo.config.selectionTimeBudgetMs = Number.MIN_VALUE;
+  canvas.height = 540;
+  demo.updateSelection();
+  const pending = demo.selectionTraversal;
+  assert.ok(pending);
+  canvas.height = 1080;
+  demo.updateSelection();
+  assert.notEqual(demo.selectionTraversal, pending, 'buffer resize replaces stale traversal');
+  finish();
+  assert.equal(demo.selections, 2);
+  assert.deepEqual(demo.result, expected());
+  assert.notDeepEqual(demo.result, lowResolution, 'native rendering requests more detail');
+
+  demo.engine.camera.fov = 90;
+  finish();
+  assert.equal(demo.selections, 3, 'stationary FOV changes refresh selection');
+  assert.deepEqual(demo.result, expected());
 });
 
 test('terrain prediction follows motion without crossing the planet or looking unboundedly ahead', () => {
@@ -493,7 +600,7 @@ test('terrain below the body radius still refines to walking detail', () => {
     descriptor: { radiusMetres: radius },
     engine: {
       camera: { position: new THREE.Vector3(0, 0, radius - 2998), fov: 60 },
-      input: { canvas: { clientHeight: 720 } },
+      input: { canvas: { height: 720, clientHeight: 720 } },
     },
     elements: {},
     config: DEFAULT_PLANETARY_TERRAIN_DEMO_CONFIG,
@@ -518,7 +625,7 @@ test('stopping an observer refreshes an otherwise unchanged predictive selection
     descriptor: { radiusMetres: 6_371_000 },
     engine: {
       camera: { position: new THREE.Vector3(0, 0, 6_381_000), fov: 60 },
-      input: { canvas: { clientHeight: 720 } },
+      input: { canvas: { height: 720, clientHeight: 720 } },
     },
     elements: {},
     config: {

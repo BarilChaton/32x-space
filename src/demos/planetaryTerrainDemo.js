@@ -251,6 +251,8 @@ export class PlanetaryTerrainDemo {
     this.selectionObserverPosition = null;
     this.selectionPredictedPosition = null;
     this.selectionBaseline = null;
+    this.selectionViewportHeight = null;
+    this.selectionFieldOfViewRadians = null;
     this.selectionTraversal = null;
     this.selectionElapsed = 0;
     this.motionSample = null;
@@ -1085,6 +1087,8 @@ export class PlanetaryTerrainDemo {
     this.selectionObserverPosition = null;
     this.selectionPredictedPosition = null;
     this.selectionBaseline = null;
+    this.selectionViewportHeight = null;
+    this.selectionFieldOfViewRadians = null;
     this.selectionTraversal = null;
     this.motionSample = null;
     this.observerVelocity.set(0, 0, 0);
@@ -1092,6 +1096,7 @@ export class PlanetaryTerrainDemo {
   }
 
   buildChunk(result, chunk) {
+    const colourStarted = performance.now();
     const baseline = this.elements.baseline?.checked;
     if (!baseline) {
       colorPlanetaryTerrainChunk(
@@ -1100,18 +1105,22 @@ export class PlanetaryTerrainDemo {
         this.climateSampler,
       );
     }
+    this.performanceOverlay?.recordWork(
+      'terrainColour', colourStarted, { chunkId: chunk.id },
+    );
+    const geometryStarted = performance.now();
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute(
       'position',
-      new THREE.Float32BufferAttribute(Float32Array.from(result.positions), 3),
+      new THREE.BufferAttribute(Float32Array.from(result.positions), 3),
     );
     geometry.setAttribute(
       'normal',
-      new THREE.Float32BufferAttribute(result.normals, 3),
+      new THREE.BufferAttribute(result.normals, 3),
     );
     geometry.setAttribute(
       'color',
-      new THREE.Float32BufferAttribute(result.colors, 3),
+      new THREE.BufferAttribute(result.colors, 3),
     );
     geometry.setIndex(new THREE.BufferAttribute(result.indices, 1));
     updateCameraRelativeGeometry(
@@ -1136,6 +1145,12 @@ export class PlanetaryTerrainDemo {
     mesh.frustumCulled = true;
     const owner = {};
     this.engine.resourceManager.acquire(geometry, owner);
+    this.performanceOverlay?.recordWork(
+      'terrainGeometry', geometryStarted, {
+        chunkId: chunk.id,
+        allocatedBytes: result.positions.length * 12,
+      },
+    );
     const value = {
       mesh,
       owner,
@@ -1375,6 +1390,16 @@ export class PlanetaryTerrainDemo {
   updateSelection() {
     const radius = this.descriptor.radiusMetres;
     const cameraPosition = this.getObserverPosition();
+    // Screen-space error is measured before nearest-neighbor CSS upscaling.
+    const viewportHeight = Math.max(1, this.engine.input.canvas.height);
+    const fieldOfViewRadians = THREE.MathUtils.degToRad(this.engine.camera.fov);
+    if (
+      this.selectionTraversal &&
+      (this.selectionViewportHeight !== viewportHeight ||
+        this.selectionFieldOfViewRadians !== fieldOfViewRadians)
+    ) {
+      this.selectionTraversal = null;
+    }
     if (!this.selectionTraversal) {
       this.selectionElapsed = 0;
       const baseline = Boolean(this.elements.baseline?.checked);
@@ -1396,6 +1421,8 @@ export class PlanetaryTerrainDemo {
         this.selectionObserverPosition &&
         this.selectionPredictedPosition &&
         this.selectionBaseline === baseline &&
+        this.selectionViewportHeight === viewportHeight &&
+        this.selectionFieldOfViewRadians === fieldOfViewRadians &&
         this.selectionObserverPosition.distanceToSquared(cameraPosition) <=
         movementThreshold ** 2 &&
         this.selectionPredictedPosition.distanceToSquared(predictedPosition) <=
@@ -1406,6 +1433,8 @@ export class PlanetaryTerrainDemo {
       this.selectionObserverPosition = cameraPosition.clone();
       this.selectionPredictedPosition = predictedPosition;
       this.selectionBaseline = baseline;
+      this.selectionViewportHeight = viewportHeight;
+      this.selectionFieldOfViewRadians = fieldOfViewRadians;
       if (baseline) {
         this.applySelection(this.roots, radius, baseline);
         return;
@@ -1414,8 +1443,8 @@ export class PlanetaryTerrainDemo {
         roots: this.roots,
         bodyRadiusMetres: surfaceRadius,
         observerPosition: predictedPosition.toArray(),
-        fieldOfViewRadians: THREE.MathUtils.degToRad(this.engine.camera.fov),
-        viewportHeight: Math.max(1, this.engine.input.canvas.clientHeight),
+        fieldOfViewRadians,
+        viewportHeight,
         pixelError: this.config.screenSpaceErrorPixels,
         maxDepth: this.config.maxSubdivisionDepth,
         chunkResolution: this.config.chunkResolution,
