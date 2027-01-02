@@ -77,6 +77,7 @@ import { StationStorage } from '../stations/stationStorage.js';
 import { StationFacilities } from '../stations/stationFacilities.js';
 import { StationMarket } from '../economy/stationMarket.js';
 import { MarketProduction } from '../economy/marketProduction.js';
+import { GeneratedMarketProduction } from '../economy/generatedMarketProduction.js';
 import { MarketConsumption } from '../economy/marketConsumption.js';
 import { MarketTrader } from '../economy/marketTrader.js';
 import {
@@ -728,6 +729,11 @@ export class PlanetaryExplorationEnvironment {
       travelSeconds: this.options.routeTravelSeconds,
       intervalSeconds: this.options.routeTradeIntervalSeconds,
     });
+    this.generatedMarketProduction = new GeneratedMarketProduction(
+      this.stationMarket,
+      this.travel.universe.stations,
+      this.homeStationId,
+    );
     this.productionFacility = new ProductionFacility({
       id: `${this.homeStationId}:refinery`,
       type: FACILITY_TYPES.REFINERY,
@@ -750,6 +756,7 @@ export class PlanetaryExplorationEnvironment {
         this.generatedStationFacilities.fixedUpdate(delta);
 
         this.marketProduction.fixedUpdate(delta);
+        this.generatedMarketProduction.fixedUpdate(delta);
         this.marketConsumption.fixedUpdate(delta);
         this.marketTrader.fixedUpdate(delta);
         this.stationTradeRoute?.fixedUpdate(delta);
@@ -757,6 +764,12 @@ export class PlanetaryExplorationEnvironment {
         this.populationTradeFleet.fixedUpdate(delta);
       },
     });
+  }
+
+  marketProductionForStation(stationId) {
+    return stationId === this.homeStationId
+      ? this.marketProduction
+      : this.generatedMarketProduction.forStation(stationId);
   }
 
   populationReservedLegacyCounts() {
@@ -1665,6 +1678,7 @@ export class PlanetaryExplorationEnvironment {
     gameState.stationStorage = this.stationStorage.serialize();
     gameState.stationMarket = this.stationMarket.serialize();
     gameState.marketProduction = this.marketProduction.serialize();
+    gameState.generatedMarketProduction = this.generatedMarketProduction.serialize();
     gameState.marketConsumption = this.marketConsumption.serialize();
     gameState.marketTrader = this.marketTrader.serialize();
     gameState.stationTradeRoute = this.stationTradeRoute?.serialize() ?? null;
@@ -1703,6 +1717,20 @@ export class PlanetaryExplorationEnvironment {
   restoreStationState(gameState) {
     const restoredMarket = this.createStationMarket();
     restoredMarket.restore(gameState.stationMarket ?? null);
+
+    const savedGeneratedProduction = gameState.generatedMarketProduction ?? null;
+    if (
+      savedGeneratedProduction !== null &&
+      (
+        gameState.stationMarket == null ||
+        !Array.isArray(savedGeneratedProduction.stations) ||
+        savedGeneratedProduction.stations.some(
+          (entry) => !restoredMarket.stations.has(entry?.stationId),
+        )
+      )
+    ) {
+      throw new TypeError('Saved generated production requires its saved station markets');
+    }
 
     const restoredMarketProduction = new MarketProduction(
       restoredMarket,
@@ -1772,6 +1800,12 @@ export class PlanetaryExplorationEnvironment {
       travelSeconds: this.options.routeTravelSeconds,
       intervalSeconds: this.options.routeTradeIntervalSeconds,
     });
+    const restoredGeneratedMarketProduction = new GeneratedMarketProduction(
+      restoredMarket,
+      this.travel.universe.stations,
+      this.homeStationId,
+      savedGeneratedProduction,
+    );
 
     let jobs;
     const saved = gameState.starterStationFacilities;
@@ -1836,6 +1870,7 @@ export class PlanetaryExplorationEnvironment {
     this.generatedStationFacilities = restoredFacilities;
     this.stationMarket = restoredMarket;
     this.marketProduction = restoredMarketProduction;
+    this.generatedMarketProduction = restoredGeneratedMarketProduction;
     this.marketConsumption = restoredMarketConsumption;
     this.marketTrader = restoredMarketTrader;
     this.stationTradeRoute = restoredStationTradeRoute;

@@ -73,22 +73,32 @@ collision boundary until terrain is available. During high jumps, terrain
 collision updates can proceed when the replacement remains clear of the
 character and has walkable terrain below.
 
-At the docked starter station, leave the ship and use E/west at the storage
-terminal. B/LB transfers ship cargo to station storage; N/RB transfers station
-storage to the ship; I/Y closes the terminal. Q/D-pad left selects the next
-facility, and T/D-pad right selects its next recipe. R/D-pad up starts the
-selected batch and C/D-pad down cancels the selected facility's job. The
-terminal shows the selected recipe's inputs and outputs, and the facility's
-active job, state and
-remaining simulation time, including missing inputs or full output storage.
-Inputs remain available until completion; if they or output space are missing
-at completion, the job waits until storage permits it or the player cancels.
-The job continues on simulation time while away, including in another system;
-its inputs and outputs remain in the starter station's storage. The refinery
-converts 100 iron ore to 50 refined metal or 100 copper ore to 50 refined
-copper (60 seconds each). The component factory converts 20 refined metal and
-20 refined copper to 5 electronics (45 seconds), or makes the existing hull
-component batch. Jobs are started manually and facilities share storage.
+On foot, press I (gamepad Y) to show the suit inventory. Near your landed or
+docked ship, the same display also shows ship cargo; B / left bumper transfers
+what fits to the ship and N / right bumper transfers what fits to the suit.
+These transfers use proximity, not a look-at-ship requirement, and are separate
+from station personal storage.
+
+At the docked starter station, leave the ship and use E/west at the trade
+console. Station needs show missing inputs for currently considered automatic
+market-production batches, with an indicative station buying price. Amounts
+are per recipe, not guaranteed purchase orders or reserved goods. Use MARKET
+to buy from or sell to the station using ship cargo and credits. Listed unit
+prices are indicative; the selected batch shows the total calculated using
+the current stock. Use PERSONAL STORAGE to select an individual stack and
+transfer a chosen quantity between ship cargo and your separate station
+storage. Selected transfers require the full quantity to fit; TRANSFER ALL
+still moves as much as possible. The current save format supports resource
+IDs and quantities only, so stacks with additional unsupported metadata are
+not transferred. Click or scroll with the mouse, or use the gamepad D-pad
+or left stick to select, south to confirm and east to go back. Escape also
+goes back or closes the console.
+
+The console does not start or cancel manual production jobs. Existing manual
+jobs still resume against their original personal station storage and continue
+in simulation time, including while away. They can still wait for inputs or
+space; they are not migrated or cancelled. Automatic production uses market
+stock, not personal storage or ship cargo.
 
 Generated stations have five enclosed docking bays facing away from their
 host body, each with a clear opening in its roof. New games use station layout
@@ -110,14 +120,26 @@ These details are visual-only and kept clear of central walkways and bay
 entrances; existing collision and saved positions are unchanged. Use the existing walking controls and ship
 locator, return within boarding range, and press E/west to board. T (D-pad up)
 undocks only after boarding. The marked console at the right-hand side of the
-shared room offers the same storage, market and production controls as the
+shared room offers the same trade and separate personal storage views as the
 starter terminal. Each station has separate market stock and credits, and
-separate storage and facilities; the player's credits and docked ship cargo
-travel with the player. Market stock and personal station storage are separate:
-buy goods into the ship and transfer them to storage to use them in production.
-Jobs use the existing recipes and continue in simulation time while away.
-Generated stations do not have NPCs or the starter station's background
-market simulation. Station-relative velocity assistance helps match
+separate personal storage; the player's credits and docked ship cargo travel
+with the player. Mining, refinery and industrial stations each have the
+existing refinery and component factory. The refinery alternates eligible
+iron-to-refined-metal and copper-ore-to-refined-copper batches; the factory
+alternates eligible electronics and hull-component batches. A worker skips
+recipes whose output is at its market target or whose inputs or output space
+are unavailable. It waits for a started batch if its requirements later
+disappear. Station needs show missing inputs for currently considered batches,
+not guaranteed orders. Existing manual jobs continue against the personal
+storage where they were started.
+Generated station production is distributed across fixed simulation steps,
+with roughly one update per station per simulated second, including when the
+player is away. Saved jobs and scheduler progress resume on load; older saves
+start generated automatic production from their saved market stock without
+retroactive progress. No simulation advances while the game is closed.
+Stations with an unrecognized role have no automatic production. Generated
+stations do not have the starter station's background market consumption.
+Station-relative velocity assistance helps match
 the host's orbital motion near a station. Nearby generated exterior modules have
 collision cover, with clear vertical approaches to each berth. The selected
 berth stays reserved until undocking or cancellation; its stable station and
@@ -137,9 +159,8 @@ Manual generated-station checks:
   furnishings are player-scaled and do not obscure exits or boarding points.
 - Save on foot in a corridor and standing or crouched in the room, load, and confirm the same station,
   position, orientation and reserved bay. Return, board and undock.
-- At two generated stations, trade, transfer cargo and start a production job.
-  Save on foot, reload, and confirm each market, storage and job remains
-  independent; finish a job and verify its outputs.
+- At two generated stations, trade and transfer cargo. Save on foot, reload,
+  and confirm each market and personal storage remains independent.
 - Revisit the starter station and check its existing hangar, concourse and
   terminal behavior and inventory are unchanged.
 

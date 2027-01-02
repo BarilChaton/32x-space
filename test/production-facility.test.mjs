@@ -341,6 +341,69 @@ function explorationFixture(options = {}) {
   return demo;
 }
 
+test('generated automation restores alongside traders and legacy personal jobs', () => {
+  const source = explorationFixture();
+  const target = explorationFixture();
+  const legacy = explorationFixture();
+  try {
+    for (const demo of [source, target, legacy]) {
+      demo.engine.world.removeSystem(demo.productionSystem);
+      demo.travel.universe.stations.find((station) => station.id === 'route-source').role = 'refinery';
+      demo.travel.universe.stations.find((station) => station.id === 'route-destination').role = 'industrial';
+      demo.initializeStarterStationProduction();
+    }
+
+    const personal = source.stationStorage.forStation('route-source');
+    personal.add('copper_ore', 100);
+    const manual = source.facilitiesForStation('route-source')[0];
+    assert.equal(manual.start('industrial_refined_copper').success, true);
+    const automatic = source.marketProductionForStation('route-source');
+    automatic.inventory.slots = automatic.inventory.slots.map(() => null);
+    automatic.inventory.add('iron', 100);
+    source.shipCargo.add('iron', 7);
+    source.engine.world.fixedUpdate(10);
+    assert.equal(manual.remainingSeconds, 50);
+    assert.equal(automatic.workers[0].facility.remainingSeconds, 50);
+    const saved = structuredClone(source.captureSaveState().gameState);
+    target.restoreStationState(saved);
+    assert.deepEqual(target.stationTradeRoute.serialize(), saved.stationTradeRoute);
+    assert.deepEqual(target.stationMarket.serialize(), saved.stationMarket);
+    assert.deepEqual(target.generatedMarketProduction.serialize(), saved.generatedMarketProduction);
+    assert.equal(target.facilitiesForStation('route-source')[0].remainingSeconds, 50);
+
+    const damaged = structuredClone(saved);
+    damaged.stationMarket.stations = damaged.stationMarket.stations.filter(
+      (entry) => entry.stationId !== 'route-source',
+    );
+    assert.throws(() => target.restoreStationState(damaged), /saved station markets/);
+    assert.deepEqual(target.stationMarket.serialize(), saved.stationMarket);
+    assert.deepEqual(target.stationTradeRoute.serialize(), saved.stationTradeRoute);
+
+    const oldSave = structuredClone(saved);
+    delete oldSave.generatedMarketProduction;
+    legacy.restoreStationState(oldSave);
+    assert.deepEqual(legacy.stationMarket.serialize(), saved.stationMarket);
+    assert.equal(legacy.facilitiesForStation('route-source')[0].remainingSeconds, 50);
+    assert.equal(legacy.marketProductionForStation('route-source').workers[0].facility.isRunning, false);
+
+    source.travel.navigation.currentSystemId = 'away';
+    target.travel.navigation.currentSystemId = 'away';
+    source.engine.world.fixedUpdate(50);
+    target.engine.world.fixedUpdate(50);
+    assert.deepEqual(target.stationMarket.serialize(), source.stationMarket.serialize());
+    assert.deepEqual(target.stationTradeRoute.serialize(), source.stationTradeRoute.serialize());
+    assert.deepEqual(target.stationStorage.serialize(), source.stationStorage.serialize());
+    assert.equal(count(personal, 'refined_copper'), 50);
+    assert.equal(count(automatic.inventory, 'iron'), 0);
+    assert.ok(count(automatic.inventory, 'refined_metal') > 0);
+    assert.equal(count(source.shipCargo, 'iron'), 7);
+  } finally {
+    source.engine.world.dispose();
+    target.engine.world.dispose();
+    legacy.engine.world.dispose();
+  }
+});
+
 test('generated station markets and concurrent jobs remain isolated across save and load', () => {
   const source = explorationFixture();
   const target = explorationFixture();
@@ -1182,6 +1245,8 @@ test('generated station stock uses its role and survives save/load', () => {
         systemId: 'system',
         role: 'mining',
       });
+      demo.engine.world.removeSystem(demo.productionSystem);
+      demo.initializeStarterStationProduction();
     }
 
     const stationId = 'test-mining-station';

@@ -319,9 +319,11 @@ const pauseMenu = new GamePauseMenu({
   getGame: () => planetaryExplorationDemo,
   isBusy: () => gameButton.disabled || newGameSettings?.busy,
   onBack: () => {
-    if (!newGameSettings || newGameSettings.root.hidden) return false;
-    newGameSettings.close();
-    return true;
+    if (newGameSettings && !newGameSettings.root.hidden) {
+      newGameSettings.close();
+      return true;
+    }
+    return planetaryExplorationDemo?.surface?.requestStationConsoleBack() ?? false;
   },
 });
 let resourceReturnMode = 'flight';

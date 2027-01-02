@@ -1,5 +1,16 @@
 import { getGood, isKnownGood } from './goodsCatalogue.js';
 
+function hasPlainStackFields(slot) {
+  if (!slot || typeof slot !== 'object' || Object.getPrototypeOf(slot) !== Object.prototype) {
+    return false;
+  }
+  const keys = Reflect.ownKeys(slot);
+  return keys.length === 2 && ['resource', 'quantity'].every((key) => {
+    const field = Object.getOwnPropertyDescriptor(slot, key);
+    return field?.enumerable && Object.hasOwn(field, 'value');
+  });
+}
+
 export class SuitInventory {
   constructor({ slots = 12, stackSize = 25 } = {}) {
     if (!Number.isInteger(slots) || slots < 1) {
@@ -133,6 +144,83 @@ export class SuitInventory {
     return this.depletedRocks.has(rockId);
   }
 
+  /** Reports stack fields that the current inventory save format cannot restore. */
+  hasUnsupportedStackMetadata() {
+    return this.slots.some((slot) => slot && !hasPlainStackFields(slot));
+  }
+
+  /**
+   * Transfers exactly quantity units from one slot, or leaves both inventories
+   * unchanged. Additional stack metadata is not supported by the save format.
+   */
+  transferSlotTo(destination, slotIndex, quantity) {
+    if (!(destination instanceof SuitInventory) || destination === this) {
+      throw new TypeError('Invalid destination inventory');
+    }
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      return { success: false, reason: 'invalid-quantity' };
+    }
+    const slot = Number.isInteger(slotIndex) ? this.slots[slotIndex] : null;
+    if (
+      !slot ||
+      !isKnownGood(slot.resource) ||
+      !Number.isInteger(slot.quantity) ||
+      slot.quantity < 1 ||
+      slot.quantity > this.getStackLimit(slot.resource)
+    ) {
+      return { success: false, reason: 'invalid-source' };
+    }
+    if (!hasPlainStackFields(slot)) {
+      return { success: false, reason: 'unsupported-metadata' };
+    }
+    if (slot.quantity < quantity) {
+      return { success: false, reason: 'insufficient-goods' };
+    }
+
+    const limit = destination.getStackLimit(slot.resource);
+    let capacity = 0;
+    for (const target of destination.slots) {
+      if (target === null) {
+        capacity += limit;
+      } else if (target.resource === slot.resource && hasPlainStackFields(target)) {
+        if (
+          !Number.isInteger(target.quantity) ||
+          target.quantity < 1 ||
+          target.quantity > limit
+        ) {
+          return { success: false, reason: 'invalid-destination' };
+        }
+        capacity += limit - target.quantity;
+      }
+    }
+    if (capacity < quantity) {
+      return { success: false, reason: 'insufficient-space' };
+    }
+
+    const nextDestination = destination.slots.slice();
+    let remaining = quantity;
+    for (let index = 0; index < nextDestination.length && remaining > 0; index += 1) {
+      const target = nextDestination[index];
+      if (!target || target.resource !== slot.resource || !hasPlainStackFields(target)) continue;
+      const moved = Math.min(remaining, limit - target.quantity);
+      if (moved > 0) nextDestination[index] = { ...target, quantity: target.quantity + moved };
+      remaining -= moved;
+    }
+    for (let index = 0; index < nextDestination.length && remaining > 0; index += 1) {
+      if (nextDestination[index] !== null) continue;
+      const moved = Math.min(remaining, limit);
+      nextDestination[index] = { resource: slot.resource, quantity: moved };
+      remaining -= moved;
+    }
+    const nextSource = this.slots.slice();
+    nextSource[slotIndex] = slot.quantity === quantity
+      ? null
+      : { ...slot, quantity: slot.quantity - quantity };
+    destination.slots = nextDestination;
+    this.slots = nextSource;
+    return { success: true, resource: slot.resource, quantity };
+  }
+
   /**
  * Moves as much as possible to another inventory.
  * Returns the total number of units moved.
@@ -140,6 +228,9 @@ export class SuitInventory {
   transferAllTo(destination) {
     if (!(destination instanceof SuitInventory) || destination === this) {
       throw new TypeError('Invalid destination inventory');
+    }
+    if (this.hasUnsupportedStackMetadata() || destination.hasUnsupportedStackMetadata()) {
+      throw new TypeError('Transfer all does not support stack metadata');
     }
 
     let totalMoved = 0;

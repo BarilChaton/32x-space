@@ -3,6 +3,7 @@ import {
   MeshRendererComponent,
   TransformComponent,
 } from '../engine/ecs/components.js';
+import { ReferenceFrameComponent } from '../engine/coordinates/referenceFrameSystem.js';
 import {
   CHARACTER_BINDINGS,
   CharacterComponent,
@@ -30,14 +31,19 @@ import { SuitMultiTool } from './suitMultiTool.js';
 import { getGood } from '../game/resources/goodsCatalogue.js';
 import { MARKET_GOODS } from '../game/economy/stationMarketPrices.js';
 import { stationConsolePosition } from '../game/stations/stationInteriorDetails.js';
-import {
-  facilityName,
-  facilityRecipes,
-  formatProductionFailure,
-  StationStorageHud,
-} from './stationStorageHud.js';
+import { StationStorageHud } from './stationStorageHud.js';
 
 const CONTEXT = 'demo.planetary-walk';
+const STATION_MENU_CONTEXT = 'demo.station-menu';
+
+export const STATION_MENU_BINDINGS = {
+  uiUp: [{ type: 'button', index: 12 }, { type: 'axis', index: 1, direction: -1 }],
+  uiDown: [{ type: 'button', index: 13 }, { type: 'axis', index: 1, direction: 1 }],
+  uiLeft: [{ type: 'button', index: 14 }, { type: 'axis', index: 0, direction: -1 }],
+  uiRight: [{ type: 'button', index: 15 }, { type: 'axis', index: 0, direction: 1 }],
+  uiConfirm: [{ type: 'button', index: 0 }],
+  uiBack: [{ type: 'button', index: 1 }, { type: 'key', code: 'Escape' }],
+};
 
 export const PLANETARY_WALK_BINDINGS = {
   ...CHARACTER_BINDINGS,
@@ -57,28 +63,6 @@ export const PLANETARY_WALK_BINDINGS = {
   transferToSuit: [
     { type: 'key', code: 'KeyN' },
     { type: 'button', index: 5 },
-  ],
-  startRefinery: [
-    { type: 'key', code: 'KeyR' },
-    { type: 'button', index: 12 },
-  ],
-  cancelRefinery: [
-    { type: 'key', code: 'KeyC' },
-    { type: 'button', index: 13 },
-  ],
-  nextFacility: [
-    { type: 'key', code: 'KeyQ' },
-    { type: 'button', index: 14 },
-  ],
-  uiConfirm: [{ type: 'button', index: 0 }],
-  uiBack: [{ type: 'button', index: 1 }],
-  toggleMarket: [
-    { type: 'key', code: 'KeyV' },
-    { type: 'button', index: 8 },
-  ],
-  nextRecipe: [
-    { type: 'key', code: 'KeyT' },
-    { type: 'button', index: 15 },
   ],
 };
 
@@ -110,11 +94,12 @@ export class PlanetaryShipSurface {
     this.stationStorageOpen = false;
     this.stationStorageId = null;
     this.stationStorageMessage = '';
-    this.marketOpen = false;
+    this.stationView = 'trade';
     this.marketGoodIndex = 0;
     this.marketQuantityIndex = 0;
-    this.stationFacilityIndex = 0;
-    this.stationRecipeIndex = 0;
+    this.storageSelection = null;
+    this.storageQuantity = 1;
+    this.stationMenuClosing = false;
 
     this.inventoryVisible = false;
     this.miningMessage = '';
@@ -127,6 +112,7 @@ export class PlanetaryShipSurface {
     );
     this.previousContext = this.controller.characterContext;
     this.input.registerContext(CONTEXT, PLANETARY_WALK_BINDINGS);
+    this.input.registerContext(STATION_MENU_CONTEXT, STATION_MENU_BINDINGS);
     this.controller.characterContext = CONTEXT;
     this.character = this.world.addComponent(
       this.player,
@@ -228,43 +214,25 @@ export class PlanetaryShipSurface {
         this.updateHud();
         this.updatePlanetCompass();
 
+        const station = this.demo.stationDocking?.reservedStation;
         const stationId = this.stationStorageId;
-        const facilities = this.stationStorageOpen
-          ? this.demo.facilitiesForStation(stationId)
-          : this.demo.productionFacilities;
-        const stationInventory = this.stationStorageOpen
-          ? this.demo.stationStorage.forStation(stationId)
-          : null;
-
-        this.stationStorageHud.update(
-          this.stationStorageOpen,
-          stationInventory,
-          this.demo.shipCargo,
-          this.stationStorageMessage,
-          facilities[this.stationFacilityIndex],
-          facilityRecipes(
-            facilities[this.stationFacilityIndex],
-          )[this.stationRecipeIndex],
-          this.marketOpen
-            ? {
-              market: this.demo.stationMarket,
-              stationId,
-              goodId: Object.keys(MARKET_GOODS)[this.marketGoodIndex],
-              quantity: [1, 10, 25][this.marketQuantityIndex],
-            }
-            : null,
-          {
-            facilities,
-            facilityIndex: this.stationFacilityIndex,
-            recipeIndex: this.stationRecipeIndex,
-          },
-        );
-
-        this.stationStorageHud.updatePointer(
-          this.stationStorageOpen,
-          this.input,
-          delta,
-        );
+        this.stationStorageHud.update(this.stationStorageOpen, this.stationStorageOpen
+          ? {
+            view: this.stationView,
+            stationName: station?.name ?? stationId,
+            stationId,
+            market: this.demo.stationMarket,
+            production: this.demo.marketProductionForStation(stationId),
+            storage: this.demo.stationStorage.forStation(stationId),
+            cargo: this.demo.shipCargo,
+            goodId: Object.keys(MARKET_GOODS)[this.marketGoodIndex],
+            quantity: [1, 10, 25][this.marketQuantityIndex],
+            message: this.stationStorageMessage,
+            storageSelection: this.storageSelection,
+            storageQuantity: this.storageQuantity,
+          }
+          : null);
+        this.stationStorageHud.updateInput(this.input);
 
         this.suitToolHud.update({
           visible:
@@ -415,7 +383,8 @@ export class PlanetaryShipSurface {
           this.demo.activeBodyId !== station.bodyId)) ||
       (station !== this.demo.starterStation && !station.interior) ||
       this.demo.travel.mapOpen ||
-      this.input.activeContext !== CONTEXT
+      (this.input.activeContext !== CONTEXT &&
+        this.input.activeContext !== STATION_MENU_CONTEXT)
     ) {
       return false;
     }
@@ -439,261 +408,176 @@ export class PlanetaryShipSurface {
     return player.position.distanceTo(terminal) <= 3;
   }
 
-  /**
-   * Returns true while storage consumes the current input.
-   */
+  /** Returns true while the console owns input. */
   updateStationStorage(input) {
-    const available = this.canUseStationStorage();
-
-    if (this.stationStorageOpen) {
-      if (
-        input?.activeDevice === 'gamepad' &&
-        input.getAction('uiConfirm').pressed
-      ) {
-        this.stationStorageHud?.activatePointer();
-      }
-
-      const queuedAction = this.pendingStationAction;
-      this.pendingStationAction = null;
-
-      const originalInput = input;
-
-      // Feed a clicked button into the same action handling used
-      // by the existing keyboard and controller shortcuts.
-      if (input && queuedAction) {
-        input = Object.create(originalInput);
-
-        input.getAction = (action) => {
-          const state = originalInput.getAction(action);
-
-          return queuedAction === action
-            ? { ...state, pressed: true }
-            : state;
-        };
-      }
-
-      if (
-        !input ||
-        !available ||
-        input.getAction('inventory').pressed ||
-        input.getAction('uiBack').pressed
-      ) {
-        this.stationStorageOpen = false;
-        this.stationStorageId = null;
-        this.marketOpen = false;
-        this.stationStorageMessage = '';
-
-        if (this.characterSystem) {
-          this.characterSystem.enabled =
-            this.previousCharacterEnabled ?? true;
+    if (this.stationMenuClosing) {
+      if (!input || input.activeContext !== STATION_MENU_CONTEXT) {
+        this.stationMenuClosing = false;
+        this.characterSystem.enabled = this.previousCharacterEnabled;
+        return true;
+      } else {
+        // Do not turn the button used to close the menu into a gameplay action.
+        const heldPad = [...input.gamepads.pads.values()].some(
+          (pad) => pad.buttons.some((value) => value > 0.001) ||
+            pad.axes.some((value) => Math.abs(value) > 0.001),
+        );
+        if (!heldPad && input.keysDown.size === 0 && input.mouseButtonsDown.size === 0) {
+          this.stationMenuClosing = false;
+          input.activateContext(CONTEXT);
+          this.characterSystem.enabled = this.previousCharacterEnabled;
         }
-
-        if (originalInput?.mouseDelta) {
-          originalInput.mouseDelta.x = 0;
-          originalInput.mouseDelta.y = 0;
-        }
-
-        if (originalInput) {
-          originalInput.hasMousePosition = false;
-        }
-
         return true;
       }
+    }
 
-      // Handle a facility or recipe selected from the lists.
-      if (
-        !this.marketOpen &&
-        typeof queuedAction === 'string'
-      ) {
-        const match = /^(facility|recipe):(\d+)$/.exec(
-          queuedAction,
-        );
-
+    const available = this.canUseStationStorage();
+    if (this.stationStorageOpen) {
+      if (!input || input.activeContext !== STATION_MENU_CONTEXT || !available) {
+        this.closeStationConsole(input);
+        return true;
+      }
+      if (input.getAction('uiUp').pressed || input.getAction('uiLeft').pressed) {
+        this.stationStorageHud.moveSelection(-1);
+      } else if (input.getAction('uiDown').pressed || input.getAction('uiRight').pressed) {
+        this.stationStorageHud.moveSelection(1);
+      }
+      if (input.getAction('uiConfirm').pressed) this.stationStorageHud.activateSelection();
+      const action = input.getAction('uiBack').pressed ? 'back' : this.pendingStationAction;
+      this.pendingStationAction = null;
+      if (action === 'back' && this.stationView !== 'trade') {
+        this.stationView = 'trade';
+        this.stationStorageMessage = '';
+      } else if (action === 'back' || action === 'close') {
+        this.closeStationConsole(input);
+      } else if (action === 'market' || action === 'storage') {
+        this.stationView = action;
+        this.stationStorageMessage = '';
+      } else if (this.stationView === 'market') {
+        const goods = Object.keys(MARKET_GOODS);
+        const quantities = [1, 10, 25];
+        if (action?.startsWith('good:')) {
+          const index = goods.indexOf(action.slice(5));
+          if (index >= 0) this.marketGoodIndex = index;
+          this.stationStorageMessage = '';
+        } else if (action?.startsWith('quantity:')) {
+          const index = quantities.indexOf(Number(action.slice(9)));
+          if (index >= 0) this.marketQuantityIndex = index;
+          this.stationStorageMessage = '';
+        } else if (action === 'buy' || action === 'sell') {
+          const result = this.demo.stationMarket.trade(
+            this.stationStorageId, this.demo.shipCargo,
+            goods[this.marketGoodIndex], quantities[this.marketQuantityIndex], action,
+          );
+          this.stationStorageMessage = result.success
+            ? `${action === 'buy' ? 'BOUGHT' : 'SOLD'} ${result.quantity} FOR ${result.total} CREDITS`
+            : `TRADE FAILED: ${result.reason.replaceAll('-', ' ').toUpperCase()}`;
+        }
+      } else if (this.stationView === 'storage') {
+        const storage = this.demo.stationStorage.forStation(this.stationStorageId);
+        const cargo = this.demo.shipCargo;
+        const match = /^(storage|cargo)-slot:(\d+)$/.exec(action ?? '');
         if (match) {
+          const side = match[1];
           const index = Number(match[2]);
-          const facilities = this.demo.facilitiesForStation(this.stationStorageId);
-
-          if (
-            match[1] === 'facility' &&
-            index < facilities.length
-          ) {
-            this.stationFacilityIndex = index;
-
-            // The new facility may have a different recipe list.
-            this.stationRecipeIndex = 0;
-            this.stationStorageMessage = '';
-          } else if (match[1] === 'recipe') {
-            const recipes = facilityRecipes(
-              facilities[this.stationFacilityIndex],
+          const slot = (side === 'storage' ? storage : cargo).slots[index];
+          this.storageSelection = slot ? { side, index, slot } : null;
+          this.storageQuantity = 1;
+          this.stationStorageMessage = slot ? '' : 'STACK IS NO LONGER AVAILABLE';
+        } else if (
+          action === 'storage-less' ||
+          action === 'storage-more' ||
+          action === 'storage-max' ||
+          action === 'transfer-selected'
+        ) {
+          const selection = this.storageSelection;
+          const source = selection?.side === 'storage' ? storage : cargo;
+          if (!selection || source.slots[selection.index] !== selection.slot) {
+            this.storageSelection = null;
+            this.stationStorageMessage = 'SELECTED STACK CHANGED - PLEASE SELECT IT AGAIN';
+          } else if (action === 'storage-less') {
+            this.storageQuantity = Math.max(1, this.storageQuantity - 1);
+          } else if (action === 'storage-more') {
+            this.storageQuantity = Math.min(selection.slot.quantity, this.storageQuantity + 1);
+          } else if (action === 'storage-max') {
+            this.storageQuantity = selection.slot.quantity;
+          } else {
+            const destination = selection.side === 'storage' ? cargo : storage;
+            const result = source.transferSlotTo(
+              destination, selection.index, this.storageQuantity,
             );
-
-            if (index < recipes.length) {
-              this.stationRecipeIndex = index;
-              this.stationStorageMessage = '';
+            if (result.success) {
+              const nextSlot = source.slots[selection.index];
+              this.storageSelection = nextSlot
+                ? { ...selection, slot: nextSlot }
+                : null;
+              this.storageQuantity = 1;
+              this.stationStorageMessage =
+                `TRANSFERRED ${result.quantity} ${(getGood(result.resource)?.name ?? result.resource).toUpperCase()} TO ` +
+                `${selection.side === 'storage' ? 'SHIP CARGO' : 'PERSONAL STORAGE'}`;
+            } else {
+              this.stationStorageMessage =
+                `TRANSFER FAILED: ${result.reason.replaceAll('-', ' ').toUpperCase()}`;
             }
           }
-
-          return true;
+        } else if (action === 'to-storage' || action === 'to-ship') {
+          if (storage.hasUnsupportedStackMetadata() || cargo.hasUnsupportedStackMetadata()) {
+            this.stationStorageMessage = 'TRANSFER ALL UNAVAILABLE: UNSUPPORTED STACK METADATA';
+            return true;
+          }
+          const toStorage = action === 'to-storage';
+          const moved = toStorage
+            ? cargo.transferAllTo(storage)
+            : storage.transferAllTo(cargo);
+          this.storageSelection = null;
+          this.storageQuantity = 1;
+          this.stationStorageMessage = moved
+            ? `TRANSFERRED ${moved} UNITS TO ${toStorage ? 'PERSONAL STORAGE' : 'SHIP CARGO'}`
+            : 'NOTHING TRANSFERRED: SOURCE EMPTY OR DESTINATION FULL';
         }
       }
-
-      // Select a good from the market list.
-      if (
-        this.marketOpen &&
-        typeof queuedAction === 'string' &&
-        queuedAction.startsWith('market:')
-      ) {
-        const goodId = queuedAction.slice(
-          'market:'.length,
-        );
-
-        const index = Object.keys(MARKET_GOODS).indexOf(
-          goodId,
-        );
-
-        if (index >= 0) {
-          this.marketGoodIndex = index;
-          this.stationStorageMessage = '';
-        }
-
-        return true;
-      }
-
-      if (input.getAction('toggleMarket').pressed) {
-        this.marketOpen = !this.marketOpen;
-        this.stationStorageMessage = '';
-        return true;
-      }
-
-      if (this.marketOpen) {
-        const goodIds = Object.keys(MARKET_GOODS);
-        const quantities = [1, 10, 25];
-
-        if (input.getAction('nextFacility').pressed) {
-          this.marketGoodIndex =
-            (this.marketGoodIndex + goodIds.length - 1) %
-            goodIds.length;
-
-          this.stationStorageMessage = '';
-        } else if (input.getAction('nextRecipe').pressed) {
-          this.marketGoodIndex =
-            (this.marketGoodIndex + 1) % goodIds.length;
-
-          this.stationStorageMessage = '';
-        } else if (input.getAction('startRefinery').pressed) {
-          this.marketQuantityIndex =
-            (this.marketQuantityIndex + 1) % quantities.length;
-
-          this.stationStorageMessage = '';
-        } else if (input.getAction('cancelRefinery').pressed) {
-          this.marketQuantityIndex =
-            (this.marketQuantityIndex + quantities.length - 1) %
-            quantities.length;
-
-          this.stationStorageMessage = '';
-        } else if (
-          input.getAction('transferToShip').pressed ||
-          input.getAction('transferToSuit').pressed
-        ) {
-          const direction = input.getAction('transferToShip').pressed
-            ? 'sell'
-            : 'buy';
-
-          const result = this.demo.stationMarket.trade(
-            this.stationStorageId,
-            this.demo.shipCargo,
-            goodIds[this.marketGoodIndex],
-            quantities[this.marketQuantityIndex],
-            direction,
-          );
-
-          this.stationStorageMessage = result.success
-            ? `${direction === 'buy' ? 'BOUGHT' : 'SOLD'} ` +
-            `${result.quantity} FOR ${result.total} CREDITS`
-            : `TRADE FAILED: ${result.reason
-              .replaceAll('-', ' ')
-              .toUpperCase()}`;
-        }
-
-        return true;
-      }
-
-      const station = this.demo.stationStorage.forStation(
-        this.stationStorageId,
-      );
-      const facilities = this.demo.facilitiesForStation(this.stationStorageId);
-      const facility = facilities[this.stationFacilityIndex];
-      const recipes = facilityRecipes(facility);
-
-      if (input.getAction('transferToShip').pressed) {
-        // B / LB: ship cargo → station storage.
-        const moved = this.demo.shipCargo.transferAllTo(station);
-
-        this.stationStorageMessage = moved
-          ? `TRANSFERRED ${moved} UNITS TO STATION`
-          : 'NOTHING TRANSFERRED: SHIP EMPTY OR STATION FULL';
-      } else if (input.getAction('transferToSuit').pressed) {
-        // N / RB: station storage → ship cargo.
-        const moved = station.transferAllTo(this.demo.shipCargo);
-
-        this.stationStorageMessage = moved
-          ? `TRANSFERRED ${moved} UNITS TO SHIP`
-          : 'NOTHING TRANSFERRED: STATION EMPTY OR SHIP FULL';
-      } else if (input.getAction('startRefinery').pressed) {
-        const result = facility.start(recipes[this.stationRecipeIndex].id);
-        this.stationStorageMessage = result.success
-          ? `${facilityName(facility)} BATCH STARTED`
-          : formatProductionFailure(result);
-      } else if (input.getAction('cancelRefinery').pressed) {
-        this.stationStorageMessage = facility.cancel()
-          ? `${facilityName(facility)} BATCH CANCELLED`
-          : `${facilityName(facility)} IS IDLE`;
-      } else if (input.getAction('nextFacility').pressed) {
-        this.stationFacilityIndex =
-          (this.stationFacilityIndex + 1) % facilities.length;
-        this.stationRecipeIndex = 0;
-        this.stationStorageMessage = '';
-      } else if (input.getAction('nextRecipe').pressed) {
-        this.stationRecipeIndex = (this.stationRecipeIndex + 1) % recipes.length;
-        this.stationStorageMessage = '';
-      }
-
       return true;
     }
 
     if (available && input?.getAction('interact').pressed) {
       this.stationStorageId = this.demo.stationDocking.reservedStation.id;
-      this.stationFacilityIndex = 0;
-      this.stationRecipeIndex = 0;
+      this.stationView = 'trade';
+      this.storageSelection = null;
+      this.storageQuantity = 1;
       this.stationStorageOpen = true;
       this.stationStorageMessage = '';
-
       this.pendingStationAction = null;
-
-      if (this.characterSystem) {
-        this.previousCharacterEnabled =
-          this.characterSystem.enabled;
-
-        this.characterSystem.enabled = false;
-      }
-
-      this.character?.velocity?.set(0, 0, 0);
-
-      if (
-        typeof document !== 'undefined' &&
-        document.pointerLockElement === input.canvas
-      ) {
-        document.exitPointerLock?.();
-      }
-
+      this.previousCharacterEnabled = this.characterSystem.enabled;
+      this.characterSystem.enabled = false;
+      this.character.velocity.set(0, 0, 0);
+      input.activateContext(STATION_MENU_CONTEXT);
+      if (document.pointerLockElement === input.canvas) document.exitPointerLock?.();
       this.inventoryVisible = false;
       this.miningRockId = null;
       this.miningProgress = 0;
-
       return true;
     }
-
     return false;
+  }
+
+  closeStationConsole(input) {
+    this.stationStorageOpen = false;
+    this.stationStorageId = null;
+    this.stationStorageMessage = '';
+    this.pendingStationAction = null;
+    if (input?.activeContext === STATION_MENU_CONTEXT) {
+      this.stationMenuClosing = true;
+      input.mouseDelta.x = 0;
+      input.mouseDelta.y = 0;
+      input.hasMousePosition = false;
+    } else {
+      this.characterSystem.enabled = this.previousCharacterEnabled;
+    }
+  }
+
+  requestStationConsoleBack() {
+    if (!this.stationStorageOpen) return false;
+    this.pendingStationAction = 'back';
+    return true;
   }
 
   requestStationExit() {
@@ -1023,11 +907,19 @@ export class PlanetaryShipSurface {
     if (
       !this.onFoot ||
       this.demo.travel.mapOpen ||
-      this.input.activeContext !== CONTEXT ||
-      this.shipState() !== SpaceshipStateComponent.LANDED
+      this.input.activeContext !== CONTEXT
     ) {
       return false;
     }
+
+    if (this.stationOnFoot) {
+      if (this.demo.stationDocking?.mode !== 'docked') return false;
+      const frame = this.world.getComponent(this.player, ReferenceFrameComponent);
+      return frame?.parent === this.ship &&
+        frame.position.length() <= this.cargoTransferDistance;
+    }
+
+    if (this.shipState() !== SpaceshipStateComponent.LANDED) return false;
 
     const ship = this.world.getComponent(this.ship, TransformComponent);
 
@@ -1249,7 +1141,7 @@ export class PlanetaryShipSurface {
       }
 
       if (!this.stationStorageOpen && this.canUseStationStorage()) {
-        this.hud.textContent += ' / [E / WEST] STATION STORAGE';
+        this.hud.textContent += ' / [E / WEST] STATION TRADE CONSOLE';
       }
 
       if (this.stationOnFoot) {
@@ -1297,6 +1189,7 @@ export class PlanetaryShipSurface {
     this.world.removeSystem(this.characterSystem);
     this.world.removeComponent(this.player, CharacterComponent);
     this.controller.characterContext = this.previousContext;
+    this.input.unregisterContext(STATION_MENU_CONTEXT);
     this.input.unregisterContext(CONTEXT);
     this.suitToolHud.dispose();
     this.stationStorageHud.dispose();

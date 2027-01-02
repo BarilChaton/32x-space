@@ -392,6 +392,117 @@ function updateGuides(f) {
   f.demo.stationVisuals.update(1, () => new THREE.Vector3());
 }
 
+for (const kind of ['starter', 'generated']) {
+  test(`${kind} station suit transfers follow the docked ship frame and survive save/load`, async () => {
+    const source = await fixture();
+    const target = await fixture();
+    try {
+      if (kind === 'starter') source.dock();
+      else dockGenerated(source, 2);
+      const surface = source.demo.surface;
+      const collision = source.world.getComponent(source.ship, VehicleCollisionComponent);
+      surface.cargoTransferDistance = Math.max(18, collision.halfExtents.length() + 8);
+      if (kind === 'starter') {
+        const ship = source.world.getComponent(source.ship, TransformComponent);
+        source.demo.travel.floatingOrigin.rebaseObserver(ship.position);
+        surface.exitToStation(
+          ship.position.clone().add(new THREE.Vector3(18, -3.57, 0)),
+          new THREE.Quaternion(),
+        );
+      } else {
+        surface.requestStationExit();
+      }
+      assert.equal(surface.stationOnFoot, true);
+      assert.equal(source.controller.target, source.player);
+      assert.equal(surface.canTransferCargo(), true);
+
+      const input = source.demo.engine.input;
+      const action = (pressed) => ({
+        getAction: (name) => ({ pressed: name === pressed, held: false, value: 0 }),
+      });
+      surface.updateMining(action('inventory'), 0);
+      assert.equal(surface.inventoryVisible, true);
+      source.demo.suitInventory.add('iron', 4);
+      source.demo.shipCargo.add('copper_ore', 3);
+      const storage = source.demo.stationStorage.serialize();
+      surface.updateCargoTransfer(action('transferToShip'));
+      assert.equal(source.demo.suitInventory.slots.filter(Boolean).length, 0);
+      assert.equal(source.demo.shipCargo.slots.find((slot) => slot?.resource === 'iron').quantity, 4);
+      surface.updateCargoTransfer(action('transferToSuit'));
+      assert.equal(source.demo.shipCargo.slots.filter(Boolean).length, 0);
+      assert.equal(source.demo.suitInventory.slots.find((slot) => slot?.resource === 'copper_ore').quantity, 3);
+      assert.deepEqual(source.demo.stationStorage.serialize(), storage);
+
+      const saved = structuredClone(source.demo.captureSaveState().gameState);
+      await target.demo.restorePlanetaryExplorationGameState(saved);
+      target.demo.surface.cargoTransferDistance = surface.cargoTransferDistance;
+      assert.equal(target.demo.surface.canTransferCargo(), true);
+      assert.deepEqual(target.demo.suitInventory.serialize(), source.demo.suitInventory.serialize());
+      assert.deepEqual(target.demo.shipCargo.serialize(), source.demo.shipCargo.serialize());
+
+      const ship = source.world.getComponent(source.ship, TransformComponent);
+      source.bodyPosition.addMeters(new THREE.Vector3(0.1, 0, 0));
+      if (kind === 'starter') source.demo.starterStation.updateColliders();
+      else source.demo.stationVisuals.updateColliders();
+      source.physics.fixedUpdate(1 / 60);
+      source.demo.stationDocking.fixedUpdate(1 / 60, input);
+      assert.equal(surface.canTransferCargo(), true);
+      ship.position.add(new THREE.Vector3(50000, -7000, 12000));
+      assert.equal(surface.canTransferCargo(), true);
+      source.frames.sync();
+      source.demo.travel.floatingOrigin.rebaseObserver(ship.position);
+      assert.equal(surface.canTransferCargo(), true);
+      const frame = source.world.getComponent(source.player, ReferenceFrameComponent);
+      assert.equal(frame.parent, source.ship);
+      frame.position.set(surface.cargoTransferDistance + 1, 0, 0);
+      assert.equal(surface.canTransferCargo(), false);
+      source.demo.suitInventory.add('iron', 1);
+      const cargo = source.demo.shipCargo.serialize();
+      surface.updateCargoTransfer(action('transferToShip'));
+      assert.deepEqual(source.demo.shipCargo.serialize(), cargo);
+      frame.position.set(1, 0, 0);
+      input.activeContext = 'demo.station-menu';
+      assert.equal(surface.canTransferCargo(), false);
+      surface.updateCargoTransfer(action('transferToShip'));
+      assert.deepEqual(source.demo.shipCargo.serialize(), cargo);
+      input.activeContext = 'demo.planetary-walk';
+      source.demo.travel.mapOpen = true;
+      assert.equal(surface.canTransferCargo(), false);
+      source.demo.travel.mapOpen = false;
+      source.demo.stationDocking.mode = 'departure';
+      assert.equal(surface.canTransferCargo(), false);
+    } finally {
+      source.close();
+      target.close();
+    }
+  });
+}
+
+test('planetary suit transfers retain landed, proximity and input-context rules', async () => {
+  const f = await fixture();
+  try {
+    const surface = f.demo.surface;
+    const ship = f.world.getComponent(f.ship, TransformComponent);
+    const player = f.world.getComponent(f.player, TransformComponent);
+    const state = f.world.getComponent(f.ship, SpaceshipStateComponent);
+    f.controller.target = f.player;
+    f.controller.seat = null;
+    f.demo.engine.input.activeContext = 'demo.planetary-walk';
+    surface.cargoTransferDistance = 18;
+    surface.isLookingAtShip = () => false;
+    player.position.copy(ship.position).add(new THREE.Vector3(10, 0, 0));
+    state.state = SpaceshipStateComponent.LANDED;
+    assert.equal(surface.canTransferCargo(), true);
+    player.position.add(new THREE.Vector3(9, 0, 0));
+    assert.equal(surface.canTransferCargo(), false);
+    player.position.copy(ship.position);
+    state.state = SpaceshipStateComponent.IN_FLIGHT;
+    assert.equal(surface.canTransferCargo(), false);
+  } finally {
+    f.close();
+  }
+});
+
 test('legacy flora appearance remains versioned after loading and saving', async () => {
   const source = await fixture();
   let restored;
@@ -792,7 +903,7 @@ for (const attached of [false, true]) {
   }
 }
 
-test('generated console and active job survive an on-foot docked save and load', async () => {
+test('generated console proximity and active job survive an on-foot docked save and load', async () => {
   const source = await fixture();
   const target = await fixture();
   try {
@@ -808,15 +919,15 @@ test('generated console and active job survive an on-foot docked save and load',
     const starter = source.demo.stationStorage.forStation(source.demo.starterStation.id);
     starter.add('iron', 7);
     source.demo.stationStorage.forStation(station.id).add('iron', 100);
-    const press = (name) => source.demo.surface.updateStationStorage({
-      activeDevice: 'keyboard/mouse',
-      getAction: (action) => ({ pressed: action === name }),
-    });
     assert.equal(source.demo.surface.canUseStationStorage(), true);
-    press('interact');
-    press('startRefinery');
-    press('toggleMarket');
-    press('transferToSuit');
+    assert.equal(
+      source.demo.facilitiesForStation(station.id)[0].start('industrial_refined_metal').success,
+      true,
+    );
+    assert.equal(
+      source.demo.stationMarket.trade(station.id, source.demo.shipCargo, 'iron', 1, 'buy').success,
+      true,
+    );
     source.demo.generatedStationFacilities.fixedUpdate(20);
     const state = structuredClone(source.demo.captureSaveState().gameState);
     await target.demo.restorePlanetaryExplorationGameState(state);

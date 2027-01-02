@@ -53,6 +53,40 @@ export class MarketProduction {
     }));
   }
 
+  /**
+   * Inputs missing for a batch the station is actually interested in making.
+   * Quantities describe individual recipes, not reserved stock or orders.
+   */
+  needs() {
+    const needs = [];
+    for (const worker of this.workers) {
+      const recipes = worker.facility.isRunning
+        ? [getRecipe(worker.facility.recipeId)]
+        : worker.plan.recipes.map(getRecipe).filter((recipe) =>
+          recipe.outputs.some(
+            ({ goodId }) =>
+              MARKET_GOODS[goodId] &&
+              stockOf(this.inventory, goodId) < MARKET_GOODS[goodId].targetStock,
+          ),
+        );
+      for (const recipe of recipes) {
+        for (const input of recipe.inputs) {
+          const available = stockOf(this.inventory, input.goodId);
+          if (available < input.quantity) {
+            needs.push({
+              recipeId: recipe.id,
+              goodId: input.goodId,
+              required: input.quantity,
+              available,
+              missing: input.quantity - available,
+            });
+          }
+        }
+      }
+    }
+    return needs;
+  }
+
   fixedUpdate(deltaSeconds) {
     if (!Number.isFinite(deltaSeconds) || deltaSeconds < 0) {
       throw new TypeError('Invalid production delta');
