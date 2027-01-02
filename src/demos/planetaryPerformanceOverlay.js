@@ -15,6 +15,9 @@ function emptyIntervalTimings() {
     terrainCollisionMs: 0,
     rockCollisionMs: 0,
     floraCollisionMs: 0,
+    workerMessages: 0,
+    workerMessageMs: 0,
+    workerMessageMaxMs: 0,
   };
 }
 
@@ -38,6 +41,8 @@ export class PlanetaryPerformanceOverlay {
     this.lastRefreshAt = 0;
     this.gcEvents = 0;
     this.gcDurationMs = 0;
+    this.recentLongTasks = [];
+    this.recentGc = [];
     this.slowFrames = [];
     this.slowFrameCount = 0;
     this.runtimeErrorCount = 0;
@@ -65,6 +70,7 @@ export class PlanetaryPerformanceOverlay {
     this.toggle?.addEventListener('change', this.boundChange);
     this.setEnabled(this.enabled);
     this.observeGarbageCollection();
+    this.observeLongTasks();
     this.installRendererTiming();
     this.installIntervalTiming();
     this.eventTarget?.addEventListener('error', this.onRuntimeError);
@@ -75,18 +81,47 @@ export class PlanetaryPerformanceOverlay {
   }
 
   observeGarbageCollection() {
-    if (typeof PerformanceObserver !== 'function') return;
+    if (
+      typeof PerformanceObserver !== 'function' ||
+      !PerformanceObserver.supportedEntryTypes?.includes('gc')
+    ) return;
     try {
       this.gcObserver = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
           this.gcEvents += 1;
           this.gcDurationMs += entry.duration;
+          this.recordPerformanceEntry(this.recentGc, entry);
         }
       });
       this.gcObserver.observe({ entryTypes: ['gc'] });
     } catch (error) {
       this.gcError = error.message;
     }
+  }
+
+  observeLongTasks() {
+    if (
+      typeof PerformanceObserver !== 'function' ||
+      !PerformanceObserver.supportedEntryTypes?.includes('longtask')
+    ) return;
+    try {
+      this.longTaskObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          this.recordPerformanceEntry(this.recentLongTasks, entry);
+        }
+      });
+      this.longTaskObserver.observe({ entryTypes: ['longtask'] });
+    } catch (error) {
+      this.longTaskError = error.message;
+    }
+  }
+
+  recordPerformanceEntry(entries, entry) {
+    entries.push({
+      startMs: Number(entry.startTime.toFixed(1)),
+      durationMs: Number(entry.duration.toFixed(1)),
+    });
+    if (entries.length > 8) entries.shift();
   }
 
   installRendererTiming() {
@@ -138,7 +173,7 @@ export class PlanetaryPerformanceOverlay {
       });
     }
 
-    const measure = (object, method, durationKey, countKey) => {
+    const measure = (object, method, durationKey, countKey, maxKey) => {
       if (typeof object?.[method] !== 'function') return false;
       const original = object[method];
       const wrapped = (...args) => {
@@ -146,8 +181,15 @@ export class PlanetaryPerformanceOverlay {
         try {
           return original.apply(object, args);
         } finally {
-          this.intervalTimings[durationKey] += performance.now() - started;
+          const duration = performance.now() - started;
+          this.intervalTimings[durationKey] += duration;
           if (countKey) this.intervalTimings[countKey] += 1;
+          if (maxKey) {
+            this.intervalTimings[maxKey] = Math.max(
+              this.intervalTimings[maxKey],
+              duration,
+            );
+          }
         }
       };
       object[method] = wrapped;
@@ -175,6 +217,16 @@ export class PlanetaryPerformanceOverlay {
     this.timingAvailable.floraCollisionMs = measure(
       sources?.collisionOwner, 'updateFloraColliders', 'floraCollisionMs',
     );
+    this.timingAvailable.workerMessageMs = measure(
+      engine.workerPool,
+      'handleWorkerMessage',
+      'workerMessageMs',
+      'workerMessages',
+      'workerMessageMaxMs',
+    );
+    this.timingAvailable.workerMessages = this.timingAvailable.workerMessageMs;
+    this.timingAvailable.workerMessageMaxMs =
+      this.timingAvailable.workerMessageMs;
   }
 
   setEnabled(enabled) {
@@ -271,6 +323,14 @@ export class PlanetaryPerformanceOverlay {
         total: this.slowFrameCount,
         runtimeErrorCount: this.runtimeErrorCount,
         lastRuntimeError: this.lastRuntimeError,
+        longTaskObservation: this.longTaskObserver
+          ? 'available'
+          : (this.longTaskError ?? 'unavailable'),
+        recentLongTasks: this.recentLongTasks,
+        gcObservation: this.gcObserver
+          ? 'available'
+          : (this.gcError ?? 'unavailable'),
+        recentGc: this.recentGc,
         recent: this.slowFrames,
       },
       null,
@@ -376,6 +436,7 @@ export class PlanetaryPerformanceOverlay {
       this.onRuntimeError,
     );
     this.gcObserver?.disconnect();
+    this.longTaskObserver?.disconnect();
     for (const restore of this.timingRestorers.reverse()) restore();
     this.timingRestorers.length = 0;
     if (this.originalRender) {

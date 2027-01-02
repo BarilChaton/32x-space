@@ -139,10 +139,66 @@ test('slow-frame timings cover both frame callbacks and all fixed steps', (t) =>
     terrainCollisionMs: 4,
     rockCollisionMs: 2,
     floraCollisionMs: 2,
+    workerMessages: null,
+    workerMessageMs: null,
+    workerMessageMaxMs: null,
   });
   overlay.dispose();
   assert.equal(engine.frame, originalFrame);
   assert.equal(world.fixedUpdate, originalFixedUpdate);
   assert.equal(physics.fixedUpdate, originalPhysics);
   assert.equal(collisionOwner.updateCollisionCover, originalCollision);
+});
+
+test('reports bounded long tasks and worker message handling between frames', (t) => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const previousObserver = globalThis.PerformanceObserver;
+  const observers = new Map();
+  globalThis.PerformanceObserver = class {
+    static supportedEntryTypes = ['longtask', 'gc'];
+    constructor(callback) { this.callback = callback; }
+    observe({ entryTypes }) { observers.set(entryTypes[0], this); }
+    disconnect() { this.disconnected = true; }
+  };
+  t.after(() => {
+    if (previousObserver === undefined) delete globalThis.PerformanceObserver;
+    else globalThis.PerformanceObserver = previousObserver;
+  });
+  const workerPool = { handleWorkerMessage() { now += 12; } };
+  const original = workerPool.handleWorkerMessage;
+  const renderer = {
+    render() {},
+    renderer: {
+      getContext: () => ({}),
+      info: { memory: { geometries: 0, textures: 0 } },
+    },
+  };
+  const overlay = new PlanetaryPerformanceOverlay({
+    engine: { renderer, workerPool },
+    demo: { currentVisibleIds: new Set() },
+  });
+  overlay.update(0);
+  workerPool.handleWorkerMessage();
+  now = 300;
+  overlay.update(0);
+  observers.get('longtask').callback({
+    getEntries: () => Array.from({ length: 10 }, (_, index) => ({
+      startTime: index * 100,
+      duration: 60,
+    })),
+  });
+  observers.get('gc').callback({
+    getEntries: () => [{ startTime: 50, duration: 3 }],
+  });
+  const report = JSON.parse(overlay.getSlowFrameReport());
+  assert.equal(report.recent[0].intervalCpuMs.workerMessages, 1);
+  assert.equal(report.recent[0].intervalCpuMs.workerMessageMs, 12);
+  assert.equal(report.recent[0].intervalCpuMs.workerMessageMaxMs, 12);
+  assert.equal(report.recentLongTasks.length, 8);
+  assert.deepEqual(report.recentLongTasks[0], { startMs: 200, durationMs: 60 });
+  assert.deepEqual(report.recentGc, [{ startMs: 50, durationMs: 3 }]);
+  overlay.dispose();
+  assert.equal(workerPool.handleWorkerMessage, original);
+  assert.equal(observers.get('longtask').disconnected, true);
 });

@@ -280,9 +280,12 @@ export class PlanetaryExplorationEnvironment {
     }
 
     this.physics = await PhysicsSystem.create({
-      onStepError: (error) => {
-        console.error('Physics step failed; collision world rebuilt.', error);
-        this.error = 'Collision world recovered after a physics fault.';
+      onStepError: (error, context) => {
+        console.error('Physics step failed:', error, context);
+        this.error =
+          context.count === 1
+            ? 'Physics fault detected; collision world recovery attempted.'
+            : 'Repeated physics fault; simulation stopped.';
       },
     });
     const flight = this.travel.flight;
@@ -360,6 +363,8 @@ export class PlanetaryExplorationEnvironment {
             physicsColliders: this.physics?.colliders.size ?? 0,
             collisionError: this.error,
             physicsError: this.physics?.lastStepError?.message ?? null,
+            firstPhysicsFault: this.physics?.firstStepFault ?? null,
+            lastPhysicsFault: this.physics?.lastStepFault ?? null,
           };
         },
       },

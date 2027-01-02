@@ -616,10 +616,10 @@ test('surface movement stops at unprepared coverage and resumes after publicatio
   close(f);
 });
 
-test('physics recovers from a trapped Rapier step without losing colliders', async () => {
+test('physics reports a trapped Rapier step and stops after a repeated fault', async () => {
   const errors = [];
   const physics = await PhysicsSystem.create({
-    onStepError: (error) => errors.push(error),
+    onStepError: (error, context) => errors.push({ error, context }),
   });
   const world = new World();
   world.addSystem(physics);
@@ -639,17 +639,33 @@ test('physics recovers from a trapped Rapier step without losing colliders', asy
   );
   physics.removeCollider(terrain);
   const trapped = physics.physics;
-  trapped.step = () => {
-    throw new WebAssembly.RuntimeError('unreachable');
-  };
+  const firstError = new WebAssembly.RuntimeError('unreachable');
+  trapped.step = () => { throw firstError; };
 
   assert.doesNotThrow(() => physics.fixedUpdate(1 / 60));
   assert.equal(errors.length, 1);
+  assert.equal(errors[0].error, firstError);
+  assert.equal(errors[0].context.stack, firstError.stack);
+  assert.equal(errors[0].context.phase, 'step');
+  assert.deepEqual(errors[0].context.kinds, { box: 1 });
+  assert.deepEqual(errors[0].context.samples[0].position, [5, 6, 7]);
   assert.notEqual(physics.physics, trapped);
   assert.deepEqual([...physics.colliders.keys()], [ship]);
   const translation = physics.colliders.get(ship).translation();
   assert.deepEqual([translation.x, translation.y, translation.z], [5, 6, 7]);
   assert.doesNotThrow(() => physics.fixedUpdate(1 / 60));
   assert.equal(errors.length, 1);
+  const secondError = new WebAssembly.RuntimeError('second fault');
+  let attempts = 0;
+  physics.physics.step = () => {
+    attempts += 1;
+    throw secondError;
+  };
+  assert.throws(() => physics.fixedUpdate(1 / 60), (error) => error === secondError);
+  assert.throws(() => physics.fixedUpdate(1 / 60), (error) => error === secondError);
+  assert.equal(attempts, 1);
+  assert.equal(errors.length, 2);
+  assert.equal(physics.firstStepFault.message, 'unreachable');
+  assert.equal(physics.lastStepFault.message, 'second fault');
   physics.dispose();
 });

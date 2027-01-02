@@ -185,35 +185,9 @@ export class WorkerPool {
       throw new TypeError('Worker factory must return a Worker-like object.');
     }
     slot.worker = worker;
-    worker.addEventListener('message', (event) => {
-      const message = event.data;
-      const task = slot.task;
-      if (!task || message?.taskId !== task.id) return;
-      if (message.kind === 'progress') {
-        try {
-          task.onProgress?.({
-            taskId: task.id,
-            type: task.type,
-            ...message.progress,
-          });
-        } catch (error) {
-          this.cancel(task.id, error);
-        }
-        return;
-      }
-      if (message.kind === 'result') {
-        slot.task = null;
-        task.slot = null;
-        this.completedTasks += 1;
-        this.settle(task, true, message.result);
-        this.dispatch();
-      } else if (message.kind === 'error') {
-        slot.task = null;
-        task.slot = null;
-        this.settle(task, false, deserializeError(message.error));
-        this.dispatch();
-      }
-    });
+    worker.addEventListener('message', (event) =>
+      this.handleWorkerMessage(slot, event.data),
+    );
     worker.addEventListener('error', (event) => {
       const task = slot.task;
       slot.worker?.terminate();
@@ -240,6 +214,35 @@ export class WorkerPool {
       }
       this.dispatch();
     });
+  }
+
+  handleWorkerMessage(slot, message) {
+    const task = slot.task;
+    if (!task || message?.taskId !== task.id) return;
+    if (message.kind === 'progress') {
+      try {
+        task.onProgress?.({
+          taskId: task.id,
+          type: task.type,
+          ...message.progress,
+        });
+      } catch (error) {
+        this.cancel(task.id, error);
+      }
+      return;
+    }
+    if (message.kind === 'result') {
+      slot.task = null;
+      task.slot = null;
+      this.completedTasks += 1;
+      this.settle(task, true, message.result);
+      this.dispatch();
+    } else if (message.kind === 'error') {
+      slot.task = null;
+      task.slot = null;
+      this.settle(task, false, deserializeError(message.error));
+      this.dispatch();
+    }
   }
 
   settle(task, succeeded, value) {

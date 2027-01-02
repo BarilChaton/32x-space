@@ -3,6 +3,10 @@ import { TransformComponent } from '../ecs/components.js';
 
 const CONTINUOUS_CONTACT_MARGIN_METRES = 0.05;
 
+function formatFaultNumber(value) {
+  return Number.isFinite(value) ? value : String(value);
+}
+
 /**
  * Collision world owned by the ECS. Call create() before registering the system;
  * Rapier's WebAssembly initialization is asynchronous.
@@ -15,8 +19,8 @@ export class PhysicsSystem {
 
   /**
    * @param {object} [options]
-   * @param {(error: Error) => void} [options.onStepError] Called after a failed
-   *   Rapier step has been recovered by rebuilding the collision world.
+   * @param {(error: Error, context: object) => void} [options.onStepError]
+   *   Called before attempting recovery from a failed physics step.
    */
   constructor({ onStepError = null } = {}) {
     this.physics = new RAPIER.World({ x: 0, y: 0, z: 0 });
@@ -27,6 +31,10 @@ export class PhysicsSystem {
     this.continuous = new Set();
     this.onStepError = onStepError;
     this.lastStepError = null;
+    this.firstStepFault = null;
+    this.lastStepFault = null;
+    this.stepFaultCount = 0;
+    this.fatalStepError = null;
     this.lastStepMs = 0;
   }
 
@@ -38,6 +46,7 @@ export class PhysicsSystem {
   createBox(entity, halfExtents, transform) {
     this.assertAvailable(entity);
     this.descriptors.set(entity, {
+      kind: 'box',
       create: (pose) => this.createBox(entity, halfExtents.clone(), pose),
     });
     const collider = this.physics.createCollider(
@@ -67,6 +76,7 @@ export class PhysicsSystem {
     const description = RAPIER.ColliderDesc.convexHull(points);
     if (!description) throw new RangeError('Convex hull points are degenerate.');
     this.descriptors.set(entity, {
+      kind: 'convexHull',
       create: (pose) =>
         this.createConvexHull(entity, points, pose, { continuous }),
     });
@@ -99,6 +109,7 @@ export class PhysicsSystem {
       );
     }
     this.descriptors.set(entity, {
+      kind: 'trimesh',
       create: (pose) => this.createTrimesh(entity, vertices, indices, pose),
     });
     const collider = this.physics.createCollider(
@@ -139,6 +150,7 @@ export class PhysicsSystem {
       snapDistance,
     };
     this.descriptors.set(entity, {
+      kind: 'character',
       create: (pose) => {
         this.createCharacter(entity, {
           ...options,
@@ -357,22 +369,87 @@ export class PhysicsSystem {
   }
 
   fixedUpdate(delta) {
+    if (this.fatalStepError) throw this.fatalStepError;
     const started = globalThis.performance?.now?.() ?? Date.now();
+    let phase = 'syncColliderPoses';
     try {
       this.syncColliderPoses();
       this.physics.timestep = delta;
+      phase = 'step';
       this.physics.step();
     } catch (error) {
-      // A trapped Rapier step would otherwise stop the engine loop permanently.
-      this.recoverFromStepError(error);
+      this.lastStepError = error;
+      this.stepFaultCount += 1;
+      const fault = this.describeStepFault(error, delta, phase);
+      this.firstStepFault ??= fault;
+      this.lastStepFault = fault;
+      if (this.onStepError) this.onStepError(error, fault);
+      else console.error('Physics step failed:', error, fault);
+      if (this.stepFaultCount > 1) {
+        this.fatalStepError = error;
+        throw error;
+      }
+      try {
+        this.recoverFromStepError();
+      } catch (recoveryError) {
+        this.fatalStepError = recoveryError;
+        throw recoveryError;
+      }
     } finally {
       this.lastStepMs =
         (globalThis.performance?.now?.() ?? Date.now()) - started;
     }
   }
 
+  describeStepFault(error, delta, phase) {
+    const kinds = {};
+    const samples = [];
+    const invalidPoses = [];
+    let largestPosition = null;
+    for (const [entity, descriptor] of this.descriptors) {
+      kinds[descriptor.kind] = (kinds[descriptor.kind] ?? 0) + 1;
+      const transform = this.world?.getComponent(entity, TransformComponent);
+      const position = transform?.position.toArray() ?? null;
+      const rotation = transform?.rotation.toArray() ?? null;
+      const sample = {
+        entity,
+        name: this.world?.getEntityName(entity) ?? null,
+        kind: descriptor.kind,
+        position: position?.map(formatFaultNumber) ?? null,
+        rotation: rotation?.map(formatFaultNumber) ?? null,
+      };
+      if (samples.length < 8) samples.push(sample);
+      if (
+        !position ||
+        !rotation ||
+        ![...position, ...rotation].every(Number.isFinite)
+      ) {
+        if (invalidPoses.length < 8) invalidPoses.push(sample);
+      } else {
+        const magnitude = Math.max(...position.map(Math.abs));
+        if (!largestPosition || magnitude > largestPosition.magnitude) {
+          largestPosition = { magnitude, ...sample };
+        }
+      }
+    }
+    return {
+      count: this.stepFaultCount,
+      phase,
+      delta,
+      message: String(error?.message ?? error).slice(0, 1000),
+      stack:
+        typeof error?.stack === 'string' ? error.stack.slice(0, 12000) : null,
+      colliderCount: this.colliders.size,
+      controllerCount: this.controllers.size,
+      kinds,
+      samples,
+      invalidPoses,
+      largestPosition,
+    };
+  }
+
   /** Replaces the Rapier world after a failed step, preserving every collider. */
-  recoverFromStepError(error) {
+  recoverFromStepError() {
     const poses = new Map();
     for (const [entity, collider] of this.colliders) {
       const transform = this.world?.getComponent(entity, TransformComponent);
@@ -405,8 +482,6 @@ export class PhysicsSystem {
       if (!pose?.position) continue;
       descriptor.create(pose);
     }
-    this.lastStepError = error;
-    this.onStepError?.(error);
   }
 
   /** Synchronizes all colliders from current ECS transforms after an origin shift. */

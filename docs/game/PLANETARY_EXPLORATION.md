@@ -294,8 +294,19 @@ terrain, rock and flora collider-update calls between samples; these timings
 can overlap and must not be added together. The callback gap includes normal
 frame scheduling and other unmeasured work; it does not identify a GPU, GC or
 operating-system cause. Timing is unavailable when callbacks cannot be paired.
-Individual CPU timings are null when their source is unavailable. The report
-can contain runtime error messages; review it before sharing.
+Individual CPU timings are null when their source is unavailable. Worker message
+timings cover the synchronous handler and dispatch, but not message decoding or
+subsequent promise callbacks. The bounded long-task and GC entries use the same
+performance-clock origin as `elapsedSeconds`; observer delivery may be delayed,
+and unsupported observations are marked unavailable. They do not prove GPU or
+operating-system causes. Enable the overlay before reproducing to collect GPU
+timings, where supported.
+
+Caught physics faults are reported separately from runtime errors, including the
+original stack, step phase, collider counts and bounded pose samples. The first
+fault triggers one collision-world rebuild; a subsequent fault stops simulation
+rather than repeatedly rebuilding a potentially unsafe physics world. The report
+can contain error messages, stacks and entity names; review it before sharing.
 
 The same menu shows the verified starting-system flora patch. **VISIT PATCH**
 places a piloted, undocked ship 35 m above the guarantee's stored landing site,
